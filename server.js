@@ -435,8 +435,8 @@ const TANK_SPECS = {
         {x:0, y:0, w:18, l:1.75, angle:-Math.PI/4, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0}
     ]},
     'Spread Shot': { barrels: [
-        ...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12, spread:0, dmg:0.45, spd:0.9, rel:0.65, size:0.75, delay: k * 0.1}))),   // stronger and twice as fast as before
-        {x:0, y:0, w:18, l:2.0, angle:0, spread:0, dmg:1.1, spd:1, rel:0.65, size:1, delay:0}
+        ...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12, spread:0, dmg:0.45, spd:0.9, rel:2.6, size:0.75, delay: k * 0.1}))),   // stronger bullets, but reloads half as fast as before (1.3 → 2.6)
+        {x:0, y:0, w:18, l:2.0, angle:0, spread:0, dmg:1.1, spd:1, rel:2.6, size:1, delay:0}
     ]},
     'Quad Tank': { barrels: [0, 1, 2, 3].map(i => ({x:0, y:0, w:18, l:1.8, angle: i * Math.PI / 2, spread:0, dmg:0.75, spd:1, rel:1, size:1, delay: i % 2 ? 0.5 : 0})) },
     'Triple Twin': { barrels: [0, 1, 2].flatMap(i => [-10, 10].map((y, j) => ({x:0, y, w:16, l:1.8, angle: i * 2 * Math.PI / 3, spread:0, dmg:0.55, spd:1, rel:1, size:1, delay: j * 0.5}))) },
