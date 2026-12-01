@@ -609,6 +609,29 @@ function powerupColor(type) {
     return POWERUP_COLORS[type] || "#ffffff";
 }
 
+// Spawn shield: a pulsing, slowly turning bubble round the tank (drawn at the tank's centre).
+// Your own tank also gets a countdown, and a reminder that moving or aiming drops it.
+function drawSpawnShield(g, en, mine) {
+    const t = performance.now() / 1000, R = scaleSize(en.radius) * (1.55 + 0.06 * Math.sin(t * 5));
+    g.save();
+    // invincibility flash: the body pulses white (an overlay, so the barrels don't show through a faded body)
+    g.fillStyle = `rgba(255, 255, 255, ${(0.42 * Math.abs(Math.sin(t * 9))).toFixed(3)})`;
+    g.beginPath(); g.arc(0, 0, scaleSize(en.radius), 0, Math.PI * 2); g.fill();
+    const grad = g.createRadialGradient(0, 0, R * 0.55, 0, 0, R);
+    grad.addColorStop(0, 'rgba(120, 220, 255, 0)'); grad.addColorStop(0.8, 'rgba(120, 220, 255, 0.16)'); grad.addColorStop(1, 'rgba(160, 235, 255, 0.38)');
+    g.fillStyle = grad; g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fill();
+    g.rotate(t * 1.4);
+    g.strokeStyle = 'rgba(255, 255, 255, 0.85)'; g.lineWidth = Math.max(1.5, scaleSize(2.5)); g.setLineDash([R * 0.42, R * 0.28]);
+    g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.stroke();
+    g.setLineDash([]);
+    g.restore();
+    if (mine) {
+        const y = scaleSize(en.radius) * 1.55 + scaleSize(22);
+        g.font = `bold ${Math.max(11, scaleSize(13))}px Ubuntu, sans-serif`; g.textAlign = 'center'; g.lineJoin = 'round';
+        const txt = en.shb ? `🛡 Spawn shield ${en.sh}s · move, shoot or aim to drop it` : `🛡 Spawn shield ${en.sh}s`;
+        g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(txt, 0, y); g.fillStyle = '#bff0ff'; g.fillText(txt, 0, y);
+    }
+}
 // Equilateral triangle with circumradius R, pointing along +x (drones).
 const DRONE_DRAW_SCALE = 1.3;
 function droneTriPath(g, R) {
@@ -5832,11 +5855,9 @@ function connectWS(regionStr, modeStr) {
 
 
 
-        // 1. Allocate a 14-byte buffer:
-
-        // Type (1B) + Flags (1B) + Angle (4B) + MouseX (4B) + MouseY (4B) = 14 Bytes
-
-        const buffer = new ArrayBuffer(14);
+        // 1. Allocate a 15-byte buffer:
+        // Type (1B) + Flags (1B) + Angle (4B) + MouseX (4B) + MouseY (4B) + Flags2 (1B) = 15 Bytes
+        const buffer = new ArrayBuffer(15);
 
         const view = new DataView(buffer);
 
@@ -5880,6 +5901,7 @@ function connectWS(regionStr, modeStr) {
         view.setFloat32(6, sentRx, true);
 
         view.setFloat32(10, sentRy, true);
+        view.setUint8(14, spawnActed ? 1 : 0);       // Flags2 bit 0: the player has moved the mouse or pressed a key since spawning (drops the spawn shield)
 
 
 
@@ -5914,7 +5936,7 @@ function connectWS(regionStr, modeStr) {
         const data = typeof e.data === 'string' ? JSON.parse(e.data) : DTB.decode(new Uint8Array(e.data));
         if (handleWorldMessage(data)) return;
 
-        if(data.type === 'init') { myId = data.id; myTeam = data.team; spectateId = null; myNameColor = data.nc; myName = data.name1}
+        if(data.type === 'init') { myId = data.id; myTeam = data.team; spectateId = null; myNameColor = data.nc; myName = data.name1; spawnActed = false; spawnMouse = null; }
 
         else if (data.type === 'arena') { applyArenaInfo(data); }
 
@@ -6330,7 +6352,8 @@ function updateUI() {
 
         xpBar.style.backgroundColor = getTeamColor(myTeam);
 
-        xpBar.style.width = myStats.level >= MAX_LEVEL ? "100%" : ((myStats.xp / (myStats.level * 40)) * 100 + "%");
+        // the server sends how much score this level needs (xpNeed); the old guess (level × 40) overflowed or crawled
+        xpBar.style.width = myStats.level >= MAX_LEVEL ? "100%" : (Math.min(100, (myStats.xp / Math.max(1, myStats.xpNeed || myStats.level * 40)) * 100) + "%");
 
     }
 
@@ -7375,51 +7398,58 @@ const sy = worldToScreenY(d.renderY);
 
 
 
-        deathCtx.clearRect(0, 0, 300, 300);
-
-        deathCtx.save();
-
-        deathCtx.translate(150, 150);
-
-        deathCtx.scale(scale, scale);
+        // Bullets, drones and shapes are single shapes, so they fade straight on the main canvas. Only tanks (body +
+        // barrels, which would show seams with plain alpha) go through the scratch canvas – re-uploading that canvas
+        // for every dying bullet, every frame, was the biggest drawing cost in busy fights.
+        const viaScratch = !e.deathType && (e.type === 'tank' || e.type === 'ai');
+        let g;
+        if (viaScratch) {
+            const dR = Math.max(e.r || 0, e.radius || 0);
+            e._dH = Math.min(150, Math.ceil(Math.max(dR, scaleSize(dR)) * scale * 3.4) + 8);
+            deathCtx.clearRect(150 - e._dH, 150 - e._dH, e._dH * 2, e._dH * 2);
+            g = deathCtx; g.save(); g.translate(150, 150);
+        } else {
+            g = ctx; g.save(); g.globalAlpha = alpha; g.translate(sx, sy);
+        }
+        g.scale(scale, scale);
 
         
 
         if (e.deathType === 'bullet') {
 
-            deathCtx.fillStyle = getTeamColor(e.team); 
+            g.fillStyle = getTeamColor(e.team); 
 
-            deathCtx.strokeStyle = darkenColor(deathCtx.fillStyle, 30); 
+            g.strokeStyle = darkenColor(g.fillStyle, 30); 
 
-            deathCtx.lineWidth = 2;
+            g.lineWidth = 2;
 
-            deathCtx.beginPath(); 
+            g.beginPath(); 
 
-            deathCtx.arc(0, 0, scaleSize(e.r), 0, Math.PI*2); 
+            g.arc(0, 0, scaleSize(e.r), 0, Math.PI*2); 
 
-            deathCtx.fill(); 
+            g.fill(); 
 
-            deathCtx.stroke();
+            g.stroke();
 
-        } else if (e.deathType === 'drone') {deathCtx.rotate(e.angle);
+        } else if (e.deathType === 'drone') {g.rotate(e.angle);
 
-deathCtx.lineWidth = 3;
+g.lineWidth = 3;
 
-deathCtx.fillStyle = getTeamColor(e.team);
+g.fillStyle = getTeamColor(e.team);
 
-deathCtx.strokeStyle = darkenColor(deathCtx.fillStyle, 30);
+g.strokeStyle = darkenColor(g.fillStyle, 30);
 
 
 
 if (e.square) {
 
-    const size = e.radius * 1.6;
+    const size = scaleSize(e.radius) * 1.6;
 
 
 
-    deathCtx.beginPath();
+    g.beginPath();
 
-    deathCtx.rect(
+    g.rect(
 
         -size / 2,
 
@@ -7431,25 +7461,25 @@ if (e.square) {
 
     );
 
-    deathCtx.fill();
+    g.fill();
 
-    deathCtx.stroke();
+    g.stroke();
 
 } else {
 
-    droneTriPath(deathCtx, e.radius * DRONE_DRAW_SCALE);
+    droneTriPath(g, scaleSize(e.radius) * DRONE_DRAW_SCALE);
 
 
 
-    deathCtx.fill();
+    g.fill();
 
-    deathCtx.stroke();
+    g.stroke();
 
 }
 
         } else {
 
-            drawEntityBody(deathCtx, e);
+            drawEntityBody(g, e);
 
             
 
@@ -7517,17 +7547,13 @@ if (e.square) {
 
         
 
-        deathCtx.restore();
-
-
-
-        ctx.save();
-
-        ctx.globalAlpha = alpha;
-
-        ctx.drawImage(deathCanvas, sx - 150, sy - 150);
-
-        ctx.restore();
+        g.restore();
+        if (viaScratch) {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(deathCanvas, 150 - e._dH, 150 - e._dH, e._dH * 2, e._dH * 2, sx - e._dH, sy - e._dH, e._dH * 2, e._dH * 2);
+            ctx.restore();
+        }
 
     });
 
@@ -7581,7 +7607,7 @@ if (e.square) {
 
         
 
-        Object.assign(rPos, en); if (!en.veh) rPos.veh = undefined;
+        Object.assign(rPos, en); if (!en.veh) rPos.veh = undefined; if (!en.sh) { rPos.sh = undefined; rPos.shb = undefined; }
 
         
 
@@ -7763,12 +7789,11 @@ if (e.square) {
         }
 
         if (en.fl && en.fl.svc && en.id !== myId) { const me2 = gameState.entities.find(q => q.id === myId); if ((me2 && me2.fl && me2.fl.svc === en.fl.svc) || (wcSvcDrawn.has(en.fl.svc))) { ctx.restore(); return; } wcSvcDrawn.add(en.fl.svc); }   // one plane per departure, however many players are on it
+        const shielded = rPos.sh > 0 && !en.fl && !en.veh;
         if (en.fl) wcDrawFlightEntity(ctx, rPos, en); else if (en.veh) wcDrawVehicleEntity(ctx, rPos, en); else drawEntityBody(ctx, rPos);
-
         ctx.globalAlpha = 1;
-
+        if (shielded) drawSpawnShield(ctx, rPos, en.id === myId);
         ctx.restore();
-
     });
 
     if (drawCounter % 10 === 0) {
@@ -7946,6 +7971,15 @@ window.onkeyup = e => {
 
 
 
+// Spawn shield: set once the player really moves the mouse (a few pixels) or presses a key after spawning. Sent with every
+// input; the camera settling onto a new tank changes the aim angle by itself, so the server can't judge "aiming" alone.
+let spawnActed = false, spawnMouse = null;
+window.addEventListener('mousemove', e => {
+    if (myId == null || spawnActed) return;
+    if (!spawnMouse) { spawnMouse = { x: e.clientX, y: e.clientY }; return; }
+    if (Math.abs(e.clientX - spawnMouse.x) + Math.abs(e.clientY - spawnMouse.y) > 4) spawnActed = true;
+});
+window.addEventListener('keydown', e => { if (myId != null && !isTypingInField(e) && !e.repeat) spawnActed = true; });
 window.onmousemove = e => { 
 
     mouse.x = e.clientX; 
@@ -7967,7 +8001,10 @@ window.onmousedown = (e) => {
     if (e.button === 0) mouse.pressed = true;
 
     if (e.button === 2) mouse.rightDown = true;
-
+    if (e.button === 2) {                             // right click: drone tanks push their drones away (like Shift) – not while driving (Shift is the handbrake there)
+        const me = isWorldMode && myId != null ? gameState.entities.find(q => q.id === myId) : null;
+        if (!(me && (me.veh || me.fl))) mouse.repel = true;
+    }
 };
 
 
@@ -7977,7 +8014,7 @@ window.onmouseup = (e) => {
     if (e.button === 0) mouse.pressed = false;
 
     if (e.button === 2) mouse.rightDown = false;
-
+    if (e.button === 2 && !keys.shift) mouse.repel = false;
 };
 
 
