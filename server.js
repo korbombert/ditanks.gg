@@ -288,10 +288,11 @@ const GAME_SPEED = 1;
 const VIEW_DISTANCE = 1000; 
 const WORLD_SIZE = 5500;
 const BASE_SIZE = 600;
-const MAX_LEVEL = 30;
+const MAX_LEVEL = 45;                        // diep.io-style: new tank tiers at levels 15, 30 and 45
 const TICK_RATE = 60; 
 const SERVER_LOCATION = process.env.SERVER_LOCATION;
-const LEVEL_REQUIREMENTS = [ 0, 0, 22, 100, 210, 355, 470, 600, 775, 930, 1100, 1300, 1525, 1650, 1780, 1900, 2500, 3200, 4100, 5000, 6100, 7000, 8000, 9000, 10000, 11100, 12200, 13300, 14400, 15600, 16800 ];
+const LEVEL_REQUIREMENTS = [ 0, 0, 22, 100, 210, 355, 470, 600, 775, 930, 1100, 1300, 1525, 1650, 1780, 1900, 2500, 3200, 4100, 5000, 6100, 7000, 8000, 9000, 10000, 11100, 12200, 13300, 14400, 15600, 16800,
+    18100, 19500, 21000, 22600, 24300, 26150, 28150, 30300, 32600, 35050, 37650, 40450, 43450, 46650, 50050 ];   // levels 31–45
 
 // ===================== SANDBOX MODE =====================
 // When enabled, every bot and player is granted SANDBOX_SPAWN_SCORE xp the
@@ -299,8 +300,10 @@ const LEVEL_REQUIREMENTS = [ 0, 0, 22, 100, 210, 355, 470, 600, 775, 930, 1100, 
 // MAX_LEVEL immediately instead of having to grind for it. Persisted in
 // bot_config so it survives restarts, but read from this in-memory
 // variable on every spawn so toggling it takes effect immediately.
-const SANDBOX_SPAWN_SCORE = 24000;
+const SANDBOX_SPAWN_SCORE = LEVEL_REQUIREMENTS[MAX_LEVEL];   // straight to the top level
 let sandboxMode = true;
+// (was called by the admin config route but never defined, so toggling it from the panel failed)
+function setSandboxMode(on) { sandboxMode = !!on; DB.w("INSERT OR REPLACE INTO bot_config (key, value) VALUES ('sandbox_mode', ?)", String(sandboxMode)); }
 
 // ===================== SANDBOX ROOMS =====================
 // Not to be confused with `sandboxMode` above. Picking "Sandbox" in the mode list opens a private arena that only its
@@ -356,7 +359,7 @@ const TANK_SPECS = {
         maxDrones: 32,
         barrels: [], square: true
     },
-    'Destroyer': { barrels: [{x:0, y:0, w:33, l:1.9, angle:0, spread: 0, dmg: 4.5, spd: 0.8, rel: 8, size: 1.8, delay: 0}] },
+    'Destroyer': { heavyPen: true, barrels: [{x:0, y:0, w:33, l:1.9, angle:0, spread: 0, dmg: 4.5, spd: 0.8, rel: 8, size: 1.8, delay: 0}] },
     'Octo Tank': { 
     barrels: [
         {x:0, y:0, w:16, l:1.8, angle:0, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0}, 
@@ -406,6 +409,55 @@ const TANK_SPECS = {
         {x:0, y:16, w:9, l:1.6, angle:0, spread:0, dmg:0.26, spd:1.2, rel:0.8, size:0.58, delay:0.25},
         {x:0, y:-8, w:7, l:1.7, angle:0, spread:0, dmg:0.26, spd:1.2, rel:0.8, size:0.58, delay:0.5},
         {x:0, y:8, w:7, l:1.7, angle:0, spread:0, dmg:0.26, spd:1.2, rel:0.8, size:0.58, delay:0.75}
+    ]},
+    // ---- diep.io-style tiers 3 and 4 ----
+    'Triple Shot': { barrels: [
+        {x:0, y:0, w:18, l:1.8, angle:0, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0},
+        {x:0, y:0, w:18, l:1.75, angle:Math.PI/4, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0},
+        {x:0, y:0, w:18, l:1.75, angle:-Math.PI/4, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0}
+    ]},
+    'Spread Shot': { barrels: [
+        ...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12, spread:0, dmg:0.3, spd:0.9, rel:1.3, size:0.75, delay: k * 0.1}))),
+        {x:0, y:0, w:18, l:2.0, angle:0, spread:0, dmg:0.75, spd:1, rel:1.3, size:1, delay:0}
+    ]},
+    'Quad Tank': { barrels: [0, 1, 2, 3].map(i => ({x:0, y:0, w:18, l:1.8, angle: i * Math.PI / 2, spread:0, dmg:0.75, spd:1, rel:1, size:1, delay: i % 2 ? 0.5 : 0})) },
+    'Triple Twin': { barrels: [0, 1, 2].flatMap(i => [-10, 10].map((y, j) => ({x:0, y, w:16, l:1.8, angle: i * 2 * Math.PI / 3, spread:0, dmg:0.55, spd:1, rel:1, size:1, delay: j * 0.5}))) },
+    'Assassin': { barrels: [{x:0, y:0, w:18, l:2.75, angle:0, spread:0, dmg:1.35, spd:1.6, rel:2, size:1, delay:0}] },
+    'Ranger': { barrels: [
+        {x:0, y:0, w:18, l:3.05, angle:0, spread:0, dmg:1.5, spd:1.8, rel:2.4, size:1, delay:0}
+    ]},
+    'Overseer': { isDroneSpawner: true, maxDrones: 8, barrels: [
+        {x:0, y:0, w:30, w2:40, l:1.4, angle:Math.PI/2, spread:0, dmg:1.461, spd:0.8, rel:5.6, size:1, delay:0},
+        {x:0, y:0, w:30, w2:40, l:1.4, angle:-Math.PI/2, spread:0, dmg:1.461, spd:0.8, rel:5.6, size:1, delay:0}
+    ]},
+    'Hunter': { barrels: [
+        {x:0, y:0, w:20, l:2.0, angle:0, spread:0, dmg:0.95, spd:1.4, rel:2.6, size:1, delay:0},
+        {x:0, y:0, w:12, l:2.4, angle:0, spread:0, dmg:0.95, spd:1.4, rel:2.6, size:1, delay:0.25}
+    ]},
+    'Gunner': { barrels: [
+        {x:0, y:-7, w:8, l:1.65, angle:0, spread:0, dmg:0.22, spd:1.1, rel:0.75, size:0.55, delay:0},
+        {x:0, y:7, w:8, l:1.65, angle:0, spread:0, dmg:0.22, spd:1.1, rel:0.75, size:0.55, delay:0.5}
+    ]},
+    // Hybrid: the Destroyer's cannon plus a rear hatch that keeps two self-guided drones out (they can't be steered)
+    'Hybrid': { heavyPen: true, maxDrones: 2, barrels: [
+        {x:0, y:0, w:33, l:1.9, angle:0, spread:0, dmg:4.5, spd:0.8, rel:8, size:1.8, delay:0},
+        {x:0, y:0, w:22, w2:32, l:1.3, angle:Math.PI, spread:0, dmg:1, spd:0.8, rel:4, size:1, delay:0, drone:true}
+    ]},
+    // Annihilator: one cannon as wide as the tank itself
+    'Annihilator': { heavyPen: true, barrels: [{x:0, y:0, w:40, l:1.9, angle:0, spread:0, dmg:6.2, spd:0.75, rel:9.5, size:2.3, delay:0, recoilMult:1.3}] },
+    'Booster': { barrels: [
+        {x:0, y:0, w:18, l:1.8, angle:0, spread:0, dmg:1, spd:0.9, rel:1, size:1, delay:0},
+        {x:0, y:0, w:16, l:1.6, angle:5*Math.PI/6, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5},
+        {x:0, y:0, w:16, l:1.6, angle:-5*Math.PI/6, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5},
+        {x:0, y:0, w:16, l:1.4, angle:3*Math.PI/4, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0},
+        {x:0, y:0, w:16, l:1.4, angle:-3*Math.PI/4, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0}
+    ]},
+    'Fighter': { barrels: [
+        {x:0, y:0, w:18, l:1.8, angle:0, spread:0, dmg:1, spd:0.9, rel:1, size:1, delay:0},
+        {x:0, y:0, w:16, l:1.6, angle:Math.PI/2, spread:0, dmg:0.8, spd:0.9, rel:1, size:1, delay:0.25},
+        {x:0, y:0, w:16, l:1.6, angle:-Math.PI/2, spread:0, dmg:0.8, spd:0.9, rel:1, size:1, delay:0.25},
+        {x:0, y:0, w:16, l:1.6, angle:5*Math.PI/6, spread:0, recoilMult:3.8, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5},
+        {x:0, y:0, w:16, l:1.6, angle:-5*Math.PI/6, spread:0, recoilMult:3.8, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5}
     ]}
 };
 const POWERUP_SPAWN_CHANCE = 1 / 150;
@@ -460,14 +512,91 @@ const ACHIEVEMENTS = [
         badge: 'shield'
     }
 ];
+// diep.io-style tree. Tier 2 opens at level 15, tier 3 at level 30, tier 4 at level 45 (TANK_LEVEL).
 const UPGRADE_TREE = {
     'Basic': ['Twin', 'Sniper', 'Machine Gun', 'Flank Guard'],
-    'Sniper': ['Overlord', 'Necromancer', 'Predator', 'Manager'],
-    'Twin': ['Triplet', 'Octo Tank', 'Twin Flank', 'Pentashot'],
-    'Flank Guard': ['Tri-angle', 'Octo Tank', 'Twin Flank'],
-    'Machine Gun': ['Destroyer', 'Sprayer', 'Railgun'],
-    'Twin Flank': ['Pentashot']
+    'Twin': ['Triple Shot', 'Quad Tank', 'Twin Flank'],
+    'Sniper': ['Assassin', 'Overseer', 'Hunter'],
+    'Machine Gun': ['Destroyer', 'Gunner'],
+    'Flank Guard': ['Tri-angle', 'Quad Tank', 'Twin Flank'],
+    'Triple Shot': ['Triplet', 'Pentashot', 'Spread Shot'],
+    'Quad Tank': ['Octo Tank'],
+    'Twin Flank': ['Triple Twin'],
+    'Assassin': ['Ranger'],
+    'Overseer': ['Overlord', 'Necromancer', 'Manager'],
+    'Hunter': ['Predator'],
+    'Gunner': ['Railgun', 'Sprayer'],
+    'Destroyer': ['Hybrid', 'Annihilator'],
+    'Tri-angle': ['Booster', 'Fighter']
 };
+// The level each tank becomes available at: its tier in the tree (Basic 1, then 15, 30, 45).
+const TANK_LEVEL = (() => {
+    const out = { 'Basic': 1 }, step = [1, 15, 30, 45], q = [['Basic', 0]];
+    while (q.length) { const [t, d] = q.shift(); for (const n of UPGRADE_TREE[t] || []) if (out[n] === undefined) { out[n] = step[Math.min(d + 1, 3)]; q.push([n, d + 1]); } }
+    return out;
+})();
+// Tanks a given tank can be upgraded from (used by the World Mode garage: you need to own one of them).
+const TANK_PARENTS = (() => { const out = {}; for (const [p, list] of Object.entries(UPGRADE_TREE)) for (const t of list) (out[t] = out[t] || []).push(p); return out; })();
+
+
+// ===================== WORLD MODE: TANK GARAGE =====================
+// In World Mode tanks are bought instead of upgraded, but they follow the same diep.io-style tree as the arenas:
+// a tank unlocks for purchase at its tier's level (15, 30 or 45) and you must own a tank it upgrades from.
+// They are paid for with score. Owned tanks are kept for good (also after death) and can be swapped any time.
+// Every tank gives a benefit while equipped (fx):
+//   pay    +x job coins          score  +x score from everything   vision +x view distance   work   tasks x faster / gigs x more time
+//   armor  +x max health         speed  +x speed on foot           car    +x car speed/accel  fuel   x less fuel burnt
+//   damage +x bullet damage      regen  +x health regeneration     insure keep x of cash and score on death
+//   discount  x off everything you buy (toll: no toll fees)
+// tier: 0 starter, 1 = level 15, 2 = level 30, 3 = level 45 (lvl and from[] are filled in from the tree below).
+const WORLD_TANKS = {
+    'Basic':       { tier: 0, price: 0,     ic: '🔰', perk: 'Starter',     kind: 'none',      desc: 'Your starter tank. No bonus.', fx: {} },
+    // tier 1 · level 15
+    'Twin':        { tier: 1, price: 1200,  ic: '💼', perk: 'Payday',      kind: 'pay',       desc: '+20% coins from every job', fx: { pay: 0.20 } },
+    'Sniper':      { tier: 1, price: 1200,  ic: '🔭', perk: 'Scout',       kind: 'vision',    desc: '+25% view distance', fx: { vision: 0.25 } },
+    'Machine Gun': { tier: 1, price: 1200,  ic: '⚡', perk: 'Hustler',     kind: 'work',      desc: 'Desk tasks finish 30% faster and gigs give you 30% more time', fx: { work: 0.30 } },
+    'Flank Guard': { tier: 1, price: 1200,  ic: '🛡', perk: 'Guardian',    kind: 'armor',     desc: '+40% max health', fx: { armor: 0.40 } },
+    // tier 2 · level 30
+    'Triple Shot': { tier: 2, price: 5000,  ic: '💵', perk: 'Breadwinner', kind: 'pay',       desc: '+35% coins from every job', fx: { pay: 0.35 } },
+    'Quad Tank':   { tier: 2, price: 5000,  ic: '🏷', perk: 'Bargain Hunter', kind: 'discount', desc: '15% off shops, hotels, fuel, tickets, taxis, cars and houses', fx: { discount: 0.15 } },
+    'Twin Flank':  { tier: 2, price: 4500,  ic: '👟', perk: 'Sprinter',    kind: 'speed',     desc: '+30% speed on foot', fx: { speed: 0.30 } },
+    'Assassin':    { tier: 2, price: 4500,  ic: '🔭', perk: 'Lookout',     kind: 'vision',    desc: '+40% view distance', fx: { vision: 0.40 } },
+    'Overseer':    { tier: 2, price: 5000,  ic: '➕', perk: 'First Aid',   kind: 'regen',     desc: 'Health regenerates 2× faster', fx: { regen: 1 } },
+    'Hunter':      { tier: 2, price: 5000,  ic: '🎯', perk: 'Hunter',      kind: 'damage',    desc: '+20% bullet damage', fx: { damage: 0.20 } },
+    'Destroyer':   { tier: 2, price: 5500,  ic: '🧱', perk: 'Bulwark',     kind: 'armor',     desc: '+60% max health', fx: { armor: 0.60 } },
+    'Gunner':      { tier: 2, price: 5000,  ic: '⚙', perk: 'Workhorse',   kind: 'work',      desc: 'Desk tasks finish 45% faster and gigs give you 45% more time', fx: { work: 0.45 } },
+    'Tri-angle':   { tier: 2, price: 4500,  ic: '🏎', perk: 'Racer',       kind: 'car',       desc: '+25% car top speed and acceleration', fx: { car: 0.25 } },
+    // tier 3 · level 45
+    'Triplet':     { tier: 3, price: 14000, ic: '💰', perk: 'Executive',   kind: 'pay',       desc: '+60% coins from every job', fx: { pay: 0.60 } },
+    'Pentashot':   { tier: 3, price: 15000, ic: '⭐', perk: 'Prodigy',     kind: 'score',     desc: '+40% score from everything', fx: { score: 0.40 } },
+    'Spread Shot': { tier: 3, price: 15000, ic: '🌐', perk: 'Networker',   kind: 'combo',     desc: '+20% job coins, +20% score and 10% off purchases', fx: { pay: 0.20, score: 0.20, discount: 0.10 } },
+    'Octo Tank':   { tier: 3, price: 14000, ic: '💎', perk: 'VIP',         kind: 'discount',  desc: '30% off shops, hotels, fuel, tickets, taxis, cars and houses, and no toll fees', fx: { discount: 0.30, toll: 1 } },
+    'Triple Twin': { tier: 3, price: 12000, ic: '🏃', perk: 'Marathoner',  kind: 'speed',     desc: '+45% speed on foot', fx: { speed: 0.45 } },
+    'Ranger':      { tier: 3, price: 12000, ic: '🦅', perk: 'Eagle-eye',   kind: 'vision',    desc: '+65% view distance', fx: { vision: 0.65 } },
+    'Overlord':    { tier: 3, price: 20000, ic: '👑', perk: 'Tycoon',      kind: 'combo',     desc: '+35% job coins and +35% score', fx: { pay: 0.35, score: 0.35 } },
+    'Necromancer': { tier: 3, price: 13000, ic: '❤', perk: 'Medic',       kind: 'regen',     desc: 'Health regenerates 3× faster', fx: { regen: 2 } },
+    'Manager':     { tier: 3, price: 13000, ic: '🧾', perk: 'Insured',     kind: 'insurance', desc: 'Keep half of your unbanked cash and score when your tank is destroyed', fx: { insure: 0.5 } },
+    'Predator':    { tier: 3, price: 14000, ic: '🐆', perk: 'Apex',        kind: 'damage',    desc: '+35% bullet damage and +20% view distance', fx: { damage: 0.35, vision: 0.20 } },
+    'Railgun':     { tier: 3, price: 14000, ic: '🎯', perk: 'Marksman',    kind: 'damage',    desc: '+45% bullet damage', fx: { damage: 0.45 } },
+    'Sprayer':     { tier: 3, price: 12000, ic: '⛽', perk: 'Eco',         kind: 'fuel',      desc: 'Your car burns 60% less fuel and goes 10% faster', fx: { fuel: 0.60, car: 0.10 } },
+    'Hybrid':      { tier: 3, price: 15000, ic: '🩹', perk: 'Fortified',   kind: 'armor',     desc: '+50% max health and health regenerates 2× faster', fx: { armor: 0.50, regen: 1 } },
+    'Annihilator': { tier: 3, price: 16000, ic: '🏰', perk: 'Juggernaut',  kind: 'armor',     desc: '+100% max health', fx: { armor: 1.00 } },
+    'Booster':     { tier: 3, price: 13000, ic: '🚀', perk: 'Turbo',       kind: 'car',       desc: '+45% car top speed and acceleration', fx: { car: 0.45 } },
+    'Fighter':     { tier: 3, price: 13000, ic: '🥊', perk: 'Brawler',     kind: 'combo',     desc: '+25% speed on foot and +20% bullet damage', fx: { speed: 0.25, damage: 0.20 } }
+};
+for (const [name, t] of Object.entries(WORLD_TANKS)) { t.lvl = TANK_LEVEL[name] || 1; t.from = TANK_PARENTS[name] || []; }
+const NO_FX = Object.freeze({});
+function worldFxFor(tankType) { return (WORLD_TANKS[tankType] && WORLD_TANKS[tankType].fx) || NO_FX; }
+
+// ===================== GAME CONFIG (admin panel) =====================
+// Kept in memory, persisted in bot_config. maintenance: only the admin may spawn / enter World Mode.
+const GameConfig = { maintenance: false, motd: '', coinMul: 1, scoreMul: 1 };
+function applyGameConfigRow(k, v) {
+    if (k === 'maintenance_mode') GameConfig.maintenance = v === 'true' || v === '1';
+    else if (k === 'motd') GameConfig.motd = String(v || '').slice(0, 300);
+    else if (k === 'coin_multiplier') { const n = parseFloat(v); GameConfig.coinMul = Number.isFinite(n) ? Math.max(0, Math.min(20, n)) : 1; }
+    else if (k === 'world_score_multiplier') { const n = parseFloat(v); GameConfig.scoreMul = Number.isFinite(n) ? Math.max(0, Math.min(20, n)) : 1; }
+}
 
 const SHOP_ITEMS = {
     colors: [
@@ -509,6 +638,7 @@ const requireAdmin = ah(async (req, res, next) => {
     if (!user || user.username !== process.env.ADMIN_USERNAME) {
         return res.status(403).sendFile(path.join(__dirname, 'public', '403.html'));
     }
+    req.adminName = user.username;
     next();
 });
 
@@ -623,7 +753,7 @@ app.get('/api/me', ah(async (req, res) => {
     let token = req.headers.authorization?.split(' ')[1];
     if (!token) return res.status(401).json({ error: "No token" });
     const user = await DB.get("SELECT username, pfp, coins FROM users WHERE session_token = ?", token);
-    if (user) res.json(user);
+    if (user) res.json({ ...user, is_admin: !!process.env.ADMIN_USERNAME && user.username === process.env.ADMIN_USERNAME });
     else res.status(404).json({ error: "User not found" });
 }));
 
@@ -690,6 +820,7 @@ app.post('/api/admin/action', requireAdmin, (req, res) => {
     if (!room) return res.status(404).json({ error: "Room not found" });
 
     const targetClient = room.clients.find(c => c.player && c.player.id === playerId);
+    audit(req, 'room:' + action, `${roomId} player ${playerId}${newName ? ' → ' + newName : ''}`);
 
     if (action === 'kick' || action === 'ban') {
         if (action === 'ban' && ipHash) {
@@ -717,7 +848,7 @@ app.get('/api/admin/bans', requireAdmin, ah(async (req, res) => {
 
 app.post('/api/admin/unban', requireAdmin, ah(async (req, res) => {
     const { ipHash } = req.body;
-    bannedIps.delete(ipHash);
+    bannedIps.delete(ipHash); audit(req, 'unban', ipHash);
     await DB.run("DELETE FROM banned_ips_v2 WHERE ip_hash = ?", ipHash);
     res.json({ success: true });
 }));
@@ -739,12 +870,15 @@ app.post('/api/admin/server_instances/create', requireAdmin, ah(async (req, res)
     const config = await loadLobbyConfig(id);
     if (rooms[id]) return res.status(400).json({ error: "Server already exists" });
     rooms[id] = new Room(id, mode, config);
+    audit(req, 'server:create', `${id} (${mode})`);
     res.json({ success: true });
 }));
 
 app.post('/api/admin/server_instances/action', requireAdmin, (req, res) => {
     const { action, serverIds } = req.body;
     if (!serverIds || !Array.isArray(serverIds)) return res.status(400).json({ error: "Invalid payload" });
+    if (serverIds.includes('WORLD')) return res.status(400).json({ error: "The WORLD room is the persistent world – it cannot be stopped, restarted or deleted from here." });
+    audit(req, 'server:' + action, serverIds.join(', '));
 
     serverIds.forEach(id => {
         const room = rooms[id];
@@ -782,6 +916,7 @@ app.post('/api/admin/lobbies/:roomId/config', requireAdmin, (req, res) => {
     };
 
     saveLobbyConfig(room.id, room.config);
+    audit(req, 'server:config', `${room.id} ${JSON.stringify(req.body).slice(0, 200)}`);
 
     const bots = room.entities.filter(e => e.type === 'ai');
 
@@ -823,11 +958,13 @@ app.get('/api/changelogs', ah(async (req, res) => {
 app.post('/api/admin/changelogs', requireAdmin, ah(async (req, res) => {
     const { title, description, markdown, sort_order } = req.body;
     await DB.run("INSERT INTO changelogs (title, description, markdown, date, sort_order) VALUES (?, ?, ?, ?, ?)", title, description, markdown, Date.now(), sort_order || 0);
+    audit(req, 'changelog:post', title);
     res.json({ success: true });
 }));
 
 app.delete('/api/admin/changelogs/:id', requireAdmin, ah(async (req, res) => {
     await DB.run("DELETE FROM changelogs WHERE id = ?", req.params.id);
+    audit(req, 'changelog:delete', req.params.id);
     res.json({ success: true });
 }));
 app.get('/api/achievements', (req, res) => {
@@ -901,133 +1038,306 @@ app.get('/api/me/achievements', ah(async (req, res) => {
         res.status(500).json({ error: 'Internal Server Error', details: dbError.message });
     }
 }));
-// ===================== ADMIN: STATS =====================
+// ===================== ADMIN API =====================
+// Everything the admin panel (admin.html) uses. Every change is written to an in-memory audit log (newest first).
+const adminAudit = [];
+function audit(req, action, detail) {
+    adminAudit.unshift({ t: Date.now(), who: req.adminName || 'admin', action, detail: String(detail ?? '').slice(0, 300) });
+    if (adminAudit.length > 300) adminAudit.length = 300;
+    console.log(`[Admin] ${req.adminName || 'admin'}: ${action}${detail ? ' – ' + detail : ''}`);
+}
+// Every open connection (menu, arena, sandbox, World Mode, interiors) – the old room lists missed menus and interiors.
+const allClients = new Set(); let clientSeq = 0;
+function isAdminClient(c) { const u = c && c.dbId ? Users.get(c.dbId) : null; return !!(u && process.env.ADMIN_USERNAME && u.username === process.env.ADMIN_USERNAME); }
+function adminWhere(c) { return c.world ? 'world' : c.room && c.room.isSandbox ? 'sandbox' : c.room ? 'arena' : 'menu'; }
+function adminClientInfo(c) {
+    const u = c.dbId ? Users.get(c.dbId) : null, p = c.player && !c.player.markedForDeletion ? c.player : null, w = c.world;
+    const o = {
+        cid: c.cid, name: p ? p.name : null, account: u ? { id: u.id, username: u.username, provider: u.provider } : null, where: adminWhere(c),
+        room: c.room ? c.room.id : null, mode: c.room ? c.room.mode : null, alive: !!p, score: p ? Math.floor(p.score) : 0, level: p ? p.level : 0, tank: p ? p.tankType : null,
+        hp: p ? Math.round(p.hp) : 0, maxHp: p ? Math.round(p.getEffectiveMaxHp()) : 0, ip: c.ipHash, country: c.country || 'xx', since: c.connectedAt || 0, admin: isAdminClient(c)
+    };
+    if (w) {
+        const at = WL ? worldWhere(c) : null, city = at ? worldCityAt(wrapX(at.x), at.y) : null, co = worldEmployer(w);
+        o.world = { scene: w.scene, place: w.scene === 'ext' ? (city ? city.name : 'Countryside') : (c.room && c.room.def && c.room.def.theme && c.room.def.theme.name) || w.scene.split(':')[0],
+            city: city ? city.name : null, x: at ? Math.round(at.x) : null, y: at ? Math.round(at.y) : null, cash: Math.floor(w.sessionCoins || 0), bank: worldBankCoins(c),
+            job: co ? `${WORLD_RANKS[worldRank(w)]} ${co.role} · ${co.name}` : null, owned: [...(w.owned || [])], dead: !!w.dead, car: w.car || null, driving: !!(p && p.vehicle), flying: !!(p && p.flight) };
+    }
+    return o;
+}
+// player-count history for the dashboard chart: one sample every 30 s, about 3 hours kept
+const statHistory = [];
+function sampleStats() {
+    const n = { t: Date.now(), arena: 0, world: 0, sandbox: 0, menu: 0 };
+    for (const c of allClients) if (c.ws.readyState === WebSocket.OPEN) n[adminWhere(c)]++;
+    statHistory.push(n); if (statHistory.length > 360) statHistory.shift();
+}
+setInterval(sampleStats, 30000);
+function sendToClient(c, obj) { if (c && c.ws && c.ws.readyState === WebSocket.OPEN) wsSendObj(c.ws, obj); }
+function findClient(cid) { cid = Number(cid); for (const c of allClients) if (c.cid === cid) return c; return null; }
+function worldClientOf(uid) { for (const c of worldClients) if (c.dbId === uid && c.world) return c; return null; }
+const asInt = (v, d = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? n : d; };
 
-app.get('/api/admin/stats', requireAdmin, ah(async (req, res) => {
-    const totalPlayers = Object.values(rooms).reduce((sum, r) => sum + r.clients.filter(c => c.player).length, 0);
-    const totalRooms = Object.values(rooms).filter(r => r.status === 'running').length;
-    const memUsage = process.memoryUsage();
-    const usedMB = Math.round(memUsage.heapUsed / 1024 / 1024);
-    const totalAccounts = (await DB.get("SELECT COUNT(*) as count FROM users")).count;
+app.get('/api/admin/overview', requireAdmin, ah(async (req, res) => {
+    const online = { total: 0, arena: 0, world: 0, sandbox: 0, menu: 0 };
+    for (const c of allClients) if (c.ws.readyState === WebSocket.OPEN) { online.total++; online[adminWhere(c)]++; }
+    const mem = process.memoryUsage(), totalAccounts = (await DB.get("SELECT COUNT(*) as count FROM users")).count;
+    const worldPlayers = (await DB.get("SELECT COUNT(*) as count FROM world_players")).count;
+    const bans = (await DB.get("SELECT COUNT(*) as count FROM banned_ips_v2")).count;
     res.json({
-        totalPlayers,
-        totalRooms,
-        memory: { usedMB },
-        uptime: Math.floor(process.uptime()),
-        totalAccounts
+        online, rooms: Object.values(rooms).filter(r => r.status === 'running').length, roomsTotal: Object.keys(rooms).length,
+        sandboxes: Object.keys(sandboxRooms).length, interiors: Object.keys(interiorRooms).length,
+        accounts: totalAccounts, worldPlayers, bans, houses: houseOwner.size, memory: { heapMB: Math.round(mem.heapUsed / 1048576), rssMB: Math.round(mem.rss / 1048576) },
+        uptime: Math.floor(process.uptime()), history: statHistory.concat([{ t: Date.now(), ...Object.fromEntries(['arena', 'world', 'sandbox', 'menu'].map(k => [k, online[k]])) }]),
+        config: { maintenance_mode: GameConfig.maintenance, motd: GameConfig.motd, coin_multiplier: GameConfig.coinMul, world_score_multiplier: GameConfig.scoreMul, sandbox_mode: sandboxMode },
+        audit: adminAudit.slice(0, 12)
     });
 }));
+// kept for older tools
+app.get('/api/admin/stats', requireAdmin, ah(async (req, res) => {
+    const totalPlayers = [...allClients].filter(c => c.player).length;
+    const totalRooms = Object.values(rooms).filter(r => r.status === 'running').length;
+    const totalAccounts = (await DB.get("SELECT COUNT(*) as count FROM users")).count;
+    res.json({ totalPlayers, totalRooms, memory: { usedMB: Math.round(process.memoryUsage().heapUsed / 1048576) }, uptime: Math.floor(process.uptime()), totalAccounts });
+}));
+app.get('/api/admin/audit', requireAdmin, (req, res) => res.json(adminAudit));
+app.get('/api/admin/tanks', requireAdmin, (req, res) => res.json(WORLD_TANKS));
 
-// ===================== ADMIN: ACCOUNTS =====================
+// ---- live players (every connection) ----
+app.get('/api/admin/players', requireAdmin, (req, res) => {
+    res.json([...allClients].filter(c => c.ws.readyState === WebSocket.OPEN).map(adminClientInfo).sort((a, b) => (b.alive - a.alive) || (b.score - a.score)));
+});
+app.post('/api/admin/players/:cid/action', requireAdmin, (req, res) => {
+    const c = findClient(req.params.cid); if (!c) return res.status(404).json({ error: 'That player is no longer connected.' });
+    const { action } = req.body, value = req.body.value, p = c.player && !c.player.markedForDeletion ? c.player : null, w = c.world;
+    const label = (p && p.name) || (Users.get(c.dbId) || {}).username || ('#' + c.cid);
+    const needP = () => { if (!p) { res.status(400).json({ error: 'The player has no tank right now.' }); return false; } return true; };
+    const needW = () => { if (!w || !p) { res.status(400).json({ error: 'The player is not in World Mode.' }); return false; } return true; };
+    const worldDone = () => { if (w) { worldPushState(c); worldSave(c); } };
+    switch (action) {
+        case 'kick': c.ws.close(4000, 'Kicked by an admin'); if (p) p.markedForDeletion = true; break;
+        case 'ban': {
+            if (c.ipHash) { bannedIps.add(c.ipHash); DB.w("INSERT OR REPLACE INTO banned_ips_v2 (ip_hash, timestamp, reason) VALUES (?, ?, ?)", c.ipHash, Date.now(), String(req.body.reason || 'Banned from the admin panel').slice(0, 200)); }
+            c.ws.close(4000, 'Banned'); if (p) p.markedForDeletion = true; break;
+        }
+        case 'rename': if (!needP()) return; p.name = String(value || 'Unnamed').slice(0, 20); break;
+        case 'message': { const m = String(value || '').trim().slice(0, 300); if (!m) return res.status(400).json({ error: 'Empty message.' }); sendToClient(c, { type: 'broadcast', msgType: 'admin', message: m }); break; }
+        case 'heal': if (!needP()) return; p.hp = p.getEffectiveMaxHp(); break;
+        case 'give_score': {
+            if (!needP()) return; const n = asInt(value); if (!n) return res.status(400).json({ error: 'Enter an amount.' });
+            if (n > 0) p.addXP(Math.min(n, 50000000), true);
+            else { p.score = Math.max(0, p.score + n); p.xp = p.level >= MAX_LEVEL ? 0 : Math.max(0, p.score - LEVEL_REQUIREMENTS[p.level]); }
+            worldDone(); break;
+        }
+        case 'set_level': {
+            if (!needP()) return; const lvl = clamp(asInt(value, 1), 1, MAX_LEVEL);
+            if (p.score < LEVEL_REQUIREMENTS[lvl]) p.addXP(LEVEL_REQUIREMENTS[lvl] - p.score, true);
+            if (w && p.level !== lvl) {                                        // World Mode keeps the level separately from the score
+                const f = p.hp / Math.max(1, p.getEffectiveMaxHp());
+                p.statPoints = Math.max(0, p.statPoints + (lvl - p.level)); p.level = lvl; p.maxHp = 100 + 15 * (lvl - 1); p.radius = lvl > 1 ? 20 + lvl * 0.3 : 20;
+                p.hp = p.getEffectiveMaxHp() * f;
+            }
+            p.xp = p.level >= MAX_LEVEL ? 0 : Math.max(0, p.score - LEVEL_REQUIREMENTS[p.level]);
+            worldDone(); break;
+        }
+        case 'give_cash': { if (!needW()) return; const n = asInt(value); w.sessionCoins = Math.max(0, (w.sessionCoins || 0) + n); worldNotice(c, `An admin ${n >= 0 ? 'gave you' : 'took'} ${fmtMoney(Math.abs(n))} cash.`, { sessionCoins: w.sessionCoins }); worldDone(); break; }
+        case 'give_bank': { if (!c.dbId) return res.status(400).json({ error: 'Guest player – no bank account.' }); const n = asInt(value); Users.addCoins(c.dbId, n); if (w) { w.bankCoins = worldBankCoins(c); worldPushProfile(c); worldDone(); } else sendToClient(c, { type: 'profile_update', profile: Users.get(c.dbId) }); break; }
+        case 'give_tank': {
+            if (!needW()) return; const list = value === '*' ? Object.keys(WORLD_TANKS) : [String(value)];
+            if (!list.every(t => WORLD_TANKS[t])) return res.status(400).json({ error: 'Unknown tank.' });
+            for (const t of list) w.owned.add(t);
+            worldNotice(c, `🎁 An admin gave you ${list.length > 1 ? 'every tank' : 'the ' + list[0]} – open the garage (G).`, { level: 'good' }); worldDone(); break;
+        }
+        case 'set_tank': { if (!needW()) return; const t = String(value); if (!WORLD_TANKS[t]) return res.status(400).json({ error: 'Unknown tank.' }); w.owned.add(t); worldSetTank(c, t); worldDone(); break; }
+        case 'tp_spawn': { if (!needW()) return; if (p.vehicle) worldExitCar(c, true); if (p.flight) return res.status(400).json({ error: 'The player is flying.' }); worldGoto(c, 'ext', WL.spawn.x + (Math.random() - 0.5) * 60, WL.spawn.y); break; }
+        case 'tp_home': { if (!needW()) return; if (p.flight) return res.status(400).json({ error: 'The player is flying.' }); if (p.vehicle) worldExitCar(c, true); const h = worldHomeSpawn(c.dbId); if (!h) return res.status(400).json({ error: 'The player owns no house.' }); worldGoto(c, h.scene, h.def.spawn.x, h.def.spawn.y); break; }
+        case 'tutorial': if (!needW()) return; sendWorld(c, 'world_tutorial', { first: 0 }); break;
+        default: return res.status(400).json({ error: 'Unknown action.' });
+    }
+    audit(req, 'player:' + action, `${label}${value !== undefined && value !== '' ? ' → ' + String(value).slice(0, 80) : ''}`);
+    res.json({ success: true, player: allClients.has(c) && c.ws.readyState === WebSocket.OPEN ? adminClientInfo(c) : null });
+});
 
+// ---- World Mode ----
+app.get('/api/admin/world', requireAdmin, (req, res) => {
+    const staff = new Map(); for (const c of worldClients) { const co = c.world && worldEmployer(c.world); if (co) staff.set(co.id, (staff.get(co.id) || 0) + 1); }
+    res.json({
+        ready: !!WL, seed: WSEED, layoutVersion: WORLD_LAYOUT_VERSION, cities: W_CITIES.map(c => ({ id: c.id, name: c.name, tz: c.tz, style: c.style })),
+        buildings: WL ? WL.buildings.length : 0, airports: WL ? WL.airports.length : 0, players: worldClients.size, interiors: Object.keys(interiorRooms).length,
+        houses: houseOwner.size, parkedCars: parkedCars.size, traffic: traffic.length, peds: peds.length, taxis: taxiRides.size,
+        companies: W_COMPANIES.map(co => ({ id: co.id, name: co.name, kind: co.kind, role: co.role, pay: co.pay, level: worldCoLevel(co), xp: (companyState.get(co.id) || {}).xp || 0, staffOnline: staff.get(co.id) || 0 })),
+        tanks: WORLD_TANKS
+    });
+});
+app.post('/api/admin/world/regenerate', requireAdmin, (req, res) => {
+    if (req.body.confirm !== 'REGENERATE') return res.status(400).json({ error: 'Type REGENERATE to confirm.' });
+    if (!WL) return res.status(400).json({ error: 'The world is still loading.' });
+    worldRegenerate(); audit(req, 'world:regenerate', 'seed ' + WSEED); res.json({ success: true, seed: WSEED });
+});
+app.post('/api/admin/world/company', requireAdmin, (req, res) => {
+    const co = W_COMPANIES.find(c => c.id === req.body.id); if (!co || !WL) return res.status(404).json({ error: 'Unknown company.' });
+    const lvl = clamp(asInt(req.body.level, 1), 1, COMPANY_LEVEL_XP.length), st = companyState.get(co.id);
+    st.xp = COMPANY_LEVEL_XP[lvl - 1]; st.level = lvl;
+    DB.w('INSERT INTO world_companies(id,xp,level) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET xp=excluded.xp, level=excluded.level', co.id, st.xp, lvl);
+    worldAssignBranches(); const list = [...WL.branch]; for (const c of worldClients) sendWorld(c, 'world_branches', { list });
+    audit(req, 'world:company', `${co.name} → level ${lvl}`); res.json({ success: true });
+});
+
+// ---- accounts ----
+function parseUpgrades(s) { try { const u = JSON.parse(s || '{}'); return u && typeof u === 'object' ? u : {}; } catch { return {}; } }
 app.get('/api/admin/accounts', requireAdmin, ah(async (req, res) => {
-    const accounts = await DB.all("SELECT id, username, pfp, provider, coins, unlocked_colors, selected_color, session_token FROM users ORDER BY username");
-    const result = accounts.map(a => {
-        let colors = ['#ffffff'];
-        try { colors = JSON.parse(a.unlocked_colors); } catch(e) {}
+    const rows = await DB.all(`SELECT u.id, u.username, u.pfp, u.provider, u.coins, u.unlocked_colors, u.selected_color, u.session_token, u.high_score, u.kills,
+        w.score AS w_score, w.level AS w_level, w.tank_type AS w_tank, w.session_coins AS w_cash, w.upgrades AS w_up, w.last_seen AS w_seen, w.job AS w_job
+        FROM users u LEFT JOIN world_players w ON w.user_id = u.id ORDER BY u.username COLLATE NOCASE`);
+    res.json(rows.map(a => {
+        let colors = ['#ffffff']; try { colors = JSON.parse(a.unlocked_colors); } catch (e) { }
+        const live = Users.get(a.id), wc = worldClientOf(a.id), up = parseUpgrades(a.w_up);
         return {
-            id: a.id,
-            username: a.username,
-            pfp: a.pfp,
-            provider: a.provider,
-            coins: a.coins,
-            unlocked_colors: colors,
-            selected_color: a.selected_color,
-            has_session: !!a.session_token
+            id: a.id, username: a.username, pfp: a.pfp, provider: a.provider, coins: live ? live.coins : a.coins, unlocked_colors: colors, selected_color: a.selected_color,
+            has_session: !!a.session_token, high_score: a.high_score || 0, kills: a.kills || 0, online: !!Users.refs.get(a.id), inWorld: !!wc,
+            world: a.w_level != null ? { score: Math.floor(wc && wc.player ? wc.player.score : a.w_score || 0), level: wc && wc.player ? wc.player.level : a.w_level, tank: wc && wc.player ? wc.player.tankType : a.w_tank,
+                cash: Math.floor(wc ? wc.world.sessionCoins : a.w_cash || 0), tanks: wc ? wc.world.owned.size : 1 + (Array.isArray(up.tanks) ? up.tanks.filter(t => t !== 'Basic').length : 0), lastSeen: a.w_seen || 0, job: a.w_job || null } : null
         };
-    });
-    res.json(result);
+    }));
 }));
-
+app.get('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
+    const id = req.params.id, u = await DB.get('SELECT id, username, pfp, provider, coins, unlocked_colors, selected_color, high_score, kills, session_token FROM users WHERE id = ?', id);
+    if (!u) return res.status(404).json({ error: 'No such account.' });
+    const wrow = await DB.get('SELECT * FROM world_players WHERE user_id = ?', id), ach = await DB.all('SELECT a.name, a.badge, ua.unlocked_at FROM user_achievements_v2 ua JOIN achievements_v2 a ON a.id = ua.achievement_id WHERE ua.user_id = ? ORDER BY ua.unlocked_at DESC', id);
+    const houses = [...houseOwner].filter(([, o]) => o.owner_id === id).map(([hid, o]) => ({ hid, since: o.purchased_at }));
+    const wc = worldClientOf(id), up = parseUpgrades(wrow && wrow.upgrades), live = Users.get(id);
+    const world = wrow ? {
+        score: Math.floor(wc && wc.player ? wc.player.score : wrow.score), level: wc && wc.player ? wc.player.level : wrow.level, tank: wc && wc.player ? wc.player.tankType : wrow.tank_type,
+        owned: wc ? [...wc.world.owned] : ['Basic', ...(Array.isArray(up.tanks) ? up.tanks.filter(t => t !== 'Basic') : [])], tutorialDone: wc ? !!wc.world.tut : !!up.tut,
+        cash: Math.floor(wc ? wc.world.sessionCoins : wrow.session_coins), job: wrow.job, jobTasks: wrow.job_tasks, car: wrow.owned_car, fuel: wrow.car_fuel, playMinutes: Math.round((wrow.play_ms || 0) / 60000), lastSeen: wrow.last_seen, x: wrow.x, y: wrow.y
+    } : null;
+    let colors = ['#ffffff']; try { colors = JSON.parse(u.unlocked_colors); } catch (e) { }
+    res.json({ ...u, session_token: undefined, has_session: !!u.session_token, coins: live ? live.coins : u.coins, unlocked_colors: colors, online: !!Users.refs.get(id), inWorld: !!wc, world, houses, achievements: ach });
+}));
 // Account edits go through Users so a player who is online sees them at once (and the copy stays in step).
 app.patch('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
     const coins = parseInt(req.body.coins);
     if (isNaN(coins) || coins < 0) return res.status(400).json({ error: "Invalid coins value" });
-    Users.set(req.params.id, { coins }); await DB.barrier();
+    await Users.load(req.params.id); Users.set(req.params.id, { coins }); await DB.barrier();
+    for (const c of allClients) if (c.dbId === req.params.id) { sendToClient(c, { type: 'profile_update', profile: Users.get(c.dbId) }); if (c.world) { c.world.bankCoins = coins; worldPushState(c); } }
+    audit(req, 'account:set-coins', `${req.params.id} → ${coins}`);
     res.json({ success: true });
 }));
-
+app.post('/api/admin/accounts/:id/coins', requireAdmin, ah(async (req, res) => {
+    const d = asInt(req.body.delta); if (!d) return res.status(400).json({ error: 'Enter an amount.' });
+    const u = await Users.load(req.params.id); if (!u) return res.status(404).json({ error: 'No such account.' });
+    Users.addCoins(req.params.id, Math.max(d, -(u.coins || 0))); await DB.barrier();
+    for (const c of allClients) if (c.dbId === req.params.id) { sendToClient(c, { type: 'profile_update', profile: Users.get(c.dbId) }); if (c.world) { c.world.bankCoins = worldBankCoins(c); worldPushState(c); } }
+    audit(req, 'account:coins', `${u.username} ${d > 0 ? '+' : ''}${d}`);
+    res.json({ success: true, coins: Users.get(req.params.id)?.coins });
+}));
+// World progress: reset, or set score / level / owned tanks. Applied live when the player is in the world, else saved.
+app.post('/api/admin/accounts/:id/world', requireAdmin, ah(async (req, res) => {
+    const id = req.params.id, { action } = req.body, wc = worldClientOf(id);
+    const row = await DB.get('SELECT * FROM world_players WHERE user_id = ?', id);
+    if (!row && !wc) return res.status(404).json({ error: 'This account has never played World Mode.' });
+    const tanks = Array.isArray(req.body.tanks) ? req.body.tanks.filter(t => WORLD_TANKS[t]) : null;
+    if (action !== 'reset' && action !== 'set') return res.status(400).json({ error: 'Unknown action.' });
+    if (wc) {
+        const w = wc.world, p = wc.player;
+        if (action === 'reset') {
+            w.owned = new Set(['Basic']); w.sessionCoins = 0;
+            if (p) { p.score = 0; p.level = 1; p.maxHp = 100; p.radius = 20; p.statPoints = 0; p.xp = 0; worldSetTank(wc, 'Basic'); p.hp = p.getEffectiveMaxHp(); }
+            w.prog = { score: 0, level: 1, statPoints: 0, stats: p ? [...p.stats] : w.prog.stats, tankType: 'Basic' };
+            worldNotice(wc, 'An admin reset your World Mode progress.', { level: 'warn', sessionCoins: 0 });
+        } else {
+            if (tanks) { w.owned = new Set(['Basic', ...tanks]); if (p && !w.owned.has(p.tankType)) worldSetTank(wc, 'Basic'); }
+            if (p && req.body.score != null) { p.score = Math.max(0, asInt(req.body.score)); }
+            if (p && req.body.level != null) { const lvl = clamp(asInt(req.body.level, 1), 1, MAX_LEVEL); p.level = lvl; p.maxHp = 100 + 15 * (lvl - 1); p.radius = lvl > 1 ? 20 + lvl * 0.3 : 20; p.hp = Math.min(p.hp, p.getEffectiveMaxHp()); }
+            if (p) p.xp = p.level >= MAX_LEVEL ? 0 : Math.max(0, p.score - LEVEL_REQUIREMENTS[p.level]);
+        }
+        worldPushState(wc); worldSave(wc);
+    } else {
+        const up = parseUpgrades(row.upgrades);
+        if (action === 'reset') {
+            up.tanks = [];
+            await DB.run("UPDATE world_players SET score=0, level=1, stat_points=0, tank_type='Basic', session_coins=0, upgrades=? WHERE user_id=?", JSON.stringify(up), id);
+        } else {
+            if (tanks) up.tanks = tanks.filter(t => t !== 'Basic');
+            const owned = ['Basic', ...(up.tanks || [])], tank = owned.includes(row.tank_type) ? row.tank_type : 'Basic';
+            const score = req.body.score != null ? Math.max(0, asInt(req.body.score)) : row.score, level = req.body.level != null ? clamp(asInt(req.body.level, 1), 1, MAX_LEVEL) : row.level;
+            await DB.run('UPDATE world_players SET score=?, level=?, tank_type=?, upgrades=? WHERE user_id=?', score, level, tank, JSON.stringify(up), id);
+        }
+    }
+    audit(req, 'account:world-' + action, `${id}${action === 'set' ? ` score=${req.body.score ?? '-'} level=${req.body.level ?? '-'} tanks=${tanks ? tanks.length : '-'}` : ''}`);
+    res.json({ success: true, live: !!wc });
+}));
 app.post('/api/admin/accounts/:id/reset', requireAdmin, ah(async (req, res) => {
     Users.set(req.params.id, { coins: 0, unlocked_colors: JSON.stringify(['#ffffff']), selected_color: '#ffffff' }); await DB.barrier();
+    audit(req, 'account:reset-cosmetics', req.params.id);
     res.json({ success: true });
 }));
-
 app.delete('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
+    for (const c of [...allClients]) if (c.dbId === req.params.id) { try { c.ws.close(4000, 'Account deleted'); } catch (e) { } }
     Users.forget(req.params.id);
     await DB.run("DELETE FROM users WHERE id = ?", req.params.id);
+    audit(req, 'account:delete', req.params.id);
     res.json({ success: true });
 }));
-
 app.post('/api/admin/accounts/:id/expire', requireAdmin, ah(async (req, res) => {
     Users.set(req.params.id, { session_token: null }); await DB.barrier();
+    audit(req, 'account:expire-session', req.params.id);
     res.json({ success: true });
 }));
-
 app.post('/api/admin/expire-all-sessions', requireAdmin, ah(async (req, res) => {
     for (const r of Users.map.values()) r.session_token = null;
     await DB.run("UPDATE users SET session_token = NULL");
+    audit(req, 'account:expire-all-sessions');
     res.json({ success: true });
 }));
 
-// ===================== ADMIN: GAME CONFIG =====================
-
-app.get('/api/admin/game-config', requireAdmin, ah(async (req, res) => {
-    const keys = ['maintenance_mode', 'motd', 'coin_multiplier', 'max_bots'];
-    const config = {};
-    for (const k of keys) {
-        const row = await DB.get("SELECT value FROM bot_config WHERE key = ?", k);
-        config[k] = row ? row.value : null;
-    }
-    config.sandbox_mode = sandboxMode;
-    res.json(config);
+// ---- bans (manual) ----
+app.post('/api/admin/bans', requireAdmin, ah(async (req, res) => {
+    const ip = String(req.body.ip || '').trim(); if (!ip) return res.status(400).json({ error: 'Enter an IP.' });
+    bannedIps.add(ip); await DB.run("INSERT OR REPLACE INTO banned_ips_v2 (ip_hash, timestamp, reason) VALUES (?, ?, ?)", ip, Date.now(), String(req.body.reason || 'Manual ban').slice(0, 200));
+    let kicked = 0; for (const c of [...allClients]) if (c.ipHash === ip) { kicked++; try { c.ws.close(4000, 'Banned'); } catch (e) { } if (c.player) c.player.markedForDeletion = true; }
+    audit(req, 'ban', `${ip} (${kicked} connection${kicked === 1 ? '' : 's'} closed)`);
+    res.json({ success: true, kicked });
 }));
 
+// ---- game config ----
+const CONFIG_KEYS = ['maintenance_mode', 'motd', 'coin_multiplier', 'world_score_multiplier'];
+async function loadGameConfig() {
+    for (const r of await DB.all(`SELECT key, value FROM bot_config WHERE key IN (${CONFIG_KEYS.map(() => '?').join(',')})`, ...CONFIG_KEYS)) applyGameConfigRow(r.key, r.value);
+    const sb = await DB.get("SELECT value FROM bot_config WHERE key = 'sandbox_mode'"); if (sb) sandboxMode = sb.value === 'true';
+}
+app.get('/api/admin/game-config', requireAdmin, (req, res) => {
+    res.json({ maintenance_mode: GameConfig.maintenance, motd: GameConfig.motd, coin_multiplier: GameConfig.coinMul, world_score_multiplier: GameConfig.scoreMul, sandbox_mode: sandboxMode });
+});
 app.post('/api/admin/game-config', requireAdmin, ah(async (req, res) => {
-    const { maintenance_mode, motd, coin_multiplier, max_bots, sandbox_mode } = req.body;
-    const entries = { maintenance_mode, motd, coin_multiplier, max_bots };
-    const list = [];
-    for (const [k, v] of Object.entries(entries)) {
-        if (v !== undefined) list.push(["INSERT OR REPLACE INTO bot_config (key, value) VALUES (?, ?)", [k, String(v)]]);
-    }
+    const list = [], changed = [];
+    for (const k of CONFIG_KEYS) if (req.body[k] !== undefined) { const v = String(req.body[k]); list.push(["INSERT OR REPLACE INTO bot_config (key, value) VALUES (?, ?)", [k, v]]); applyGameConfigRow(k, v); changed.push(k + '=' + v.slice(0, 40)); }
     if (list.length) await DB.tx(list);
-    if (sandbox_mode !== undefined) {
-        setSandboxMode(sandbox_mode === true || sandbox_mode === 'true');
-    }
-    res.json({ success: true, sandbox_mode: sandboxMode });
+    if (req.body.sandbox_mode !== undefined) { setSandboxMode(req.body.sandbox_mode === true || req.body.sandbox_mode === 'true'); changed.push('sandbox_mode=' + sandboxMode); }
+    if (req.body.maintenance_mode !== undefined && GameConfig.maintenance)
+        for (const c of allClients) if (!isAdminClient(c)) sendToClient(c, { type: 'broadcast', msgType: 'maintenance', message: 'Maintenance mode is on – new games cannot be started for now.' });
+    if (changed.length) audit(req, 'config', changed.join(', '));
+    res.json({ success: true, sandbox_mode: sandboxMode, config: { maintenance_mode: GameConfig.maintenance, motd: GameConfig.motd, coin_multiplier: GameConfig.coinMul, world_score_multiplier: GameConfig.scoreMul } });
 }));
 
-// ===================== ADMIN: BROADCAST =====================
-
+// ---- broadcast / kick all / downtime ----
 app.post('/api/admin/broadcast', requireAdmin, (req, res) => {
-    const { message, type } = req.body;
+    const { message, type } = req.body, target = req.body.target || 'all';
     if (!message) return res.status(400).json({ error: "Message is required" });
     let sent = 0;
-    for (const room of Object.values(rooms).concat(Object.values(sandboxRooms))) {
-        if (room.status !== 'running') continue;
-        for (const client of room.clients) {
-            if (client.ws && client.ws.readyState === WebSocket.OPEN) {
-                wsSendObj(client.ws, ({ type: 'broadcast', msgType: type || 'announcement', message }));
-                sent++;
-            }
-        }
+    for (const c of allClients) {
+        if (target !== 'all' && adminWhere(c) !== target) continue;
+        if (c.ws.readyState === WebSocket.OPEN) { wsSendObj(c.ws, { type: 'broadcast', msgType: type || 'announcement', message: String(message).slice(0, 500) }); sent++; }
     }
+    audit(req, 'broadcast', `[${target}/${type || 'announcement'}] ${message}`);
     res.json({ sent });
 });
-
-// ===================== ADMIN: KICK ALL =====================
-
 app.post('/api/admin/kick-all', requireAdmin, (req, res) => {
-    for (const room of Object.values(rooms).concat(Object.values(sandboxRooms))) {
-        for (const client of [...room.clients]) {
-            try { client.ws.close(4000, "Kicked by admin"); } catch(e) {}
-            if (client.player) client.player.markedForDeletion = true;
-        }
-    }
-    res.json({ success: true });
+    let n = 0;
+    for (const c of [...allClients]) { if (req.body && req.body.keepAdmin && isAdminClient(c)) continue; try { c.ws.close(4000, "Kicked by admin"); n++; } catch (e) { } if (c.player) c.player.markedForDeletion = true; }
+    audit(req, 'kick-all', n + ' connection(s)');
+    res.json({ success: true, kicked: n });
 });
-
-// ===================== ADMIN: DOWNTIME =====================
-
 app.post('/api/admin/downtime', requireAdmin, ah(async (req, res) => {
     const { title, message, severity, estimated_end } = req.body;
     if (!title || !message) return res.status(400).json({ error: "Title and message are required" });
@@ -1038,6 +1348,7 @@ app.post('/api/admin/downtime', requireAdmin, ah(async (req, res) => {
         INSERT INTO changelogs (title, description, markdown, date, sort_order, type, estimated_end)
         VALUES (?, ?, ?, ?, ?, 'downtime', ?)
     `, title, message, markdown, Date.now(), 999, endTime);
+    audit(req, 'downtime', title);
     res.json({ success: true });
 }));
 
@@ -1733,7 +2044,8 @@ this.baseMaxHpBeforePowerup = null;
 }
 
 getEffectiveMaxHp() {
-    return this.maxHp + (this.stats[1] * 20);
+    const base = this.maxHp + (this.stats[1] * 20);
+    return this.worldFx && this.worldFx.armor ? base * (1 + this.worldFx.armor) : base;   // World Mode garage: armor tanks
 }
 
 getPowerupDamageMultiplier() {
@@ -1745,16 +2057,18 @@ getPowerupReloadMultiplier() {
 }
 
 getPowerupMoveMultiplier() {
-    return (this.getPowerupActive('movementSpeed') ? 1.5 : 1) * (this.worldSpeedUntil > Date.now() ? 1.25 : 1);
+    return (this.getPowerupActive('movementSpeed') ? 1.5 : 1) * (this.worldSpeedUntil > Date.now() ? 1.25 : 1) * (this.worldFx && this.worldFx.speed && !this.vehicle ? 1 + this.worldFx.speed : 1);
 }
 
 getPowerupBulletSpeedMultiplier() {
     return this.getPowerupActive('bulletSpeed') ? 1.5 : 1;
 }
-    addXP(amt) {
-        if(['square','triangle','pentagon','hexagon'].includes(this.type)) return;
+    // Returns the score actually added. raw = true skips the World Mode score perk (admin grants).
+    addXP(amt, raw) {
+        if(['square','triangle','pentagon','hexagon'].includes(this.type)) return 0;
+        if (!raw && this.worldFx && this.worldFx.score) amt = Math.round(amt * (1 + this.worldFx.score));
         this.score += amt; 
-        if(this.level >= MAX_LEVEL) return;
+        if(this.level >= MAX_LEVEL) return amt;
         
         while(this.level < MAX_LEVEL && this.score >= LEVEL_REQUIREMENTS[this.level + 1]) {
             this.level++; 
@@ -1765,7 +2079,7 @@ getPowerupBulletSpeedMultiplier() {
         }
         
         let prevReq = LEVEL_REQUIREMENTS[this.level];
-        this.xp = this.level === MAX_LEVEL ? 0 : this.score - prevReq; 
+        this.xp = this.level === MAX_LEVEL ? 0 : Math.max(0, this.score - prevReq);   // World Mode: score can be spent, the level stays 
         if (this.isPlayer && this.ws && !this.room.isSandbox) {
     const client = this.room.clients.find(c => c.player === this);
 
@@ -1790,6 +2104,7 @@ getPowerupBulletSpeedMultiplier() {
         }
     }
 }
+        return amt;
     }
 
     // Target selection for a player's drones while in autopilot. Mirrors the bot
@@ -1821,12 +2136,12 @@ getPowerupBulletSpeedMultiplier() {
                 if (isInProtectedBase(this.room, e, this.team)) return;
                 if (e.tankType === 'Manager' && e.opacity < 0.15) return;
                 let detectionDist = 300 + (Math.min(e.score, 17000) / 17000) * 700;
-                if (this.tankType === 'Overlord') detectionDist *= 1.2;
+                if ((this.tankType === 'Overlord' || this.tankType === 'Overseer')) detectionDist *= 1.2;
                 if (distSq < detectionDist * detectionDist && distSq < minEnemyDistSq) {
                     minEnemyDistSq = distSq; enemyTarget = e;
                 }
             } else if (isShape) {
-                if (this.tankType === 'Overlord') return; // bot Overlords ignore shapes
+                if ((this.tankType === 'Overlord' || this.tankType === 'Overseer')) return; // bot Overlords ignore shapes
                 if (isInEnemyBase(this.room, e, this.team)) return;
                 if (distSq < minShapeDistSq) { minShapeDistSq = distSq; shapeTarget = e; }
             }
@@ -1935,11 +2250,12 @@ if (this.maxHealthPowerupActive &&
 if (this.hp < effectiveMaxHp) {
     let timeSinceDamage = Date.now() - this.lastDamageTime;
 
+    const regenMul = this.worldFx && this.worldFx.regen ? 1 + this.worldFx.regen : 1;   // World Mode garage: Medic
     if (timeSinceDamage >= 30000) {
-        this.hp += effectiveMaxHp * 0.05;
+        this.hp += effectiveMaxHp * 0.05 * regenMul;
     } else {
         // Existing tank regen.
-        this.hp += 0.1 * (1 + this.stats[0] * 1);
+        this.hp += 0.1 * (1 + this.stats[0] * 1) * regenMul;
     }
 
     // +10% max HP/sec from the powerup.
@@ -2061,7 +2377,7 @@ if (this.hp < effectiveMaxHp) {
                         // Invisible Manager tanks are undetectable by AI
                         if (e.tankType === 'Manager' && e.opacity < 0.15) return;
                         let detectionDist = 300 + (Math.min(e.score, 17000) / 17000) * 700;
-                        if (this.tankType === 'Overlord') detectionDist *= 1.2;
+                        if ((this.tankType === 'Overlord' || this.tankType === 'Overseer')) detectionDist *= 1.2;
                         let detectionSq = detectionDist * detectionDist;
                         
                         if(distSq < detectionSq && distSq < minEnemyDistSq && (!mz || mz.los(this.x, this.y, e.x, e.y, 4))) { 
@@ -2076,7 +2392,7 @@ if (this.hp < effectiveMaxHp) {
                             powerupTarget = e;
                         }
                     } else if (isShape) {
-                        if (this.tankType === 'Overlord') return;
+                        if ((this.tankType === 'Overlord' || this.tankType === 'Overseer')) return;
                         // Skip shapes inside enemy bases — the AI can't enter those zones
                         // and will get stuck. Own base is allowed since bots can walk there.
                         if (isInEnemyBase(this.room, e, this.team)) return;
@@ -2219,7 +2535,7 @@ isShooting = (aimError < 0.25 && dist < 1050);
                         this.vx -= Math.cos(evadeAngle) * moveSpeed;
                         this.vy -= Math.sin(evadeAngle) * moveSpeed;
                     } else {
-                        let keepDist = this.tankType === 'Overlord' ? 450 : (this.tankType === 'Sniper' ? 300 : (target.isShape ? 50 : 150));
+                        let keepDist = (this.tankType === 'Overlord' || this.tankType === 'Overseer') ? 450 : (this.tankType === 'Sniper' ? 300 : (target.isShape ? 50 : 150));
                         let dx = target.x - this.x;
                         let dy = target.y - this.y;
                         let distSq = dx*dx + dy*dy;
@@ -2332,23 +2648,11 @@ if (tooDeep) {
             if (mz && navX !== null) isShooting = this.mazeSteer(preVx, preVy, navX, navY, moveSpeed, isShooting);
             
             if (this.thinkTimer === 0) {
-                if (this.level >= 15 && this.tankType === 'Basic' && this.type === 'ai') {
-                    if (Math.random() > 0.20) { 
-                        const choices = ['Twin', 'Sniper', 'Machine Gun', 'Flank Guard']; 
-                        this.tankType = choices[Math.floor(Math.random() * choices.length)];
-                    }
-                } else if (this.level >= 30) {
-                    if (Math.random() > 0.10) { 
-                        let opts = [];
-                        if (this.tankType === 'Sniper') opts = [Math.random() < 0.30 ? 'Sniper' : (Math.random() < 0.5 ? 'Overlord' : 'Predator')];
-                        else if (this.tankType === 'Twin') opts = ['Octo Tank', 'Triplet', 'Twin Flank', 'Pentashot'];
-                        else if (this.tankType === 'Flank Guard') opts = ['Tri-angle', 'Octo Tank', 'Twin Flank'];
-                        else if (this.tankType === 'Machine Gun') opts = ['Destroyer', 'Sprayer', 'Railgun'];
-                        
-                        if (opts.length > 0) {
-                            this.tankType = opts[Math.floor(Math.random() * opts.length)];
-                        }
-                    }
+                // bots climb the same tree as players: one tier at a time, once their level allows it
+                const opts = (UPGRADE_TREE[this.tankType] || []).filter(t => this.level >= TANK_LEVEL[t]);
+                if (opts.length && Math.random() > 0.2) {
+                    this.tankType = opts[Math.floor(Math.random() * opts.length)];
+                    this.barrelTimers = [];
                 }
             }
         }
@@ -2387,6 +2691,7 @@ if (tooDeep) {
         }
         
         if (isShooting) shoot(this);
+        else if (specs.maxDrones && !specs.isDroneSpawner && !this.vehicle && !this.flight && !this.taxiRide && !(this.room && this.room.noCombat)) shoot(this, true);   // Hybrid drones
         this.wasShooting = isShooting;
         
         if(this.type === 'ai' && this.statPoints > 0){
@@ -2442,6 +2747,7 @@ function getActivePowerups(entity, now = Date.now()) {
     }
     return result || NO_POWERUPS;
 }
+const DRONE_SWARM = new Set(['Overlord', 'Overseer', 'Necromancer']);   // drone tanks whose idle drones orbit the owner
 class Drone {
     constructor(room, x, y, owner) {
         this.room = room;
@@ -2476,7 +2782,7 @@ class Drone {
 
         let tx = this.x, ty = this.y, moving = false;
 
-        if (this.owner.isPlayer && !this.owner.droneAutopilot) {
+        if (this.owner.isPlayer && !this.owner.droneAutopilot && !this.auto) {
             tx = this.owner.inputs.mouseX; ty = this.owner.inputs.mouseY;
             moving = true;
             if(this.owner.inputs.repel) {
@@ -2495,7 +2801,7 @@ class Drone {
                     ty = this.y + Math.sin(ang) * 500; 
                     moving = true;
                 } 
-                else if (['Overlord', 'Necromancer'].includes(this.owner.tankType) && distSq > 360000 && distSq <= 1000000) {
+                else if (DRONE_SWARM.has(this.owner.tankType) && distSq > 360000 && distSq <= 1000000) {
                     let angToTarget = Math.atan2(this.owner.aiTarget.y - this.y, this.owner.aiTarget.x - this.x);
                     tx = this.x + Math.cos(angToTarget) * 800; 
                     ty = this.y + Math.sin(angToTarget) * 800; 
@@ -2505,8 +2811,8 @@ class Drone {
                 }
             } else {
                 // No owner target — keep drones leashed close to owner
-                const isOverlordType = ['Overlord', 'Necromancer'].includes(this.owner.tankType);
-                const leashRadius = isOverlordType ? 300 : 1000;
+                const isOverlordType = DRONE_SWARM.has(this.owner.tankType);
+                const leashRadius = isOverlordType ? 300 : this.auto ? 520 : 1000;
                 const droneDx = this.x - this.owner.x;
                 const droneDy = this.y - this.owner.y;
                 const droneDistSq = droneDx * droneDx + droneDy * droneDy;
@@ -2643,7 +2949,8 @@ function leaveRoom(client) {
 
 // ===================== GAME LOGIC =====================
 
-function shoot(who) {
+// droneOnly: only the self-guided drone hatches (Hybrid) – they keep their drones out even while not firing.
+function shoot(who, droneOnly) {
     if(who.markedForDeletion) return;
     const specs = TANK_SPECS[who.tankType];
     const room = who.room;
@@ -2659,9 +2966,9 @@ function shoot(who) {
 
 let baseDmg =
     (8 + (who.stats[5] * 3)) *
-    who.getPowerupDamageMultiplier();
+    who.getPowerupDamageMultiplier() * (who.worldFx && who.worldFx.damage ? 1 + who.worldFx.damage : 1);
     let basePen = 1 + (who.stats[4]*0.5);
-    if (who.tankType === 'Destroyer') {
+    if (specs.heavyPen) {                 // Destroyer, Hybrid, Annihilator
         basePen *= 10;
     }
     if(specs.isDroneSpawner) {
@@ -2675,13 +2982,23 @@ let baseDmg =
     }
 
     specs.barrels.forEach((b, i) => {
+        if (b.drone) {                        // a hatch for self-guided drones (Hybrid)
+            if (who.barrelTimers[i] <= 0 && who.activeDrones < (specs.maxDrones || 2)) {
+                const d = new Drone(room, who.x + Math.cos(who.angle + b.angle) * who.radius, who.y + Math.sin(who.angle + b.angle) * who.radius, who);
+                d.auto = true; room.drones.push(d);
+                who.barrelTimers[i] = Math.max(10, baseReload * (b.rel || 1));
+            }
+            return;
+        }
+        if (droneOnly) return;
         if (who.barrelTimers[i] <= 0) {
             let bSpeed = baseSpeed * (b.spd || 1);
             let bDmg = baseDmg * (b.dmg || 1);
             let spreadAngle = (Math.random() - 0.5) * (b.spread || 0);
             let finalAngle = who.angle + (b.angle || 0) + spreadAngle;
-            let bx = who.x + Math.cos(who.angle + (b.angle || 0)) * (b.l || 1.8) * who.radius - Math.sin(who.angle) * (b.y || 0);
-            let by = who.y + Math.sin(who.angle + (b.angle || 0)) * (b.l || 1.8) * who.radius + Math.cos(who.angle) * (b.y || 0);
+            const ba = who.angle + (b.angle || 0);
+            let bx = who.x + Math.cos(ba) * (b.l || 1.8) * who.radius - Math.sin(ba) * (b.y || 0);
+            let by = who.y + Math.sin(ba) * (b.l || 1.8) * who.radius + Math.cos(ba) * (b.y || 0);
 
             let recoilMult = b.recoilMult || 1;
             let recoilForce = (1.5 + bDmg * 0.05) * (b.dmg || 1) * recoilMult;
@@ -3191,7 +3508,7 @@ function updateRoom(room) {
                 let client = room.clients.find(c => c.player === e);
                 if (client && client.dbId && !room.isSandbox) {
                     // rewards are applied to the in-memory account (and written through by the database worker)
-                    const uid = client.dbId, ws2 = client.ws, score = e.score, earnedCoins = Math.floor(score / 1000);
+                    const uid = client.dbId, ws2 = client.ws, score = e.score, earnedCoins = Math.floor(score / 1000 * GameConfig.coinMul);
                     const reward = userRecord => {
                         if (!userRecord) return;
                         const isNewHighScore = score > (userRecord.high_score || 0);
@@ -5498,10 +5815,11 @@ function worldCollideEntity(e) {
 }
 // Driven car: bicycle-style steering, 3-circle body against all static colliders and other cars.
 function worldStepVehicle(e) {
-    const v = e.vehicle, spec = v.spec, inp = e.inputs || {};
+    const v = e.vehicle, fx = e.worldFx || NO_FX, carK = 1 + (fx.car || 0), inp = e.inputs || {};
+    const spec = carK > 1 ? { ...v.spec, speed: v.spec.speed * carK, accel: v.spec.accel * carK } : v.spec;   // garage: Racer
     const fc = e.room.clients.find(c => c.player === e), fw = fc && fc.world;
     if (fw) {                                                       // fuel: burns with distance; an empty tank only lets you coast
-        fw.fuel = Math.max(0, (fw.fuel ?? 100) - Math.abs(v.v) * (FUEL_RATE[spec.id] || 0.0002));
+        fw.fuel = Math.max(0, (fw.fuel ?? 100) - Math.abs(v.v) * (FUEL_RATE[spec.id] || 0.0002) * (1 - (fx.fuel || 0)));
         if (fw.fuel <= 0 && inp.up) { inp.up = false; worldNoticeOnce(fc, 'nofuel', '⛽ Out of fuel! Buy a fuel can at a grocery, or hail a taxi (map).'); }
         else if (fw.fuel < 12 && fw.fuel > 0) worldNoticeOnce(fc, 'lowfuel', `⛽ Low fuel (${Math.round(fw.fuel)}%) – find a fuel station (map: ⛽).`);
     }
@@ -5548,7 +5866,8 @@ function worldStepVehicle(e) {
         const cOld = worldCityAt(e.x, e.y), cNew = worldCityAt(nx, ny);
         if (cOld !== cNew && Date.now() - (e.tollAt || 0) > 10000) {
             const toll = (cNew || cOld).toll;
-            if (worldPayToll(tc, toll)) { e.tollAt = Date.now(); worldNotice(tc, `Toll gate: -${toll} coins. ${cNew ? 'Welcome to ' + cNew.name : 'Leaving ' + cOld.name}.`); }
+            if (fx.toll) { e.tollAt = Date.now(); worldNotice(tc, `🏷 VIP: toll waived. ${cNew ? 'Welcome to ' + cNew.name : 'Leaving ' + cOld.name}.`); }
+            else if (worldPayToll(tc, toll)) { e.tollAt = Date.now(); worldNotice(tc, `Toll gate: -${toll} coins. ${cNew ? 'Welcome to ' + cNew.name : 'Leaving ' + cOld.name}.`); }
             else { nx = e.x; ny = e.y; v.v = 0; if (Date.now() - (e.tollMsg || 0) > 3000) { e.tollMsg = Date.now(); worldNotice(tc, `Toll gate: you need ${toll} coins (cash or bank) to pass.`, { level: 'bad' }); } }
         }
     }
@@ -5558,13 +5877,16 @@ function worldStepVehicle(e) {
 // ---- progress / persistence ------------------------------------------------------------------
 function worldApplyProgress(ent, prog) {
     ent.score = Math.max(0, prog.score || 0);
+    // Score is also the garage currency, so spending it never takes a level away: the level is the highest one reached.
     let lvl = 1;
     while (lvl < MAX_LEVEL && ent.score >= LEVEL_REQUIREMENTS[lvl + 1]) lvl++;
+    lvl = clamp(Math.max(lvl, prog.level | 0), 1, MAX_LEVEL);
     ent.level = lvl; ent.maxHp = 100 + 15 * (lvl - 1); ent.radius = lvl > 1 ? 20 + lvl * 0.3 : 20;
     ent.stats = Array.isArray(prog.stats) && prog.stats.length === 8 ? prog.stats.map(n => clamp(n | 0, 0, 7)) : [0, 0, 0, 0, 0, 0, 0, 0];
     ent.statPoints = Math.max(0, prog.statPoints | 0);
     ent.tankType = TANK_SPECS[prog.tankType] ? prog.tankType : 'Basic';
-    ent.xp = lvl >= MAX_LEVEL ? 0 : ent.score - LEVEL_REQUIREMENTS[lvl];
+    ent.worldFx = worldFxFor(ent.tankType);
+    ent.xp = lvl >= MAX_LEVEL ? 0 : Math.max(0, ent.score - LEVEL_REQUIREMENTS[lvl]);
     ent.hp = ent.getEffectiveMaxHp(); ent.barrelTimers = [];
 }
 function worldSnapshot(client) {
@@ -5588,7 +5910,7 @@ function worldSave(client) {
     const saveData = {
         userId: client.dbId,
         x: ex.x - W_CX, y: ex.y - W_CY,
-        upgrades: JSON.stringify({ stats: w.prog.stats }),
+        upgrades: JSON.stringify({ stats: w.prog.stats, tanks: [...(w.owned || [])], tut: w.tut ? 1 : 0 }),
         now, car: w.car || null,
         sessionCoins: Math.max(0, Math.floor(w.sessionCoins || 0)),
         score: w.prog.score, level: w.prog.level, tankType: w.prog.tankType,
@@ -5620,7 +5942,8 @@ function worldPushState(client) {
         job: co ? { co: co.id, name: co.name, role: co.role, pay: co.pay, kind: co.kind, rank: WORLD_RANKS[worldRank(w)], tasks: w.jobTasks || 0, next: worldRank(w) < WORLD_RANKS.length - 1 ? WORLD_RANK_TASKS - (w.jobTasks || 0) % WORLD_RANK_TASKS : 0, perk: co.perk ? WORLD_PERKS[co.perk] : null, level: worldCoLevel(co), left: Math.max(0, worldFireMs(co) - (w.playMs - w.jobLast)) } : null,
         car: w.car ? { model: w.car, driven: !!client.player?.vehicle, x: pc?.x ?? null, y: pc?.y ?? null, a: pc?.a ?? 0, fuel: Math.round((w.fuel ?? 100) * 10) / 10 } : null,
         souv: [...(w.souv || [])], souvTotal: W_CITIES.length, stay: worldStayValid(w) ? { name: WL.buildingById.get(w.stay.bid).nm || 'Room', left: w.stay.until - Date.now() } : null,
-        house: worldFirstHouse(client.dbId)
+        house: worldFirstHouse(client.dbId),
+        garage: worldGarageState(client), ext: w.ext ? { x: Math.round(w.ext.x), y: Math.round(w.ext.y) } : null
     });
 }
 
@@ -5676,7 +5999,8 @@ function worldGoto(client, scene, x, y) {
     client.room = room; client.player = ent; client.spectatingId = null;
     w.scene = scene; w.dead = false; w.task = null; w.promptKey = null; w.invulnerableUntil = Date.now() + 2500;
     if (scene === 'ext') w.ext = { x: ent.x, y: ent.y };
-    sendWorld(client, 'world_scene', { scene: scene === 'ext' ? 'ext' : 'int', key: scene, interior: scene === 'ext' ? null : worldPublicInterior(room.def), fs: room.fstate || {}, x: ent.x, y: ent.y });
+    else { const at = worldSceneAnchor(scene, room.def); if (at) w.ext = at; }   // inside a building you "are" at its door (map, satnav, saves)
+    sendWorld(client, 'world_scene', { scene: scene === 'ext' ? 'ext' : 'int', key: scene, interior: scene === 'ext' ? null : worldPublicInterior(room.def), fs: room.fstate || {}, x: ent.x, y: ent.y, ext: w.ext ? { x: Math.round(w.ext.x), y: Math.round(w.ext.y) } : null });
     wsSendObj(client.ws, ({ type: 'init', id: ent.id, team: 0, nc: ent.nameColor, name1: ent.name }));
     w.bankCoins = worldBankCoins(client);
     worldPushState(client);
@@ -5710,7 +6034,7 @@ function worldSpawnNewlyOrAfterDeath(client) {
 }
 
 // ---- chunk streaming ---------------------------------------------------------------------------
-function worldViewScale(p) { return Math.max(1, (1 + ((p.level || 1) - 1) * 0.011) * (p.flight ? 1.4 + 1.6 * p.flight.alt : p.vehicle ? 1.5 : 1) * (p.getPowerupActive('fov') ? 1.3 : 1)); }
+function worldViewScale(p) { return Math.max(1, (1 + ((p.level || 1) - 1) * 0.011) * (p.flight ? 1.4 + 1.6 * p.flight.alt : p.vehicle ? 1.5 : 1) * (p.getPowerupActive('fov') ? 1.3 : 1) * (1 + ((p.worldFx && p.worldFx.vision) || 0))); }
 function worldStreamChunks(client, force) {
     const w = client.world, p = client.player; if (!w || !p || w.scene !== 'ext' || !WL) return;
     if (Math.abs(p.y - W_YEQ) > W_EXTY * 0.62) return;                     // out over the polar oceans: there is nothing to stream
@@ -5734,7 +6058,7 @@ function worldSendStatic(client) {
         cities: W_CITIES.map(c => ({ id: c.id, name: c.name, code: c.code, cx: c.cx, cy: c.cy, tz: c.tz, theme: c.theme, style: c.style, culture: c.culture, toll: c.toll, home: !!c.home, size: c.size, border: c.border, bp: c.bp })),
         airports: WL.airports.map(a => ({ city: a.city, name: a.name, code: a.code, x0: a.x0, x1: a.x1, ry: a.ry, ty: a.ty, endW: a.endW, endE: a.endE, sb: a.sb, door: a.door, design: a.design, mega: a.mega || 0, stands: a.stands.map(q => [q.x, q.y, q.a, q.g, q.ox, q.oy, q.ex, q.remote, q.t || 0]), rws: a.rws || [], blk: a.blk || null, terms: (a.terms || []).map(t => ({ n: t.n, label: t.label, door: t.door })), crew: a.crew || [] })),
         cars: WORLD_CARS, carColors: WORLD_CAR_COLORS,
-        companies: W_COMPANIES, spawn: WL.spawn, bank: bld(WL.bank), dealer: bld(WL.dealer), fireMs: WORLD_FIRE_MS, taskMs: WORLD_TASK_MS, items: WORLD_ITEMS, shopKinds: SHOP_KINDS, stallKinds: STALL_KINDS, ranks: WORLD_RANKS, inflight: INFLIGHT_MENU
+        companies: W_COMPANIES, spawn: WL.spawn, bank: bld(WL.bank), dealer: bld(WL.dealer), fireMs: WORLD_FIRE_MS, taskMs: WORLD_TASK_MS, items: WORLD_ITEMS, shopKinds: SHOP_KINDS, stallKinds: STALL_KINDS, ranks: WORLD_RANKS, inflight: INFLIGHT_MENU, tanks: WORLD_TANKS
     });
     sendWorld(client, 'world_houses', { list: [...houseOwner].map(([hid, o]) => [hid, o.name, o.owner_id === client.dbId ? 1 : 0]) });
     sendWorld(client, 'world_branches', { list: [...(WL.branch || [])] });
@@ -5768,7 +6092,7 @@ function worldDeposit(client) {
 function worldBuyHouse(client, b) {
     const w = client.world;
     if (houseOwner.has(b.hid)) { worldNotice(client, 'Someone already owns this house.'); return; }
-    const price = b.price, u = Users.get(client.dbId);
+    const price = worldCPrice(client, b.price), u = Users.get(client.dbId);
     if (!u || (u.coins || 0) < price) { worldNotice(client, `You need ${fmtMoney(price)} coins in your account. Deposit your cash at the bank first.`); return; }
     // ownership and the balance change in memory right away (the game thread is the only writer); the worker persists both together
     const now = Date.now(), name = u.username || 'Resident';
@@ -5801,7 +6125,7 @@ function worldBuyCar(client, model) {
     const w = client.world, spec = WORLD_CARS.find(c => c.id === model);
     if (!spec) return;
     if (w.car === spec.id) { worldNotice(client, `You already own a ${spec.name}.`); return; }
-    const old = w.car ? WORLD_CARS.find(c => c.id === w.car) : null, cost = spec.price - (old ? Math.floor(old.price * 0.5) : 0);
+    const old = w.car ? WORLD_CARS.find(c => c.id === w.car) : null, cost = Math.max(0, worldCPrice(client, spec.price) - (old ? Math.floor(old.price * 0.5) : 0));
     const u = Users.get(client.dbId);
     if (!u || (u.coins || 0) < cost) { worldNotice(client, `The ${spec.name} costs ${fmtMoney(cost)} coins${old ? ' after trade-in' : ''}. Deposit cash at the bank first.`); return; }
     Users.addCoins(client.dbId, -cost);
@@ -5995,7 +6319,7 @@ function airItinActions(client, A, remote) {
 }
 function worldBuyItin(client, A, key, cls, remote) {
     const w = client.world, o = A && airFindItin(A, key); if (!o) return false;
-    const price = cls === 'J' ? o.fareJ : o.fare, l0 = o.legs[0], B = WL.airportByCity.get(o.legs[o.legs.length - 1].to), cB = W_CITIES.find(c => c.id === B.city);
+    const price = worldCPrice(client, cls === 'J' ? o.fareJ : o.fare), l0 = o.legs[0], B = WL.airportByCity.get(o.legs[o.legs.length - 1].to), cB = W_CITIES.find(c => c.id === B.city);
     if (!worldPayToll(client, price)) { worldNotice(client, `That ticket costs ${fmtMoney(price)} coins.`, { level: 'bad' }); return false; }
     const plan = airPlan(o.legs, Date.now() + (remote ? AIR_LEAD_REMOTE : AIR_LEAD_DESK));
     w.itin = { key, legs: plan, i: 0, cls, fare: price, until: plan[plan.length - 1].arr + 30 * 60000 };
@@ -6291,8 +6615,9 @@ function pilotFinish(client, auto) {
     const pos = { x: A.off.x, y: A.off.y }; layoutPushOut(WL, pos, e.radius); e.x = pos.x; e.y = pos.y; w.ext = { x: e.x, y: e.y };
     let pay = 0;
     if (atDest && co && co.kind === 'pilot') {
-        const k = pilotLandingFactor(f); pay = Math.round(f.pay * k);
+        const k = pilotLandingFactor(f); pay = Math.round(f.pay * k * worldPayMul(client));
         w.sessionCoins += pay; w.jobLast = w.playMs; w.jobTasks = (w.jobTasks || 0) + 1; w.warned = Infinity;
+        const sc = worldJobScore(client, f.pay, worldRank(w)); if (sc) worldNotice(client, `✈ Flight logged: +${fmtMoney(sc)} score.`, { level: 'good' });
         worldNotice(client, `✅ ${f.fn} complete: ${WL.airportByCity.get(f.from).code} → ${A.code}, ${f.km.toLocaleString()} km, landing ${f.sink} ft/min${k > 1 ? ' (smooth-landing bonus +5%)' : k < 1 ? ' (hard landing −5%)' : ''}. +${fmtMoney(pay)} coins (unbanked – deposit them!). Welcome to ${cA.name}, captain. Press J for your next flight.`, { level: 'good', sessionCoins: w.sessionCoins });
     } else if (f.landed && f.landAp !== f.from) worldNotice(client, `You diverted to ${A.code}. Central Air only pays for flights that reach their destination.`, { level: 'warn' });
     else worldNotice(client, f.took ? 'You brought the aircraft back. Flight cancelled – no pay.' : 'Flight cancelled. The ground crew takes the aircraft back.');
@@ -6358,12 +6683,12 @@ function worldComputePrompt(client) {
             actions: [{ a: 'park', label: atDest ? `✅ Shut down & collect ${fmtMoney(Math.round(f.pay * pilotLandingFactor(f)))}` : f.took ? 'Leave the aircraft (no pay)' : 'Cancel the flight', on: true }] };
     }
     if (p.flight) return null;
-    if (p.taxiRide) { const r = p.taxiRide; return { id: 'taxiride', kind: 'taxiride', ax: p.x, ay: p.y - 60, title: '🚕 Taxi to ' + r.dest.label, lines: [`Meter: ${worldTaxiFare(r)} coins`], actions: [{ a: 'stop', label: 'Stop here and pay', on: true }], mini: true }; }
+    if (p.taxiRide) { const r = p.taxiRide; return { id: 'taxiride', kind: 'taxiride', ax: p.x, ay: p.y - 60, title: '🚕 Taxi to ' + r.dest.label, lines: [`Meter: ${worldCPrice(client, worldTaxiFare(r))} coins`], actions: [{ a: 'stop', label: 'Stop here and pay', on: true }], mini: true }; }
     if (p.vehicle) {
         const spec = p.vehicle.spec, slow = Math.abs(p.vehicle.v) <= 3.5, fuel = Math.round(w.fuel ?? 100);
         if (Math.abs(p.vehicle.v) < 1.5) for (const q of worldChunkList(p.x, p.y, 1, 'props')) {
             if (q.k !== 'pump' || Math.hypot(q.x + q.w / 2 - p.x, q.y + q.h / 2 - p.y) > 140) continue;
-            const per = worldFuelPrice(p), need = Math.max(0, 100 - fuel);
+            const per = worldFuelPrice(p) * (1 - ((p.worldFx && p.worldFx.discount) || 0)), need = Math.max(0, 100 - fuel);
             return { id: 'pump', kind: 'pump', ax: p.x, ay: p.y - 60, title: '⛽ Fuel pump', lines: [`Tank ${fuel}% · ${per.toFixed(2)} coins / L`], actions: [{ a: 'fill', label: need >= 1 ? `Fill up (${Math.round(need)} L · ${Math.round(need * per)})` : 'Tank is full', on: need >= 1 }, { a: 'exit', label: 'Get out', on: true }] };
         }
         return { id: 'exitcar', kind: 'exitcar', ax: p.x, ay: p.y - 56, title: spec.name, lines: [slow ? `Park up and get out · fuel ${fuel}%` : `Slow down to get out · fuel ${fuel}%`], actions: [{ a: 'exit', label: 'Get out', on: slow }], mini: true };
@@ -6377,7 +6702,7 @@ function worldComputePrompt(client) {
     if (dist(dlr.door) < 150) {
         const old = w.car ? WORLD_CARS.find(c => c.id === w.car) : null;
         consider(dist(dlr.door), { id: 'dealer', kind: 'dealer', ax: dlr.x + dlr.w / 2, ay: dlr.y + dlr.h / 2, title: 'Car Dealership', lines: [`Account balance: ${fmtMoney(coins)}`, old ? `Trade-in: ${old.name} for ${fmtMoney(old.price * 0.5)}` : 'Cars are parked in the car park next door'],
-            actions: WORLD_CARS.map(c => { const cost = c.price - (old ? Math.floor(old.price * 0.5) : 0); return { a: 'buy:' + c.id, label: c.id === w.car ? c.name + ' (owned)' : `${c.name} – ${fmtMoney(cost)}`, on: c.id !== w.car && coins >= cost }; }) });
+            actions: WORLD_CARS.map(c => { const cost = Math.max(0, worldCPrice(client, c.price) - (old ? Math.floor(old.price * 0.5) : 0)); return { a: 'buy:' + c.id, label: c.id === w.car ? c.name + ' (owned)' : `${c.name} – ${fmtMoney(cost)}`, on: c.id !== w.car && coins >= cost }; }) });
     }
     for (const ap of WL.airports) {                                  // airport: the terminal door, and your own gate's stand out on the apron
         if (Math.abs(ap.door.x - p.x) > 7000 || Math.abs(ap.door.y - p.y) > 7000) continue;
@@ -6406,7 +6731,7 @@ function worldComputePrompt(client) {
             const d = dist(b.door); if (d > 110 || d >= bd) continue;
             const ax = b.x + b.w / 2, ay = b.y + b.h / 2, city = W_CITIES.find(c => c.id === b.city) || null;
             if (b.attr || b.k === 'cathedral') {
-                const co = work && W_COMPANIES.find(c => c.id === work), price = worldItemPrice({ price: b.k === 'cathedral' ? 4 : 9 }, city);
+                const co = work && W_COMPANIES.find(c => c.id === work), price = worldCPrice(client, worldItemPrice({ price: b.k === 'cathedral' ? 4 : 9 }, city));
                 consider(d, { id: 'attr:' + b.id, kind: 'attraction', ctx: b, ax, ay, title: b.nm || (co ? co.name : 'Gallery'), lines: [b.k === 'cathedral' ? 'Historic cathedral · open to visitors' : 'Exhibition open to the public', co ? `Hiring: ${co.role} (staff entrance)` : ''].filter(Boolean),
                     actions: [{ a: 'visit', label: `Visit (${price})`, on: true }, ...(co ? [{ a: 'enter', label: 'Staff entrance', on: true }] : [])] });
             } else if (work) {
@@ -6418,12 +6743,12 @@ function worldComputePrompt(client) {
             } else if (b.k === 'megamall') {
                 consider(d, { id: 'mall:' + b.id, kind: 'mallenter', ctx: b, ax, ay, title: b.nm || 'Shopping mall', lines: [`${b.lv || 3} levels of shops, cafés and souvenirs`], actions: [{ a: 'enter', label: 'Go inside', on: true }] });
             } else if (b.k === 'hotel' || b.k === 'inn' || b.k === 'motel') {
-                const mine = worldStayValid(w) && w.stay.bid === b.id, price = worldStayPrice(b), stars = b.k === 'hotel' ? '★'.repeat(b.stars || 4) : b.k === 'inn' ? 'Inn' : 'Motel';
+                const mine = worldStayValid(w) && w.stay.bid === b.id, price = worldCPrice(client, worldStayPrice(b)), stars = b.k === 'hotel' ? '★'.repeat(b.stars || 4) : b.k === 'inn' ? 'Inn' : 'Motel';
                 consider(d, { id: 'hotel:' + b.id, kind: 'hotel', ctx: b, ax, ay, title: `${b.nm || 'Hotel'} · ${stars}`, lines: mine ? [`Your room is booked for ${worldFmtMs(w.stay.until - Date.now())} more`] : [`A room for 30 min: rest, heal and respawn here`, `Price ${fmtMoney(price)} (cash or bank)`],
                     actions: mine ? [{ a: 'room', label: 'Go to your room', on: true }] : [{ a: 'book', label: `Book a room · ${fmtMoney(price)}`, on: cash + coins >= price }] });
             } else if (b.hid) {
                 const o = houseOwner.get(b.hid);
-                if (!o) consider(d, { id: 'house:' + b.hid, kind: 'house', ctx: b, ax, ay, title: 'House for sale', lines: [`${['Cosy', 'Family', 'Large'][b.tier || 0]} home · ${fmtMoney(b.price)} coins`, `Account balance: ${fmtMoney(coins)}`], actions: [{ a: 'buy', label: `Buy for ${fmtMoney(b.price)}`, on: coins >= b.price }] });
+                if (!o) { const hp = worldCPrice(client, b.price); consider(d, { id: 'house:' + b.hid, kind: 'house', ctx: b, ax, ay, title: 'House for sale', lines: [`${['Cosy', 'Family', 'Large'][b.tier || 0]} home · ${fmtMoney(hp)} coins`, `Account balance: ${fmtMoney(coins)}`], actions: [{ a: 'buy', label: `Buy for ${fmtMoney(hp)}`, on: coins >= hp }] }); }
                 else if (o.owner_id === client.dbId) consider(d, { id: 'house:' + b.hid, kind: 'house', ctx: b, ax, ay, title: 'Your house', lines: ['Your private home – only you can enter'], actions: [{ a: 'enter', label: 'Go inside', on: true }] });
                 else consider(d, { id: 'house:' + b.hid, kind: 'house', ctx: b, ax, ay, title: `${o.name}'s house`, lines: ['Locked'], actions: [] });
             }
@@ -6557,10 +6882,21 @@ function worldRank(w) { return Math.min(WORLD_RANKS.length - 1, Math.floor((w.jo
 function worldFireMs(co) { return (co ? co.strict : 15) * 60000 * (co && co.perk === 'flex' ? 2 : 1); }
 function worldCoLevel(co) { return companyState.get(co.id)?.level || 1; }
 function worldCityMul(pos) { return ((pos && worldCityAt(pos.x, pos.y)) || null); }
+// Score for one unit of work: roughly 30 + half the base pay (capped), +10% per rank, then the admin multiplier.
+// Goes through addXP, so the equipped tank's score perk applies. Returns the score actually added.
+function worldJobScore(client, basePay, rank) {
+    const p = client.player; if (!p || !client.world || client.world.dead) return 0;
+    const base = clamp(Math.round(30 + (basePay || 0) * 0.5), 30, 1500) * (1 + 0.1 * (rank || 0)) * GameConfig.scoreMul;
+    return base > 0 ? p.addXP(Math.round(base)) || 0 : 0;
+}
+// Coins earned from work: the equipped tank's pay perk and the admin coin multiplier.
+function worldPayMul(client) { const fx = (client.player && client.player.worldFx) || NO_FX; return (1 + (fx.pay || 0)) * GameConfig.coinMul; }
+// What a purchase costs this player (garage: VIP discount).
+function worldCPrice(client, n) { const fx = (client && client.player && client.player.worldFx) || NO_FX; return fx.discount ? Math.max(1, Math.round(n * (1 - fx.discount))) : n; }
 // One completed unit of work of any kind: pays, applies perks, counts towards promotion and the company's expansion.
-function worldCompleteWork(client, co, basePay, what, xpGain = 1) {
+function worldCompleteWork(client, co, basePay, what, xpGain = 1, scoreBase = basePay) {
     const w = client.world, p = client.player, rankBefore = worldRank(w);
-    let pay = basePay * (1 + 0.15 * rankBefore) * (1 + 0.06 * (worldCoLevel(co) - 1)), extra = '';
+    let pay = basePay * (1 + 0.15 * rankBefore) * (1 + 0.06 * (worldCoLevel(co) - 1)) * worldPayMul(client), extra = '';
     if (co.perk === 'bonus' && Math.random() < 0.15) { pay *= 2; extra = ' · double-pay bonus!'; }
     if (co.perk === 'tips') { const t = Math.random() * 0.4; pay *= 1 + t; if (t > 0.05) extra = ` · tips +${Math.round(t * 100)}%`; }
     if (co.perk === 'hazard') { pay *= 1.3; if (p) p.hp = Math.max(1, p.hp - p.getEffectiveMaxHp() * 0.06); }
@@ -6568,7 +6904,8 @@ function worldCompleteWork(client, co, basePay, what, xpGain = 1) {
     if (co.perk === 'fuel' && w.car) w.fuel = Math.min(100, (w.fuel ?? 100) + 8);
     pay = Math.max(1, Math.round(pay));
     w.sessionCoins += pay; w.jobLast = w.playMs; w.jobTasks = (w.jobTasks || 0) + 1;
-    worldNotice(client, `${what}: +${pay} coins (unbanked)${extra}`, { level: 'good', sessionCoins: w.sessionCoins });
+    const sc = worldJobScore(client, scoreBase, rankBefore);
+    worldNotice(client, `${what}: +${fmtMoney(pay)} coins (unbanked) · +${fmtMoney(sc)} score${extra}`, { level: 'good', sessionCoins: w.sessionCoins });
     const rank = worldRank(w);
     if (rank > rankBefore) worldNotice(client, `Promoted to ${WORLD_RANKS[rank]} ${co.role} at ${co.name}! Pay +${rank * 15}%.`, { level: 'good' });
     worldCompanyXp(co, xpGain);
@@ -6649,6 +6986,7 @@ function worldStartGig(client) {
         m = { kind: 'guide', title: 'Guided tour', stops, pay: co.pay * mul * (1.2 + d / 4000), deadline: now + (90 + d / 90) * 1000, group: 1 };
     }
     if (!m) return;
+    if (p.worldFx && p.worldFx.work) m.deadline = now + (m.deadline - now) * (1 + p.worldFx.work);   // garage: Hustler
     m.co = co.id; m.i = 0; m.pay = Math.round(m.pay);
     w.mission = m;
     worldNotice(client, `${m.title}: ${m.stops[0].label}. Pays ~${m.pay}.`);
@@ -6680,10 +7018,10 @@ function worldFarmHarvest(owner, e) {
     const w = owner.world, co = worldEmployer(w); if (!co || co.kind !== 'farm') return;
     const f = WL.fieldById.get(e.fieldId), city = f && worldCityAt(f.x, f.y), mul = city ? city.wageMul : 0.6;
     const val = { square: 1, triangle: 2, pentagon: 5, hexagon: 12 }[e.type] || 1;
-    const pay = Math.max(1, Math.round(co.pay * val * mul * (1 + 0.15 * worldRank(w))));
+    const pay = Math.max(1, Math.round(co.pay * val * mul * (1 + 0.15 * worldRank(w)) * worldPayMul(owner)));
     w.sessionCoins += pay; w.harvest = (w.harvest || 0) + 1;
     sendWorld(owner, 'world_notice', { message: `Harvest +${pay}`, sessionCoins: w.sessionCoins });
-    if (w.harvest % 5 === 0) worldCompleteWork(owner, co, 0, 'Harvest quota', 1);
+    if (w.harvest % 5 === 0) worldCompleteWork(owner, co, 0, 'Harvest quota', 1, 40);
 }
 
 // ---- shops, stalls, attractions ---------------------------------------------------------------------------------
@@ -6709,7 +7047,7 @@ function worldShopPrompt(client, kind, items, city, where) {          // greetin
 function worldShopActions(client, items, city) {
     const w = client.world, money = Math.floor(w.sessionCoins || 0) + (w.bankCoins || 0);
     return items.map(id => {
-        const it = WORLD_ITEMS[id], price = worldItemPrice(it, city);
+        const it = WORLD_ITEMS[id], price = worldCPrice(client, worldItemPrice(it, city));
         if (it.souvenir) { const have = city && w.souv.has(city.id); return { a: 'buy:' + id, label: have ? `${city ? city.name : ''} souvenir (collected)` : `🎁 ${city ? city.name : ''} souvenir · ${price}`, on: !!city && !have && money >= price }; }
         return { a: 'buy:' + id, label: `${it.ic ? it.ic + ' ' : ''}${it.name} · ${price}`, on: money >= price };
     });
@@ -6718,7 +7056,7 @@ function worldBuyItem(client, id, city) {
     const w = client.world, p = client.player, it = WORLD_ITEMS[id]; if (!it || !p) return;
     if (it.souvenir && (!city || w.souv.has(city.id))) return;
     if (it.fuel && !w.car) { worldNotice(client, 'You have no car to put fuel in.'); return; }
-    const price = worldItemPrice(it, city);
+    const price = worldCPrice(client, worldItemPrice(it, city));
     if (!worldPayToll(client, price)) { worldNotice(client, `That costs ${price} coins.`, { level: 'bad' }); return; }
     const max = p.getEffectiveMaxHp(), msg = [];
     if (it.heal) { p.hp = Math.min(max, p.hp + max * it.heal / 100); msg.push(`+${it.heal}% health`); }
@@ -6734,7 +7072,7 @@ function worldBuyItem(client, id, city) {
     worldPushState(client); worldSave(client);
 }
 function worldVisit(client, b) {
-    const w = client.world, p = client.player, city = W_CITIES.find(c => c.id === b.city), price = worldItemPrice({ price: b.k === 'cathedral' ? 4 : 9 }, city);
+    const w = client.world, p = client.player, city = W_CITIES.find(c => c.id === b.city), price = worldCPrice(client, worldItemPrice({ price: b.k === 'cathedral' ? 4 : 9 }, city));
     w.visited = w.visited || new Map();
     if (Date.now() - (w.visited.get(b.id) || 0) < 10 * 60000) { worldNotice(client, 'You visited here recently – come back later.'); return; }
     if (!worldPayToll(client, price)) { worldNotice(client, `Tickets cost ${price}.`, { level: 'bad' }); return; }
@@ -6748,7 +7086,7 @@ const STAY_MS = 30 * 60 * 1000;
 function worldStayPrice(b) { const city = W_CITIES.find(c => c.id === b.city); return Math.round((b.k === 'hotel' ? (b.stars >= 5 ? 150 : 110) : b.k === 'inn' ? 55 : 35) * (city ? city.priceMul : 1)); }
 function worldStayValid(w) { return w.stay && w.stay.until > Date.now() && WL.buildingById.has(w.stay.bid); }
 function worldBookStay(client, b) {
-    const w = client.world, price = worldStayPrice(b);
+    const w = client.world, price = worldCPrice(client, worldStayPrice(b));
     if (!worldPayToll(client, price)) { worldNotice(client, `A room costs ${price} coins.`, { level: 'bad' }); return; }
     w.stay = { bid: b.id, until: Date.now() + STAY_MS };
     worldNotice(client, `Room booked at ${b.nm || 'the ' + b.k} for 30 minutes. Until it runs out you'll wake up here when you log in or respawn, even if you own a house.`, { level: 'good' });
@@ -6780,12 +7118,12 @@ function worldPhone(client, d) {
         case 'trip': worldPhoneTrip(client); break;
         case 'hotels': {
             const list = WL.buildings.filter(b => b.k === 'hotel' || b.k === 'inn' || b.k === 'motel').map(b => ({ b, d: Math.hypot(wrapDx(b.door.x - at.x), b.door.y - at.y) })).sort((a, b) => a.d - b.d).slice(0, 10);
-            sendWorld(client, 'phone', { act: 'hotels', list: list.map(({ b, d }) => ({ bid: b.id, name: b.nm || (b.k === 'inn' ? 'Inn' : b.k === 'motel' ? 'Motel' : 'Hotel'), k: b.k, stars: b.stars || 0, price: worldStayPrice(b), km: Math.round(d / 100) / 10, x: Math.round(b.door.x), y: Math.round(b.door.y), city: (W_CITIES.find(c => c.id === b.city) || {}).name || 'Roadside' })), stay: worldStayValid(w) ? w.stay.bid : 0 });
+            sendWorld(client, 'phone', { act: 'hotels', list: list.map(({ b, d }) => ({ bid: b.id, name: b.nm || (b.k === 'inn' ? 'Inn' : b.k === 'motel' ? 'Motel' : 'Hotel'), k: b.k, stars: b.stars || 0, price: worldCPrice(client, worldStayPrice(b)), km: Math.round(d / 100) / 10, x: Math.round(b.door.x), y: Math.round(b.door.y), city: (W_CITIES.find(c => c.id === b.city) || {}).name || 'Roadside' })), stay: worldStayValid(w) ? w.stay.bid : 0 });
             break;
         }
         case 'book': {
             const b = WL.buildingById.get(Number(d.bid)); if (!b || !['hotel', 'inn', 'motel'].includes(b.k)) return;
-            const price = worldStayPrice(b); if (!worldPayToll(client, price)) { worldNotice(client, `A room there costs ${price} coins.`, { level: 'bad' }); return; }
+            const price = worldCPrice(client, worldStayPrice(b)); if (!worldPayToll(client, price)) { worldNotice(client, `A room there costs ${price} coins.`, { level: 'bad' }); return; }
             w.stay = { bid: b.id, until: Date.now() + STAY_MS }; worldSave(client); worldPushState(client);
             worldNotice(client, `🏨 Booked ${b.nm || 'a room'} for 30 minutes (-${price}). Until it runs out you'll wake up there. Tap "Navigate" to get directions.`, { level: 'good' });
             break;
@@ -6812,7 +7150,7 @@ const FUEL_RATE = { compact: 0.00016, sedan: 0.0002, sport: 0.00028 };      // l
 function worldFuelPrice(pos) { const c = worldCityAt(pos.x, pos.y); return 1.2 * (c ? c.priceMul : 1); }
 function worldRefuel(client) {
     const w = client.world, p = client.player, need = Math.max(0, 100 - (w.fuel ?? 100)); if (need < 0.5) return;
-    const per = worldFuelPrice(p), cash = Math.floor(w.sessionCoins || 0) + worldBankCoins(client);
+    const per = worldFuelPrice(p) * (1 - ((p.worldFx && p.worldFx.discount) || 0)), cash = Math.floor(w.sessionCoins || 0) + worldBankCoins(client);
     const litres = Math.min(need, Math.floor(cash / per)); if (litres < 1) { worldNotice(client, 'Not enough money for fuel.', { level: 'bad' }); return; }
     const cost = Math.max(1, Math.round(litres * per));
     if (!worldPayToll(client, cost)) return;
@@ -6890,7 +7228,7 @@ function worldEndTaxi(client, arrived) {
         p.taxiRide = null; p.ghost = false;
         const side = { x: r.x - Math.sin(r.a) * 50, y: r.y + Math.cos(r.a) * 50 }; layoutPushOut(WL, side, p.radius + 2); p.x = side.x; p.y = side.y;
         client.world.ext = { x: p.x, y: p.y };
-        const fare = worldTaxiFare(r);
+        const fare = worldCPrice(client, worldTaxiFare(r));
         if (worldPayToll(client, fare)) worldNotice(client, `🚕 ${arrived ? 'Arrived at ' + r.dest.label : 'Dropped off'}. Fare: ${fare} coins.`, { level: 'good' });
         else worldNotice(client, `🚕 You couldn't pay the ${fare}-coin fare. The driver sighs and lets it go this time.`, { level: 'warn' });
         worldSave(client);
@@ -6899,7 +7237,7 @@ function worldEndTaxi(client, arrived) {
 }
 function worldPushTaxi(client) {
     const r = taxiRides.get(client);
-    sendWorld(client, 'world_taxi', { r: r ? { phase: r.phase, label: r.dest.label, fare: worldTaxiFare(r), x: Math.round(r.x), y: Math.round(r.y), eta: r.phase === 'coming' ? Math.round(worldTaxiRemaining(r) / (27 * 20)) : r.phase === 'riding' ? Math.round(worldTaxiRemaining(r) / (9 * 60)) : 0, wait: r.waitUntil ? Math.max(0, Math.round((r.waitUntil - Date.now()) / 1000)) : 0 } : null });
+    sendWorld(client, 'world_taxi', { r: r ? { phase: r.phase, label: r.dest.label, fare: worldCPrice(client, worldTaxiFare(r)), x: Math.round(r.x), y: Math.round(r.y), eta: r.phase === 'coming' ? Math.round(worldTaxiRemaining(r) / (27 * 20)) : r.phase === 'riding' ? Math.round(worldTaxiRemaining(r) / (9 * 60)) : 0, wait: r.waitUntil ? Math.max(0, Math.round((r.waitUntil - Date.now()) / 1000)) : 0 } : null });
 }
 function worldTaxiRemaining(r) { let d = 0, q = [r.x, r.y]; for (let i = r.i + 1; i < r.pts.length; i++) { d += Math.hypot(r.pts[i][0] - q[0], r.pts[i][1] - q[1]); q = r.pts[i]; } return d; }
 
@@ -6984,11 +7322,53 @@ function buildCasinoFloor(D, b) {
     D.theme.chand = [[cx - 330, Y0 + 420], [cx + 330, Y0 + 420], [cx - 330, Y0 + 840], [cx + 330, Y0 + 840], [cx, Y0 + 160]];
 }
 
+// ---- tank garage: buy (with score, once unlocked by level) and equip tanks; each tank gives its own benefit -----------
+function worldGarageState(client) {
+    const w = client.world, p = client.player; if (!w) return null;
+    return { owned: [...(w.owned || ['Basic'])], tank: p ? p.tankType : w.prog.tankType };
+}
+function worldSetTank(client, name) {
+    const p = client.player; if (!p || !TANK_SPECS[name]) return;
+    const f = p.hp / Math.max(1, p.getEffectiveMaxHp());
+    if (p.room) p.room.drones = p.room.drones.filter(d => d.owner !== p);    // drones belong to the old hull
+    p.activeDrones = 0; p.tankType = name; p.barrelTimers = []; p.worldFx = worldFxFor(name);
+    p.hp = Math.max(1, p.getEffectiveMaxHp() * f);
+    client.world.prog.tankType = name;
+}
+function worldEquipTank(client, name) {
+    const w = client.world, p = client.player, t = WORLD_TANKS[name]; if (!w || !p || !t) return;
+    if (!w.owned.has(name)) { worldNotice(client, `You don't own the ${name} yet – buy it in the garage.`, { level: 'bad' }); return; }
+    if (p.tankType === name) return;
+    worldSetTank(client, name);
+    worldNotice(client, `${t.ic} ${name} equipped – ${t.perk}: ${t.desc}.`, { level: 'good' });
+    worldPushState(client); worldSave(client);
+}
+function worldBuyTank(client, name) {
+    const w = client.world, p = client.player, t = WORLD_TANKS[name]; if (!w || !p || !t || w.dead) return;
+    if (w.owned.has(name)) return worldEquipTank(client, name);
+    if (p.level < t.lvl) { worldNotice(client, `🔒 The ${name} unlocks at level ${t.lvl} (you are level ${p.level}).`, { level: 'bad' }); return; }
+    if (t.from.length && !t.from.some(f => w.owned.has(f))) { worldNotice(client, `🔒 The ${name} upgrades from the ${t.from.join(' or ')} – buy ${t.from.length > 1 ? 'one of those' : 'that'} first.`, { level: 'bad' }); return; }
+    if (p.score < t.price) { worldNotice(client, `The ${name} costs ${fmtMoney(t.price)} score – you have ${fmtMoney(p.score)}. Work a few more shifts!`, { level: 'bad' }); return; }
+    p.score -= t.price; p.xp = p.level >= MAX_LEVEL ? 0 : Math.max(0, p.score - LEVEL_REQUIREMENTS[p.level]);
+    w.owned.add(name);
+    worldSetTank(client, name);
+    worldNotice(client, `🛡 Bought the ${name} for ${fmtMoney(t.price)} score! ${t.ic} ${t.perk}: ${t.desc}.`, { level: 'good' });
+    worldPushState(client); worldSave(client);
+}
+// Where a scene "is" in the world: the street outside the building you are in (used for the map, saving and nav).
+function worldSceneAnchor(scene, def) {
+    if (!WL || !def) return null;
+    if (scene.startsWith('term:')) { const ap = WL.airportByCity.get(scene.split(':')[1]); if (!ap) return null; const n = Number(scene.split(':')[2]) || 1, T = ap.mega && ap.terms ? ap.terms.find(q => q.n === n) : null; const d = (T && T.door) || ap.door; return d ? { x: d.x, y: d.y + 60 } : null; }
+    const b = def.hid ? WL.houseById.get(def.hid) : def.bid ? WL.buildingById.get(def.bid) : null;
+    return b && b.door ? worldOutsideDoor(b, 60) : null;
+}
+
 // ---- join / leave / message router ---------------------------------------------------------
 // The saved state is fetched from the database worker first (after queueing a save of the current state, so a rejoin
 // reads it back); everything after the await is synchronous, so the client is never half-joined.
 async function worldJoin(client) {
     if (!client.dbId) { sendWorld(client, 'world_error', { message: 'Log in to play World Mode.' }); return; }
+    if (GameConfig.maintenance && !isAdminClient(client) && !client.world) { sendWorld(client, 'world_error', { message: 'World Mode is in maintenance – please try again in a little while.' }); return; }
     if (client.worldJoining) return;
     client.worldJoining = true;
     let saved;
@@ -7005,11 +7385,17 @@ async function worldJoin(client) {
         if (client.room) client.room.clients = client.room.clients.filter(c => c !== client);
         if (client.player) { const old = client.player; if (client.room) { client.room.entities = client.room.entities.filter(e => e !== old); client.room.drones = client.room.drones.filter(d => d.owner !== old); } old.markedForDeletion = true; client.player = null; }
     }
-    let stats = [0, 0, 0, 0, 0, 0, 0, 0];
-    try { const u = JSON.parse(saved?.upgrades || '{}'); if (Array.isArray(u.stats) && u.stats.length === 8) stats = u.stats; } catch { }
+    let stats = [0, 0, 0, 0, 0, 0, 0, 0], owned = ['Basic'], tut = false;
+    try {
+        const u = JSON.parse(saved?.upgrades || '{}'); if (Array.isArray(u.stats) && u.stats.length === 8) stats = u.stats;
+        if (Array.isArray(u.tanks)) owned = owned.concat(u.tanks.filter(t => WORLD_TANKS[t])); tut = !!u.tut;
+    } catch { }
+    const savedTank = saved?.tank_type && WORLD_TANKS[saved.tank_type] ? saved.tank_type : 'Basic';
+    if (!owned.includes(savedTank)) owned.push(savedTank);           // tanks upgraded to before the garage existed are kept
     const car = saved?.owned_car && WORLD_CARS.find(c => c.id === saved.owned_car) ? saved.owned_car : null;
     client.world = {
-        prog: { score: saved?.score || 0, level: saved?.level || 1, statPoints: saved?.stat_points || 0, stats, tankType: saved?.tank_type || 'Basic' },
+        prog: { score: saved?.score || 0, level: saved?.level || 1, statPoints: saved?.stat_points || 0, stats, tankType: savedTank },
+        owned: new Set(owned), tut,
         sessionCoins: saved?.session_coins || 0, car, playMs: saved?.play_ms || 0, jobLast: saved?.job_last || 0, jobCd: saved?.job_cd || 0,
         job: saved?.job && W_COMPANIES.find(c => c.id === saved.job) ? { co: saved.job } : null,
         ext: saved ? { x: W_CX + saved.x, y: W_CY + saved.y } : { x: WL.spawn.x, y: WL.spawn.y },
@@ -7029,6 +7415,7 @@ async function worldJoin(client) {
     else worldGoto(client, 'ext', WL.spawn.x + (Math.random() - 0.5) * 60, WL.spawn.y);
     worldRoom.worldKind = 'exterior';
     DB.w('UPDATE world_houses SET last_seen=? WHERE owner_id=?', Date.now(), client.dbId);
+    if (!client.world.tut) sendWorld(client, 'world_tutorial', { first: 1 });   // first time in the world: the walkthrough
 }
 function worldOnDisconnect(client) {
     const w = client.world; if (!w) return;
@@ -7049,6 +7436,8 @@ function worldHandle(client, d) {
     else if (d.type === 'world_gig') { if (d.act === 'cancel') { if (w.mission) { w.mission = null; worldNotice(client, 'Job cancelled.'); worldPushMission(client); } } else worldStartGig(client); }
     else if (d.type === 'world_taxi') { if (d.act === 'cancel') { if (client.player?.taxiRide) worldEndTaxi(client, false); else { taxiRides.delete(client); worldPushTaxi(client); } } else worldHailTaxi(client, worldResolveTarget(client, String(d.t || 'pin'), d)); }
     else if (d.type === 'world_map' && WL) sendWorld(client, 'world_map', { p: worldMapPlaces() });
+    else if (d.type === 'world_tank') { const t = String(d.tank || ''); if (d.act === 'buy') worldBuyTank(client, t); else if (d.act === 'equip') worldEquipTank(client, t); }
+    else if (d.type === 'world_tutorial') { if (!w.tut) { w.tut = true; worldSave(client); } }
 }
 // Road graph for the satnav: nodes are junctions, edges join neighbouring junctions on the same road line.
 function worldNavGraph() {
@@ -7139,7 +7528,8 @@ function worldMapPlaces() {
     return (WL.mapJ = P);
 }
 function worldResolveTarget(client, t, d = {}) {
-    const w = client.world, p = client.player; if (!w || !p || !WL) return null;
+    const w = client.world; if (!w || !client.player || !WL) return null;
+    const p = worldWhere(client);                  // inside a building: measured from its entrance, not from the interior's own coordinates
     let tgt = null;
     const nearestB = (f, label) => { let bd = Infinity; for (const b of WL.buildings) { if (!f(b)) continue; const dd = Math.hypot(wrapDx(b.door.x - p.x), b.door.y - p.y); if (dd < bd) { bd = dd; tgt = { x: b.door.x, y: b.door.y, label: label(b) }; } } };
     if (t === 'mission') { const m = w.mission; if (m) tgt = { x: Math.round(m.stops[m.i].x), y: Math.round(m.stops[m.i].y), label: m.stops[m.i].label }; return tgt; }
@@ -7166,16 +7556,19 @@ function worldResolveTarget(client, t, d = {}) {
     return tgt;
 }
 function worldNav(client, t, d = {}) {
-    const w = client.world, p = client.player; if (!w || !p || !WL || w.scene !== 'ext') return;
-    const tgt = worldResolveTarget(client, t, d);
-    sendWorld(client, 'world_nav', { t, tgt, route: tgt ? worldRoute({ x: p.x, y: p.y }, tgt) : null });
+    const w = client.world, p = client.player; if (!w || !p || !WL) return;
+    const tgt = worldResolveTarget(client, t, d), from = worldWhere(client);   // from indoors the route starts at the building's door
+    sendWorld(client, 'world_nav', { t, tgt, route: tgt ? worldRoute({ x: from.x, y: from.y }, tgt) : null });
 }
 function worldOnPlayerDeath(owner, e, reason, delay) {
     const w = owner.world; if (!w || w.dead) return;
-    w.dead = true; w.task = null; w.sessionCoins = 0; w.buff = null;
+    const keep = (e.worldFx && e.worldFx.insure) || 0;                 // garage: Insured keeps part of the cash and score
+    w.dead = true; w.task = null; w.sessionCoins = Math.floor((w.sessionCoins || 0) * keep); w.buff = null;
     if (e.vehicle) { e.vehicle = null; e.ghost = false; const pc = parkedCars.get(owner.dbId); if (pc) pc.driven = false; }
     // Progress resets on death (permanent stat upgrades are kept, as before); unbanked cash is lost.
-    w.prog = { score: 0, level: 1, statPoints: 0, stats: [...e.stats], tankType: 'Basic' };
+    // Tanks bought in the garage are owned for good, so the equipped one stays equipped.
+    w.prog = { score: Math.floor((e.score || 0) * keep), level: 1, statPoints: 0, stats: [...e.stats], tankType: w.owned && w.owned.has(e.tankType) ? e.tankType : 'Basic' };
+    if (keep) reason = (reason || 'Your tank was destroyed.') + ` 🧾 Insurance kept ${Math.round(keep * 100)}% of your cash and score.`;
     w.respawnAt = Date.now() + (delay || 60);
     sendWorld(owner, 'world_death', { reason: reason || 'Your tank was destroyed. Unbanked cash lost.' });
 }
@@ -7383,7 +7776,7 @@ setInterval(() => {
             const def = c.room.def, st = def?.stations.find(s => s.id === w.task.desk), co = worldEmployer(w);
             if (!st || !co || Math.hypot(st.x - p.x, st.y - p.y) > st.r + 30) { w.task = null; worldNotice(c, 'You left your desk – task cancelled.'); sendWorld(c, 'world_task', { p: -1 }); }
             else {
-                const prog = (now - w.task.start) / ((co.task || 8) * 1000);
+                const prog = (now - w.task.start) / ((co.task || 8) * 1000 * (1 - ((p.worldFx && p.worldFx.work) || 0)));   // garage: Hustler
                 if (prog >= 1) { w.task = null; sendWorld(c, 'world_task', { p: -1 }); worldCompleteWork(c, co, worldPayFor(co, w.ext), 'Task complete'); }
                 else if (worldTickN % 2 === 0) sendWorld(c, 'world_task', { p: Math.round(prog * 100) / 100 });
             }
@@ -7422,7 +7815,10 @@ wss.on('connection', (ws, req) => {
         return;
     }
 
-    let client = { ws: ws, player: null, room: null, spectatingId: null, ipHash: ipHash, country: 'xx' };
+    let client = { ws: ws, player: null, room: null, spectatingId: null, ipHash: ipHash, country: 'xx', cid: ++clientSeq, connectedAt: Date.now() };
+    allClients.add(client);
+    if (GameConfig.motd) wsSendObj(ws, { type: 'broadcast', msgType: 'motd', message: GameConfig.motd });
+    if (GameConfig.maintenance) wsSendObj(ws, { type: 'broadcast', msgType: 'maintenance', message: 'Maintenance mode is on – new games cannot be started for now.' });
 
     if (rawIp && !rawIp.includes('127.0.0.1') && !rawIp.includes('::1') && !rawIp.startsWith('192.168.')) {
         fetch(`http://ip-api.com/json/${rawIp}?fields=status,countryCode`)
@@ -7524,6 +7920,7 @@ wss.on('connection', (ws, req) => {
         else if (data.type === 'spawn') {
             const room = client.room;
             if (!room || room.status === 'stopped') return;
+            if (GameConfig.maintenance && !isAdminClient(client)) { wsSendObj(ws, { type: 'broadcast', msgType: 'maintenance', message: 'The game is in maintenance mode – please try again in a little while.' }); return; }
             if (client.player && !client.player.markedForDeletion) return;   // already alive
             let team;
             if (room.mode === "2TDM") team = Math.random() > 0.5 ? 1 : 2;
@@ -7572,13 +7969,14 @@ wss.on('connection', (ws, req) => {
             }
         }
         else if (data.type === 'upgradeTank' && client.player && !client.player.markedForDeletion) {
+            if (client.world) { worldNotice(client, 'In World Mode tanks are bought in the Tank Garage – press G.'); return; }
             const player = client.player;
-            if (player.level < 15 && data.tank !== 'Basic') return;
-            if (player.level < 30 && (data.tank === 'Overlord' || data.tank === 'Manager')) return;
             const current = player.tankType;
             const possible = UPGRADE_TREE[current] || [];
-            if (!possible.includes(data.tank)) return;
+            if (!possible.includes(data.tank) || player.level < (TANK_LEVEL[data.tank] || 99)) return;   // next tier only, once the level allows it
             
+            if (player.room) player.room.drones = player.room.drones.filter(d => d.owner !== player);   // drones belong to the old hull
+            player.activeDrones = 0;
             player.tankType = data.tank;
             player.barrelTimers = [];
             if (client.room?.mode === 'WORLD' && client.world) worldSave(client);
@@ -7620,7 +8018,7 @@ wss.on('connection', (ws, req) => {
     });
 
     ws.on('close', () => {
-        client.closed = true;
+        client.closed = true; allClients.delete(client);
         if (client.world) { worldOnDisconnect(client); }
         if (client.dbId) Users.unref(client.dbId);
         if (client.player) {
@@ -7659,7 +8057,7 @@ function bcTank(e, visible, tick, now) {
         x: visible ? Math.round(e.x) : null,
         y: visible ? Math.round(e.y) : null,
         powerupType: e.powerupType || null,
-        type: e.type, team: e.team, hp: e.hp, maxHp: e.maxHp,
+        type: e.type, team: e.team, hp: e.hp, maxHp: e.worldFx ? e.getEffectiveMaxHp() : e.maxHp,
         radius: e.radius, angle: Math.round(e.angle * 100) / 100, tankType: e.tankType,
         name: e.name, score: e.score, nameColor: e.nameColor,
         inView: visible,
@@ -8200,6 +8598,7 @@ async function serverStart() {
     const t0 = Date.now();
     checkHeapLimit();
     await DB.op('seedAchievements', ACHIEVEMENTS);
+    await loadGameConfig();
     for (const r of await DB.all('SELECT ip_hash FROM banned_ips_v2')) bannedIps.add(r.ip_hash);
     for (const [id, mode] of DEFAULT_ROOMS) rooms[id] = new Room(id, mode, { ...(ROOM_DEFAULTS[mode] || {}), ...((await loadLobbyConfig(id)) || {}) });
 
