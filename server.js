@@ -300,6 +300,13 @@ const RELOAD_SCALE = 0.75;
 const TANK_FOV = { 'Sniper': 1.15, 'Overseer': 1.15, 'Overlord': 1.15, 'Manager': 1.15, 'Hunter': 1.22, 'Predator': 1.26, 'Necromancer': 1.26, 'Assassin': 1.32, 'Ranger': 1.45 };
 // How far a scoping Predator's camera is pushed ahead (world units, before the FOV factor).
 const SCOPE_DIST = 540;
+// ---- spawn shield (FFA) ----
+// Bots: frozen (no steering, no shooting) and unhurtable for 5 s – they can still be pushed around.
+// Players: unhurtable for 15 s, or until they press a movement key, shoot or aim (whichever comes first).
+const BOT_SPAWN_SHIELD_MS = 5000, PLAYER_SPAWN_SHIELD_MS = 15000;
+function isShielded(e) { return !!(e && e.shieldUntil && e.shieldUntil > Date.now()); }
+function dropShield(e) { if (e && e.shieldUntil) { e.shieldUntil = 0; e.shieldAim = null; } }
+function giveSpawnShield(e, ms, breakOnInput) { e.shieldUntil = Date.now() + ms; e.shieldBreakOnInput = !!breakOnInput; e.shieldAim = null; if (!breakOnInput) e.frozenUntil = e.shieldUntil; }
 const TICK_RATE = 60; 
 const SERVER_LOCATION = process.env.SERVER_LOCATION;
 const LEVEL_REQUIREMENTS = [ 0, 0, 22, 100, 210, 355, 470, 600, 775, 930, 1100, 1300, 1525, 1650, 1780, 1900, 2500, 3200, 4100, 5000, 6100, 7000, 8000, 9000, 10000, 11100, 12200, 13300, 14400, 15600, 16800,
@@ -428,8 +435,8 @@ const TANK_SPECS = {
         {x:0, y:0, w:18, l:1.75, angle:-Math.PI/4, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0}
     ]},
     'Spread Shot': { barrels: [
-        ...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12, spread:0, dmg:0.3, spd:0.9, rel:1.3, size:0.75, delay: k * 0.1}))),
-        {x:0, y:0, w:18, l:2.0, angle:0, spread:0, dmg:0.75, spd:1, rel:1.3, size:1, delay:0}
+        ...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12, spread:0, dmg:0.45, spd:0.9, rel:0.65, size:0.75, delay: k * 0.1}))),   // stronger and twice as fast as before
+        {x:0, y:0, w:18, l:2.0, angle:0, spread:0, dmg:1.1, spd:1, rel:0.65, size:1, delay:0}
     ]},
     'Quad Tank': { barrels: [0, 1, 2, 3].map(i => ({x:0, y:0, w:18, l:1.8, angle: i * Math.PI / 2, spread:0, dmg:0.75, spd:1, rel:1, size:1, delay: i % 2 ? 0.5 : 0})) },
     'Triple Twin': { barrels: [0, 1, 2].flatMap(i => [-10, 10].map((y, j) => ({x:0, y, w:16, l:1.8, angle: i * 2 * Math.PI / 3, spread:0, dmg:0.55, spd:1, rel:1, size:1, delay: j * 0.5}))) },
@@ -1407,7 +1414,9 @@ class SpatialGrid {
     // Returns a SHARED result object (refilled on every call) instead of allocating three fresh arrays: this is called
     // several times per bullet per tick, and those arrays were most of the garbage that forced the long full GCs.
     // Callers use the result straight away and never keep it or query again while still iterating it.
-    getNearby(x, y, range) {
+    // mask: which lists to fill – 1 entities, 2 bullets, 4 drones (default all). Most callers need one list, and
+    // copying the other two was the single largest cost of a busy tick.
+    getNearby(x, y, range, mask = 7) {
         let result = this.scratch || (this.scratch = newNearResult());
         result.entities.n = 0; result.bullets.n = 0; result.drones.n = 0;
         let startCol = Math.max(0, Math.floor((x - range) / this.cellSize));
@@ -1418,15 +1427,26 @@ class SpatialGrid {
         for (let c = startCol; c <= endCol; c++) {
             for (let r = startRow; r <= endRow; r++) {
                 let cell = this.cells[c + r * this.cols];
-                for (let i = 0, a = cell.entities.a; i < cell.entities.n; i++) result.entities.push(a[i]);
-                for (let i = 0, a = cell.bullets.a; i < cell.bullets.n; i++) result.bullets.push(a[i]);
-                for (let i = 0, a = cell.drones.a; i < cell.drones.n; i++) result.drones.push(a[i]);
+                if (mask & 1) for (let i = 0, a = cell.entities.a, n = cell.entities.n; i < n; i++) result.entities.push(a[i]);
+                if (mask & 2) for (let i = 0, a = cell.bullets.a, n = cell.bullets.n; i < n; i++) result.bullets.push(a[i]);
+                if (mask & 4) for (let i = 0, a = cell.drones.a, n = cell.drones.n; i < n; i++) result.drones.push(a[i]);
             }
         }
         return result;
     }
 }
 
+// Calls fn(obj) for every object of one kind ('entities' | 'bullets' | 'drones') in the cells round (x, y), straight from
+// the cells – no copying into a result list. fn returning true stops early. Used by the per-bullet collision loops,
+// which run thousands of times a tick in a busy arena.
+SpatialGrid.prototype.eachIn = function (x, y, range, kind, fn) {
+    const cs = this.cellSize, c0 = Math.max(0, Math.floor((x - range) / cs)), c1 = Math.min(this.cols - 1, Math.floor((x + range) / cs));
+    const r0 = Math.max(0, Math.floor((y - range) / cs)), r1 = Math.min(this.rows - 1, Math.floor((y + range) / cs));
+    for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) {
+        const L = this.cells[c + r * this.cols][kind], a = L.a, n = L.n;
+        for (let i = 0; i < n; i++) if (fn(a[i]) === true) return;
+    }
+};
 // Sparse spatial hash with the SpatialGrid interface, for the World exterior (far too large for a dense grid).
 class HashGrid {
     constructor(cellSize) { this.cellSize = cellSize; this.map = new Map(); this.pool = []; }
@@ -1436,21 +1456,34 @@ class HashGrid {
         let c = this.map.get(k); if (!c) { c = this.pool.pop() || newNearResult(); this.map.set(k, c); }
         c[type].push(obj);
     }
-    getNearby(x, y, range) {                                             // shared result object, see SpatialGrid.getNearby
+    getNearby(x, y, range, mask = 7) {                                   // shared result object, see SpatialGrid.getNearby
         const result = this.scratch || (this.scratch = newNearResult());
         result.entities.n = 0; result.bullets.n = 0; result.drones.n = 0;
-        this._near(x, y, range, result);
+        this._near(x, y, range, result, mask);
         if (this.wrap && (x - range < 0 || x + range > this.wrap))       // the world wraps: look on the far side of the date line too
-            this._near(x - range < 0 ? x + this.wrap : x - this.wrap, y, range, result);
+            this._near(x - range < 0 ? x + this.wrap : x - this.wrap, y, range, result, mask);
         return result;
     }
-    _near(x, y, range, result) {
+    eachIn(x, y, range, kind, fn) {                                       // see SpatialGrid.prototype.eachIn
+        if (this._each(x, y, range, kind, fn)) return;
+        if (this.wrap && (x - range < 0 || x + range > this.wrap)) this._each(x - range < 0 ? x + this.wrap : x - this.wrap, y, range, kind, fn);
+    }
+    _each(x, y, range, kind, fn) {
         const cs = this.cellSize;
         for (let c = Math.floor((x - range) / cs); c <= Math.floor((x + range) / cs); c++) for (let r = Math.floor((y - range) / cs); r <= Math.floor((y + range) / cs); r++) {
             const cell = this.map.get(c + r * 100000); if (!cell) continue;
-            for (let i = 0, a = cell.entities.a; i < cell.entities.n; i++) result.entities.push(a[i]);
-            for (let i = 0, a = cell.bullets.a; i < cell.bullets.n; i++) result.bullets.push(a[i]);
-            for (let i = 0, a = cell.drones.a; i < cell.drones.n; i++) result.drones.push(a[i]);
+            const L = cell[kind], a = L.a, n = L.n;
+            for (let i = 0; i < n; i++) if (fn(a[i]) === true) return true;
+        }
+        return false;
+    }
+    _near(x, y, range, result, mask = 7) {
+        const cs = this.cellSize;
+        for (let c = Math.floor((x - range) / cs); c <= Math.floor((x + range) / cs); c++) for (let r = Math.floor((y - range) / cs); r <= Math.floor((y + range) / cs); r++) {
+            const cell = this.map.get(c + r * 100000); if (!cell) continue;
+            if (mask & 1) for (let i = 0, a = cell.entities.a, n = cell.entities.n; i < n; i++) result.entities.push(a[i]);
+            if (mask & 2) for (let i = 0, a = cell.bullets.a, n = cell.bullets.n; i < n; i++) result.bullets.push(a[i]);
+            if (mask & 4) for (let i = 0, a = cell.drones.a, n = cell.drones.n; i < n; i++) result.drones.push(a[i]);
         }
         return result;
     }
@@ -1812,6 +1845,7 @@ this.entities.push(shape);
         } else if (startScore > 0) {
             bot.addXP(startScore);
         }
+        if (this.mode === 'FFA') giveSpawnShield(bot, BOT_SPAWN_SHIELD_MS, false);
         this.entities.push(bot);
     }
 }
@@ -2121,7 +2155,7 @@ getPowerupBulletSpeedMultiplier() {
     // Target selection for a player's drones while in autopilot. Mirrors the bot
     // AI's targeting (enemy drones > enemy tanks > shapes), minus powerups.
     findDroneAutopilotTarget() {
-        const nearby = this.room.grid.getNearby(this.x, this.y, 1000);
+        const nearby = this.room.grid.getNearby(this.x, this.y, 1000, 5);
         let droneTarget = null, minDroneDistSq = Infinity;
         let enemyTarget = null, minEnemyDistSq = Infinity;
         let shapeTarget = null, minShapeDistSq = Infinity;
@@ -2235,7 +2269,7 @@ if (this.maxHealthPowerupActive &&
     this.hp = Math.min(this.hp, this.getEffectiveMaxHp());
 }
         if (this.tankType === 'Necromancer') {
-            let nearby = this.room.grid.getNearby(this.x, this.y, this.radius + 60);
+            let nearby = this.room.grid.getNearby(this.x, this.y, this.radius + 60, 1);
             nearby.entities.forEach(e => {
                 let droneCount = 22+(this.stats[6]*2)
                 if (e.type === 'square' && !e.markedForDeletion && this.activeDrones < droneCount) {
@@ -2325,6 +2359,8 @@ if (this.hp < effectiveMaxHp) {
                 this.droneAutopilot = false;
             }
 
+        } else if (this.type === 'ai' && this.frozenUntil > Date.now()) {
+            // spawn shield: stands still and holds fire (collisions and bullets can still knock it about)
         } else if(this.type === 'ai') {
             const mz = this.room.maze;
             const preVx = this.vx, preVy = this.vy;          // velocity before this tick's steering (maze pathing can replace the steering)
@@ -2702,7 +2738,7 @@ if (tooDeep) {
         }
         
         if (isShooting) shoot(this);
-        else if (specs.maxDrones && !specs.isDroneSpawner && !this.vehicle && !this.flight && !this.taxiRide && !(this.room && this.room.noCombat)) shoot(this, true);   // Hybrid drones
+        else if (specs.maxDrones && !specs.isDroneSpawner && !(this.frozenUntil > Date.now()) && !this.vehicle && !this.flight && !this.taxiRide && !(this.room && this.room.noCombat)) shoot(this, true);   // Hybrid drones
         this.wasShooting = isShooting;
         
         if(this.type === 'ai' && this.statPoints > 0){
@@ -2844,7 +2880,7 @@ class Drone {
                 } else {
                     let minDistSq = Infinity;
                     // Non-overlord: only search within leash radius of OWNER, not drone
-                    let nearby = this.room.grid.getNearby(this.owner.x, this.owner.y, leashRadius); 
+                    let nearby = this.room.grid.getNearby(this.owner.x, this.owner.y, leashRadius, 1); 
                     nearby.entities.forEach(e => {
                         if(e === this.owner || e.markedForDeletion) return;
                         if(this.room.mode.includes("TDM") && e.team === this.owner.team && ['ai','tank'].includes(e.type)) return;
@@ -2884,7 +2920,7 @@ class Drone {
 
         this.x += this.vx; this.y += this.vy;
 
-        let nearbyDrones = this.room.grid.getNearby(this.x, this.y, this.radius * 2);
+        let nearbyDrones = this.room.grid.getNearby(this.x, this.y, this.radius * 2, 4);
         nearbyDrones.drones.forEach(d => {
             if(d !== this && !d.markedForDeletion) {
                 let dx = this.x - d.x, dy = this.y - d.y;
@@ -3087,6 +3123,7 @@ function updateForceField(player) {
                 AURA_DAMAGE *
                 player.getPowerupDamageMultiplier();
 
+            if (isShielded(target)) return;
             target.hp -= damage;
             target.lastDamageTime = Date.now();
             target.lastDamagedBy = player.id;
@@ -3257,13 +3294,13 @@ function updateRoom(room) {
         }
     }
 
+    const isTDM = room.mode.includes("TDM");
     room.bullets.forEach(b1 => {
         if (b1.life <= 0) return;
-        let nearby = room.grid.getNearby(b1.x, b1.y, b1.r * 2);
-        nearby.bullets.forEach(b2 => {
-            if (b1.id >= b2.id || b2.life <= 0) return;
+        room.grid.eachIn(b1.x, b1.y, b1.r * 2, 'bullets', b2 => {
+            if (b1.id >= b2.id || b2.life <= 0 || b1.life <= 0) return;
             let sameOwner = b1.owner === b2.owner;
-            let sameTeam = room.mode.includes("TDM") && b1.team === b2.team && b1.team !== 0;
+            let sameTeam = isTDM && b1.team === b2.team && b1.team !== 0;
             if (!sameOwner && !sameTeam) {
                 let dx = b1.x - b2.x, dy = b1.y - b2.y, rad = b1.r + b2.r;
                 if (dx*dx + dy*dy < rad*rad) {
@@ -3278,7 +3315,7 @@ function updateRoom(room) {
 
     room.drones.forEach(d1 => {
         if (d1.markedForDeletion) return;
-        let nearby = room.grid.getNearby(d1.x, d1.y, d1.radius * 2);
+        let nearby = room.grid.getNearby(d1.x, d1.y, d1.radius * 2, 4);
         nearby.drones.forEach(d2 => {
             if (d1.id >= d2.id || d2.markedForDeletion) return;
             let sameOwner = d1.owner === d2.owner;
@@ -3297,25 +3334,23 @@ function updateRoom(room) {
 
     room.bullets.forEach(b => {
         if (b.life <= 0) return;
-        let nearby = room.grid.getNearby(b.x, b.y, b.r + 50);
-
-        for(let i=0; i<nearby.drones.length; i++) {
-            let d = nearby.drones.a[i];
-            if (b.life <= 0 || d.markedForDeletion || b.owner === d.owner) continue;
-            if (room.mode.includes("TDM") && d.team === b.team && b.team !== 0) continue;
+        room.grid.eachIn(b.x, b.y, b.r + 50, 'drones', d => {
+            if (b.life <= 0) return true;
+            if (d.markedForDeletion || b.owner === d.owner) return;
+            if (isTDM && d.team === b.team && b.team !== 0) return;
             let dx = b.x - d.x, dy = b.y - d.y, rad = b.r + d.radius;
             if (dx*dx + dy*dy < rad*rad) {
                 d.hp -= b.dmg; b.pen -= 1;
                 if (d.hp <= 0) d.markedForDeletion = true;
-                if (b.pen <= 0) { b.life = 0; break; }
+                if (b.pen <= 0) { b.life = 0; return true; }
             }
-        }
+        });
 
         if (b.life > 0) {
-            for(let i=0; i<nearby.entities.length; i++) {
-                let en = nearby.entities.a[i];
-                if (b.life <= 0 || en.markedForDeletion || b.owner === en) continue;
-                if (room.mode.includes("TDM") && en.team === b.team && !['square','triangle','pentagon','hexagon'].includes(en.type)) continue;
+            room.grid.eachIn(b.x, b.y, b.r + 50, 'entities', en => {
+                if (b.life <= 0) return true;
+                if (en.markedForDeletion || b.owner === en) return;
+                if (isTDM && en.team === b.team && !SHAPE_TYPES.has(en.type)) return;
                 
                 let dx = b.x - en.x, dy = b.y - en.y, rad = b.r + en.radius;
                 let distSq = dx*dx + dy*dy;
@@ -3337,13 +3372,14 @@ function updateRoom(room) {
                     b.vy *= (1 - 0.2 * overlapRatio);
 
                     let damageRate = 0.5 * depthMultiplier;
-                    let appliedDmg = b.dmg * damageRate;
+                    const shielded = isShielded(en);                              // spawn shield: pushed, not hurt
                     
-                    en.hp -= appliedDmg; 
+                    if (!shielded) {
+                        en.hp -= b.dmg * damageRate;
+                        en.lastDamageTime = Date.now();
+                        if (b.owner) en.lastDamagedBy = b.owner.id;
+                    }
                     b.pen -= damageRate; 
-                    
-                    en.lastDamageTime = Date.now();
-                    if (b.owner) en.lastDamagedBy = b.owner.id;
                     
                     if (b.pen <= 0) b.life = 0;
                     
@@ -3352,15 +3388,15 @@ function updateRoom(room) {
                         let xpGain = ['tank','ai'].includes(en.type) ? Math.max(en.xpVal||100, en.score) : (en.xpVal || 100);
                         b.owner.addXP(Math.min(xpGain, 24700));
                     }
-                    if (b.life <= 0) break;
+                    if (b.life <= 0) return true;
                 }
-            }
+            });
         }
     });
 
     room.drones.forEach(d => {
         if (d.markedForDeletion) return;
-        let nearby = room.grid.getNearby(d.x, d.y, d.radius + 50);
+        let nearby = room.grid.getNearby(d.x, d.y, d.radius + 50, 1);
         for(let i=0; i<nearby.entities.length; i++) {
             let en = nearby.entities.a[i];
             if (d.markedForDeletion || en.markedForDeletion || d.owner === en) continue;
@@ -3371,7 +3407,7 @@ function updateRoom(room) {
                 let damageRate = 0.45; 
                 
                 const ow = d.owner, dmgMul = ow && ow.getPowerupDamageMultiplier ? ow.getPowerupDamageMultiplier() * (ow.worldFx && ow.worldFx.damage ? 1 + ow.worldFx.damage : 1) : 1;   // damage powerup / perk
-                en.hp -= d.dmg * dmgMul * damageRate;
+                if (!isShielded(en)) en.hp -= d.dmg * dmgMul * damageRate;
                 d.hp -= (['ai','tank'].includes(en.type) ? 20 : 5) * damageRate; 
                 en.lastDamageTime = Date.now();
                 if (d.owner) en.lastDamagedBy = d.owner.id;
@@ -3400,10 +3436,9 @@ function updateRoom(room) {
             en.angle += (en.type==='square'?0.01:(en.type==='triangle'?0.02:0.005));
         }
 
-        let nearby = room.grid.getNearby(en.x, en.y, en.radius * 2);
-        nearby.entities.forEach(other => {
+        room.grid.eachIn(en.x, en.y, en.radius * 2, 'entities', other => {
             if(en.id >= other.id || other.markedForDeletion) return;
-            let isSameTeam = room.mode.includes("TDM") && en.team === other.team && en.team !== 0;
+            let isSameTeam = isTDM && en.team === other.team && en.team !== 0;
             let dx = other.x - en.x, dy = other.y - en.y, rad = en.radius + other.radius;
             
             if(dx*dx + dy*dy < rad*rad) {
@@ -3424,8 +3459,10 @@ function updateRoom(room) {
                 
                 if (!isSameTeam && !room.noCombat) {
                     let damageRate = 2; 
-                    let dmgE = (1 + (other.stats ? other.stats[2]*2 : 0)) * damageRate;
-                    let dmgO = (1 + (en.stats ? en.stats[2]*2 : 0)) * damageRate;
+                    // a shielded tank neither takes nor deals body damage (it is still shoved)
+                    const shE = isShielded(en), shO = isShielded(other);
+                    let dmgE = shE || shO ? 0 : (1 + (other.stats ? other.stats[2]*2 : 0)) * damageRate;
+                    let dmgO = shE || shO ? 0 : (1 + (en.stats ? en.stats[2]*2 : 0)) * damageRate;
                     
                     en.hp -= dmgE; 
                     other.hp -= dmgO;
@@ -5869,7 +5906,7 @@ function worldStepVehicle(e) {
         for (const o of e.room.entities) {
             if (o === e || !o.isPlayer || o.ghost || o.markedForDeletion) continue;
             if (Math.hypot(o.x - nx, o.y - ny) < o.radius + 24 && now - (o.lastCarHit || 0) > 700) {
-                o.lastCarHit = now; o.hp -= 12 + Math.abs(v.v) * 5; o.lastDamageTime = now; o.lastDamagedBy = e.id;
+                o.lastCarHit = now; if (!isShielded(o)) o.hp -= 12 + Math.abs(v.v) * 5; o.lastDamageTime = now; o.lastDamagedBy = e.id;
                 o.vx += Math.cos(v.a) * v.v * 0.9; o.vy += Math.sin(v.a) * v.v * 0.9; v.v *= 0.7;
             }
         }
@@ -6011,6 +6048,7 @@ function worldGoto(client, scene, x, y) {
     room.entities.push(ent); room.clients.push(client);
     client.room = room; client.player = ent; client.spectatingId = null;
     w.scene = scene; w.dead = false; w.task = null; w.promptKey = null; w.invulnerableUntil = Date.now() + 2500;
+    if (ent) { ent.shieldUntil = w.invulnerableUntil; ent.shieldBreakOnInput = false; }   // (it used to be set but never checked)
     if (scene === 'ext') w.ext = { x: ent.x, y: ent.y };
     else { const at = worldSceneAnchor(scene, room.def); if (at) w.ext = at; }   // inside a building you "are" at its door (map, satnav, saves)
     sendWorld(client, 'world_scene', { scene: scene === 'ext' ? 'ext' : 'int', key: scene, interior: scene === 'ext' ? null : worldPublicInterior(room.def), fs: room.fstate || {}, x: ent.x, y: ent.y, ext: w.ext ? { x: Math.round(w.ext.x), y: Math.round(w.ext.y) } : null });
@@ -7720,7 +7758,7 @@ function worldTrafficStep() {
         // hit someone on foot
         if (car.v > 1.2 && now - car.lastHit > 600) {
             for (const o of obs) if (o.tank && Math.hypot(o.x - car.x, o.y - car.y) < o.r + 22 && now > (o.tank.lastCarHit || 0) + 700) {
-                o.tank.lastCarHit = now; o.tank.hp -= 14 + car.v * 5; o.tank.lastDamageTime = now; o.tank.vx += cs * car.v; o.tank.vy += sn * car.v; car.v = 0; car.lastHit = now;
+                o.tank.lastCarHit = now; if (!isShielded(o.tank)) o.tank.hp -= 14 + car.v * 5; o.tank.lastDamageTime = now; o.tank.vx += cs * car.v; o.tank.vy += sn * car.v; car.v = 0; car.lastHit = now;
             }
         }
         // reached the junction: commit to the planned manoeuvre
@@ -7884,7 +7922,8 @@ wss.on('connection', (ws, req) => {
                         scope: !!(flags & 128),           // Predator scoping (right mouse / Shift)
                         angle: view.getFloat32(2, true),
                         mouseX: view.getFloat32(6, true),
-                        mouseY: view.getFloat32(10, true)
+                        mouseY: view.getFloat32(10, true),
+                        acted: buffer.byteLength > 14 ? !!(view.getUint8(14) & 1) : false   // moved the mouse / pressed a key since spawning
                     };
 
                     break;
@@ -7968,6 +8007,7 @@ wss.on('connection', (ws, req) => {
             }
             
             client.player = new Entity(room, px, py, 'tank', data.name || "Unnamed", team, true, ws);
+            if (room.mode === 'FFA') giveSpawnShield(client.player, PLAYER_SPAWN_SHIELD_MS, true);
             if (sandboxMode && !room.isSandbox) {            // a private sandbox always starts you at level 1
                 client.player.addXP(SANDBOX_SPAWN_SCORE);
             }
@@ -7983,7 +8023,12 @@ wss.on('connection', (ws, req) => {
             wsSendObj(ws, ({ type: 'init', id: client.player.id, team: team, nc: client.player.nameColor, name1: client.player.name }));
         }
         else if (data.type === 'input' && client.player && !client.player.markedForDeletion) {
-            client.player.inputs = data;
+            const p = client.player;
+            // the spawn shield drops on the first key, shot or aim (the client reports real mouse movement / key presses
+            // as `acted` – the camera settling onto a new tank changes the aim angle by itself, so that can't be used)
+            if (p.shieldBreakOnInput && p.shieldUntil > Date.now() &&
+                (data.acted || data.up || data.down || data.left || data.right || data.shooting || data.repel || data.scope)) dropShield(p);
+            p.inputs = data;
         }
         else if (data.type === 'upgradeStat' && client.player && !client.player.markedForDeletion) {
             let i = data.statIndex;
@@ -8081,12 +8126,14 @@ function bcTank(e, visible, tick, now) {
         x: visible ? Math.round(e.x) : null,
         y: visible ? Math.round(e.y) : null,
         powerupType: e.powerupType || null,
-        type: e.type, team: e.team, hp: e.hp, maxHp: e.worldFx ? e.getEffectiveMaxHp() : e.maxHp,
+        type: e.type, team: e.team, hp: e.hp, maxHp: e.getEffectiveMaxHp ? e.getEffectiveMaxHp() : e.maxHp,
         radius: e.radius, angle: Math.round(e.angle * 100) / 100, tankType: e.tankType,
         name: e.name, score: e.score, nameColor: e.nameColor,
         inView: visible,
         opacity: (e.opacity !== undefined) ? Math.round(e.opacity * 100) / 100 : 1,
         powerups: getActivePowerups(e, now),
+        sh: e.shieldUntil > now ? Math.ceil((e.shieldUntil - now) / 1000) : undefined,          // spawn shield: seconds left
+        shb: e.shieldUntil > now && e.shieldBreakOnInput ? 1 : undefined,                         // …and it drops on input
         veh: e.vehicle ? { a: Math.round(e.vehicle.a * 100) / 100, v: Math.round(e.vehicle.v * 10) / 10, m: e.vehicle.model } : e.taxiRide ? { a: Math.round(e.taxiRide.a * 100) / 100, v: Math.round(e.taxiRide.v * 10) / 10, m: 'taxi' } : undefined,
         fl: e.flight ? { a: Math.round(e.flight.a * 1000) / 1000, alt: Math.round(e.flight.alt * 1000) / 1000, v: Math.round(e.flight.v * 10) / 10, liv: e.flight.liv, al: e.flight.al, ac: e.flight.ac, svc: e.flight.svc, ph: e.flight.ph === 'board' ? 'board' : undefined, vs: e.flight.q ? Math.round(e.flight.vs * 10) / 10 : undefined, q: e.flight.q ? e.flight.q.map(v => Math.round(v * 1e6) / 1e6) : undefined, h: e.flight.h ? e.flight.h.map(v => Math.round(v * 1e6) / 1e6) : undefined } : undefined
     });
@@ -8183,7 +8230,8 @@ setInterval(() => {
                 wsSendObj(c.ws, ({ type: 'state', entities: payloadEntities, bullets: payloadBullets, drones: payloadDrones }));
                 
                 if(c.player && !c.player.markedForDeletion) {
-                    const ps = { type: 'playerStats', xp: c.player.xp, level: c.player.level, statPoints: c.player.statPoints, stats: c.player.stats, tankType: c.player.tankType, score: c.player.score, powerups: getActivePowerups(c.player, now) };
+                    const ps = { type: 'playerStats', xp: c.player.xp, level: c.player.level, statPoints: c.player.statPoints, stats: c.player.stats, tankType: c.player.tankType, score: c.player.score, powerups: getActivePowerups(c.player, now),
+                        xpNeed: c.player.level >= MAX_LEVEL ? 0 : LEVEL_REQUIREMENTS[c.player.level + 1] - LEVEL_REQUIREMENTS[c.player.level] };   // for a true XP bar
                     const psKey = ps.xp + '|' + ps.level + '|' + ps.statPoints + '|' + ps.stats.join(',') + '|' + ps.tankType + '|' + ps.score + '|' + Object.keys(ps.powerups).join(',');
                     if (psKey !== c.lastStatsKey || tickCount - (c.lastStatsTick || 0) > 120) { c.lastStatsKey = psKey; c.lastStatsTick = tickCount; wsSendObj(c.ws, ps); }   // only when something changed (plus a 2 s refresh)
                 } else {
