@@ -1,1127 +1,601 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ditanks Admin Panel</title>
-    <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;700&display=swap" rel="stylesheet">
-    <style>
-        * { font-family: 'Ubuntu', sans-serif; user-select: none; box-sizing: border-box; }
-        body { margin: 0; background: #b1b1b1; padding: 40px 20px; color: #333; }
-
-        .container {
-            max-width: 1100px; margin: 0 auto;
-            background: #eee; padding: 30px; border-radius: 10px;
-            border: 5px solid #555; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-        }
-
-        h1 { text-align: center; margin-top: 0; font-size: 32px; color: #333; text-shadow: 2px 2px 0px #fff; }
-        h2 { border-bottom: 3px solid #ccc; padding-bottom: 10px; margin-bottom: 20px; }
-        h3 { margin-top: 0; margin-bottom: 12px; color: #555; font-size: 15px; text-transform: uppercase; letter-spacing: 1px; }
-
-        /* Tabs */
-        .tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 4px solid #ccc; padding-bottom: 10px; flex-wrap: wrap; }
-        .tab-btn {
-            background: #bbb; color: white; padding: 10px 16px; border: none; border-radius: 5px;
-            font-size: 14px; font-weight: bold; cursor: pointer; border-bottom: 4px solid #999;
-        }
-        .tab-btn.active { background: #00b2e1; border-bottom-color: #0085a8; transform: translateY(2px); border-bottom-width: 2px; }
-        .tab-content { display: none; }
-        .tab-content.active { display: block; }
-
-        /* Table */
-        table { width: 100%; border-collapse: separate; border-spacing: 0 8px; margin-top: 10px; }
-        th { text-align: left; padding: 10px; color: #666; font-size: 13px; text-transform: uppercase; }
-        tr { background: #333; color: white; border-radius: 8px; }
-        td { padding: 10px 12px; border-top: 3px solid #222; border-bottom: 6px solid #111; vertical-align: middle; }
-        td:first-child { border-left: 3px solid #222; border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
-        td:last-child { border-right: 3px solid #222; border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
-
-        /* Buttons */
-        .btn {
-            border: none; border-radius: 5px; cursor: pointer;
-            font-weight: bold; transition: 0.1s; padding: 10px 20px;
-            color: white; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-        }
-        .btn:active { transform: translateY(2px); border-bottom-width: 2px !important; }
-        .btn-blue   { background: #00b2e1; border-bottom: 4px solid #0085a8; }
-        .btn-green  { background: #4CAF50; border-bottom: 4px solid #388E3C; }
-        .btn-kick   { background: #f0a824; border-bottom: 4px solid #c88414; }
-        .btn-ban    { background: #f14e54; border-bottom: 4px solid #c83d42; }
-        .btn-purple { background: #9c27b0; border-bottom: 4px solid #6a1b9a; }
-        .btn-gray   { background: #777; border-bottom: 4px solid #555; }
-        .btn-sm     { padding: 5px 10px; font-size: 12px; }
-
-        /* Forms */
-        .form-group { margin-bottom: 15px; }
-        .form-group label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 13px; }
-        .form-group input, .form-group textarea, .form-group select {
-            width: 100%; padding: 10px; border-radius: 5px; border: 2px solid #ccc;
-            font-family: inherit; font-size: 14px; background: #fff;
-        }
-        .form-group input:focus, .form-group textarea:focus, .form-group select:focus {
-            outline: none; border-color: #00b2e1;
-        }
-
-        .card { background: #ddd; padding: 15px; border-radius: 8px; border: 2px solid #ccc; margin-bottom: 20px; }
-
-        /* Room cards */
-        .room-card {
-            background: #333; padding: 15px; border-radius: 8px; margin-bottom: 12px;
-            display: flex; justify-content: space-between; align-items: center;
-            cursor: pointer; border: 3px solid #222; border-bottom: 6px solid #111; color: white;
-        }
-        .room-card:hover { transform: scale(1.01); }
-
-        /* Stats bar */
-        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
-        .stat-card {
-            background: #333; padding: 16px; border-radius: 8px; text-align: center;
-            border: 3px solid #222; border-bottom: 6px solid #111; color: white;
-        }
-        .stat-card .stat-val { font-size: 26px; font-weight: bold; color: #00b2e1; }
-        .stat-card .stat-lbl { font-size: 12px; color: #aaa; margin-top: 4px; text-transform: uppercase; }
-
-        /* Badges */
-        .badge {
-            display: inline-block; padding: 2px 8px; border-radius: 4px;
-            font-size: 11px; font-weight: bold; text-transform: uppercase;
-        }
-        .badge-discord { background: #5865F2; color: white; }
-        .badge-google  { background: #EA4335; color: white; }
-        .badge-active  { background: #4CAF50; color: white; }
-        .badge-offline { background: #666; color: #ccc; }
-        .badge-downtime  { background: #f0a824; color: #111; }
-        .badge-changelog { background: #00b2e1; color: white; }
-        .badge-warning  { background: #f0a824; color: #111; }
-        .badge-critical { background: #f14e54; color: white; }
-        .badge-info     { background: #00b2e1; color: white; }
-        .badge-maintenance { background: #9c27b0; color: white; }
-
-        /* Color swatches */
-        .color-swatches { display: flex; gap: 4px; flex-wrap: wrap; }
-        .color-swatch { width: 18px; height: 18px; border-radius: 3px; border: 2px solid rgba(0,0,0,0.4); }
-
-        /* Avatar */
-        .avatar { width: 36px; height: 36px; border-radius: 50%; border: 2px solid #555; background: #555; }
-
-        /* Search */
-        .search-bar {
-            width: 100%; padding: 10px 14px; border-radius: 5px; border: 2px solid #ccc;
-            font-family: inherit; font-size: 14px; margin-bottom: 16px; background: #fff;
-        }
-        .search-bar:focus { outline: none; border-color: #00b2e1; }
-
-        /* Toggle switch */
-        .toggle-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-        .toggle-wrap { position: relative; width: 52px; height: 28px; flex-shrink: 0; }
-        .toggle-wrap input { opacity: 0; width: 0; height: 0; }
-        .toggle-slider {
-            position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
-            background: #ccc; border-radius: 28px; transition: 0.3s;
-        }
-        .toggle-slider:before {
-            content: ''; position: absolute; height: 20px; width: 20px;
-            left: 4px; bottom: 4px; background: white; border-radius: 50%; transition: 0.3s;
-        }
-        input:checked + .toggle-slider { background: #4CAF50; }
-        input:checked + .toggle-slider:before { transform: translateX(24px); }
-        .toggle-label { font-weight: bold; font-size: 15px; }
-
-        /* Range input */
-        input[type="range"] { cursor: pointer; accent-color: #00b2e1; }
-
-        /* Modal overlay */
-        .modal-overlay {
-            display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6);
-            z-index: 1000; align-items: center; justify-content: center;
-        }
-        .modal-overlay.open { display: flex; }
-        .modal-box {
-            background: #eee; border-radius: 10px; border: 4px solid #555;
-            padding: 24px; width: 420px; max-width: 95vw; box-shadow: 0 10px 40px rgba(0,0,0,0.5);
-        }
-        .modal-box h3 { margin-top: 0; font-size: 18px; }
-        .modal-actions { display: flex; gap: 10px; margin-top: 16px; }
-
-        /* Empty state */
-        .empty-state { text-align: center; padding: 30px; color: #888; font-style: italic; }
-
-        /* Section divider */
-        .section-sep { border: none; border-top: 3px solid #ccc; margin: 24px 0; }
-
-        /* Broadcast type radio */
-        .radio-group { display: flex; gap: 12px; flex-wrap: wrap; }
-        .radio-group label { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: bold; }
-        .radio-group input[type=radio] { accent-color: #00b2e1; width: 16px; height: 16px; }
-
-        /* Server row info pills */
-        .info-pill {
-            display: inline-block; background: rgba(255,255,255,0.12);
-            border-radius: 4px; padding: 2px 7px; font-size: 12px; margin: 1px;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ditanks · Admin</title>
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0d1319; --panel:#141c24; --panel2:#1a242e; --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+  --text:#e6edf2; --muted:#8ea2b0; --dim:#5f7180; --accent:#00b2e1; --accent2:#0a8fb6; --good:#4cc98a; --warn:#ffb000; --bad:#ff5a4e; --purple:#b07cff; --gold:#ffd477;
+  --r:12px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.45 'Ubuntu',system-ui,sans-serif;display:flex;min-height:100vh}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--accent)}
+/* ---------- sidebar ---------- */
+.side{width:228px;flex:0 0 228px;background:#0a0f14;border-right:1px solid var(--line);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:10px;padding:18px 18px 14px}
+.brand .logo{margin-right:8px;width:34px;height:34px;border-radius:50%;background:var(--accent);border:4px solid #0085a8;position:relative;flex:0 0 auto}
+.brand .logo::after{content:'';position:absolute;left:22px;top:6px;width:16px;height:10px;background:#999;border:2px solid #727272;border-radius:2px}
+.brand b{display:block;font-size:17px}
+.brand small{color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.nav{display:flex;flex-direction:column;gap:2px;padding:6px 10px;overflow-y:auto;flex:1}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:none;padding:9px 12px;border-radius:9px;color:#b9c7d1;cursor:pointer;font-weight:500}
+.nav button:hover{background:rgba(255,255,255,.05);color:#fff}
+.nav button.on{background:rgba(0,178,225,.14);color:#fff;box-shadow:inset 3px 0 0 var(--accent)}
+.nav .ic{width:20px;text-align:center}
+.nav .cnt{margin-left:auto;font-size:11px;background:rgba(255,255,255,.1);border-radius:9px;padding:0 7px;color:#cfe0ea}
+.side-foot{padding:12px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:8px}
+.side-foot a{color:#cfe0ea;text-decoration:none}
+/* ---------- main ---------- */
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:12px;padding:16px 26px;border-bottom:1px solid var(--line);background:rgba(13,19,25,.9);position:sticky;top:0;z-index:5;backdrop-filter:blur(6px)}
+.top h1{font-size:20px;margin:0}
+.top .sub{color:var(--muted);font-size:12px}
+.top .grow{flex:1}
+.content{padding:22px 26px 60px;max-width:1400px;width:100%}
+.view{display:none}.view.on{display:block}
+h2{font-size:15px;margin:26px 0 10px;color:#cfe0ea;letter-spacing:.02em}
+h2:first-child{margin-top:0}
+.muted{color:var(--muted)} .dim{color:var(--dim)} .small{font-size:12px}
+.good{color:var(--good)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+/* cards, grids */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.grid{display:grid;gap:12px}
+.kpis{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+.kpi small{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.07em}
+.kpi b{display:block;font-size:26px;margin-top:2px}
+.kpi .k2{font-size:12px;color:var(--muted);margin-top:2px}
+.two{grid-template-columns:2fr 1fr}
+.cols2{grid-template-columns:1fr 1fr}
+@media (max-width:1100px){.two,.cols2{grid-template-columns:1fr}}
+/* forms */
+label.f{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
+.in,select.in,textarea.in{width:100%;background:#0e151c;border:1px solid var(--line2);border-radius:8px;padding:8px 10px;outline:none}
+.in:focus{border-color:var(--accent)}
+textarea.in{resize:vertical;min-height:70px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row>.in{flex:1;min-width:120px}
+.fg{margin-bottom:12px}
+.btn{border:1px solid var(--line2);background:rgba(255,255,255,.07);color:#fff;border-radius:8px;padding:8px 13px;cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.13)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.p{background:var(--accent);border-color:var(--accent);color:#04202a;font-weight:700}
+.btn.p:hover{filter:brightness(1.1)}
+.btn.g{background:rgba(76,201,138,.16);border-color:rgba(76,201,138,.5);color:#c8f5d9}
+.btn.d{background:rgba(255,90,78,.14);border-color:rgba(255,90,78,.5);color:#ffc6bf}
+.btn.d:hover{background:rgba(255,90,78,.25)}
+.btn.sm{padding:5px 9px;font-size:12px}
+.switch{position:relative;display:inline-block;width:44px;height:24px;flex:0 0 auto}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:#2a3640;border-radius:24px;transition:.2s;cursor:pointer}
+.switch span::before{content:'';position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked+span{background:var(--good)}
+.switch input:checked+span::before{transform:translateX(20px)}
+.setting{display:flex;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.setting:last-child{border-bottom:0}
+.setting .t{flex:1}
+.setting .t b{display:block}
+.setting .t span{font-size:12px;color:var(--muted)}
+/* tables */
+.tbl-wrap{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:auto}
+table{width:100%;border-collapse:collapse}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:500;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tr.click{cursor:pointer}
+tr.click:hover td{background:rgba(255,255,255,.03)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:700;background:rgba(255,255,255,.1);color:#cfe0ea;white-space:nowrap}
+.pill.world{background:rgba(76,201,138,.16);color:#9ff0c4}
+.pill.arena{background:rgba(0,178,225,.16);color:#8fe3ff}
+.pill.sandbox{background:rgba(176,124,255,.16);color:#d8c2ff}
+.pill.menu{background:rgba(255,255,255,.08);color:#aab8c2}
+.pill.on{background:rgba(76,201,138,.16);color:#9ff0c4}
+.pill.off{background:rgba(255,90,78,.16);color:#ffb0a8}
+.pill.gold{background:rgba(255,212,119,.15);color:var(--gold)}
+.who{display:flex;align-items:center;gap:9px;min-width:0}
+.who img,.who .av{width:28px;height:28px;border-radius:50%;background:#26323c;flex:0 0 auto;object-fit:cover}
+.who b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.who small{display:block;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.bar{height:5px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden;width:70px}
+.bar i{display:block;height:100%;background:var(--good)}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.toolbar .in{max-width:320px}
+.seg{display:inline-flex;background:#0e151c;border:1px solid var(--line2);border-radius:9px;padding:2px}
+.seg button{border:0;background:none;padding:6px 11px;border-radius:7px;cursor:pointer;color:#b9c7d1;font-size:13px}
+.seg button.on{background:rgba(0,178,225,.2);color:#fff}
+.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;color:var(--muted);font-size:12px}
+/* chart */
+.chart{width:100%;height:190px}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+/* lists */
+.feed{display:flex;flex-direction:column}
+.feed div{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.feed div:last-child{border-bottom:0}
+.feed .t{color:var(--dim);font-size:11px;white-space:nowrap;min-width:62px}
+.feed .a{color:var(--accent);font-weight:500;white-space:nowrap}
+.feed .x{color:#c6d6df;overflow:hidden;text-overflow:ellipsis}
+/* drawer */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40;display:none}
+.scrim.on{display:block}
+.drawer{position:fixed;top:0;right:0;height:100vh;width:min(560px,100vw);background:var(--panel);border-left:1px solid var(--line2);z-index:41;transform:translateX(100%);transition:transform .22s ease;display:flex;flex-direction:column;box-shadow:-20px 0 50px rgba(0,0,0,.4)}
+.drawer.on{transform:none}
+.dr-head{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.dr-head .grow{flex:1;min-width:0}
+.dr-head b{display:block;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dr-body{padding:14px 18px 40px;overflow-y:auto;flex:1}
+.dr-sec{margin-top:18px}
+.dr-sec>h3{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 8px;font-weight:500}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.facts div{background:var(--panel2);border-radius:9px;padding:8px 10px;min-width:0}
+.facts small{display:block;color:var(--muted);font-size:11px}
+.facts b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tanks-pick{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.tanks-pick label{display:flex;gap:8px;align-items:center;background:var(--panel2);border-radius:8px;padding:6px 9px;font-size:13px;cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.x-btn{border:0;background:rgba(255,255,255,.08);width:32px;height:32px;border-radius:9px;cursor:pointer;font-size:15px}
+/* modal + toasts */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:60;display:none;align-items:center;justify-content:center;padding:16px}
+.modal.on{display:flex}
+.modal .box{background:var(--panel);border:1px solid var(--line2);border-radius:14px;padding:18px;width:min(440px,100%);box-shadow:0 30px 60px rgba(0,0,0,.5)}
+.modal .box h3{margin:0 0 6px;font-size:17px}
+.modal .box p{margin:0 0 12px;color:#c6d6df}
+.modal .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+#toasts{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;flex-direction:column;gap:8px}
+.toast{background:#17212a;border:1px solid var(--line2);border-left:4px solid var(--accent);padding:10px 14px;border-radius:9px;min-width:240px;max-width:380px;box-shadow:0 10px 30px rgba(0,0,0,.4);animation:tin .2s ease-out}
+.toast.good{border-left-color:var(--good)} .toast.bad{border-left-color:var(--bad)}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.gate{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:var(--bg);z-index:90;text-align:center}
+.gate.on{display:flex}
+.gate .card{max-width:380px}
+.danger{border-color:rgba(255,90,78,.35)}
+.danger h3{color:#ffb0a8;margin:0 0 6px;font-size:14px}
+/* mobile */
+@media (max-width:820px){
+  body{flex-direction:column}
+  .side{width:100%;flex:0 0 auto;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line)}
+  .nav{flex-direction:row;overflow-x:auto;padding:4px 8px}
+  .nav button{width:auto;white-space:nowrap}
+  .side-foot{display:none}
+  .content,.top{padding-left:14px;padding-right:14px}
+  .facts{grid-template-columns:repeat(2,1fr)}
+}
+</style>
 </head>
 <body>
-<div class="container">
-    <h1>🛡️ ADMIN DASHBOARD</h1>
 
-    <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab('rooms', this)">Rooms</button>
-        <button class="tab-btn" onclick="switchTab('accounts', this)">Accounts</button>
-        <button class="tab-btn" onclick="switchTab('bans', this)">Bans</button>
-        <button class="tab-btn" onclick="switchTab('changelogs', this)">Changelogs</button>
-        <button class="tab-btn" onclick="switchTab('server', this)">Servers</button>
-        <button class="tab-btn" onclick="switchTab('config', this)">Game Config</button>
-    </div>
+<aside class="side">
+  <div class="brand"><div class="logo"></div><div><b>Ditanks</b><small>Admin panel</small></div></div>
+  <nav class="nav" id="nav">
+    <button data-v="dashboard" class="on"><span class="ic">📊</span>Dashboard</button>
+    <button data-v="players"><span class="ic">🟢</span>Live players<span class="cnt" id="nav-online">0</span></button>
+    <button data-v="world"><span class="ic">🌍</span>World Mode</button>
+    <button data-v="accounts"><span class="ic">👤</span>Accounts</button>
+    <button data-v="servers"><span class="ic">🖥</span>Arena servers</button>
+    <button data-v="moderation"><span class="ic">🚫</span>Bans</button>
+    <button data-v="announce"><span class="ic">📢</span>Announcements</button>
+    <button data-v="settings"><span class="ic">⚙️</span>Settings</button>
+    <button data-v="activity"><span class="ic">🧾</span>Activity log</button>
+  </nav>
+  <div class="side-foot">
+    <label class="row" style="gap:10px"><span class="switch"><input type="checkbox" id="auto" checked><span></span></span>Auto-refresh</label>
+    <a href="/">← Back to the game</a>
+  </div>
+</aside>
 
-    <!-- ===================== ROOMS TAB ===================== -->
-    <div id="tab-rooms" class="tab-content active">
-        <div id="view-rooms">
-            <div id="room-list">Loading rooms...</div>
-        </div>
-        <div id="view-players" style="display:none;">
-            <button class="btn btn-blue" onclick="backToRooms()" style="margin-bottom:15px;">← BACK TO ROOMS</button>
-            <h2 id="room-title" style="margin-top:0;">Room Players</h2>
-            <div style="margin-bottom:15px; display:flex; gap:10px; flex-wrap:wrap;">
-                <button class="btn btn-kick" onclick="massAction('kick')">KICK SELECTED</button>
-                <button class="btn btn-ban" onclick="massAction('ban')">BAN SELECTED</button>
-            </div>
-            <table>
-                <thead>
-                    <tr>
-                        <th><input type="checkbox" id="selectAll" onclick="toggleSelectAll()"></th>
-                        <th>Network</th>
-                        <th>Name</th>
-                        <th>Score</th>
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody id="player-list"></tbody>
-            </table>
-        </div>
-    </div>
+<main>
+  <div class="top">
+    <div><h1 id="title">Dashboard</h1><div class="sub" id="updated">–</div></div>
+    <div class="grow"></div>
+    <span class="pill off" id="maint-pill" style="display:none">🛠 Maintenance on</span>
+    <button class="btn" onclick="refresh(true)">⟳ Refresh</button>
+  </div>
+  <div class="content">
 
-    <!-- ===================== ACCOUNTS TAB ===================== -->
-    <div id="tab-accounts" class="tab-content">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-            <h2 style="margin:0; border:none; padding:0;">All Accounts</h2>
-            <div style="display:flex; gap:8px;">
-                <button class="btn btn-purple btn-sm" onclick="expireAllSessions()">EXPIRE ALL SESSIONS</button>
-                <button class="btn btn-blue btn-sm" onclick="loadAccounts()">↻ REFRESH</button>
-            </div>
-        </div>
-        <input class="search-bar" id="account-search" type="text" placeholder="Search by username or provider..." oninput="filterAccounts()">
-        <div id="accounts-count" style="color:#666; font-size:13px; margin-bottom:10px;"></div>
-        <table>
-            <thead>
-                <tr>
-                    <th>User</th>
-                    <th>Provider</th>
-                    <th>Coins</th>
-                    <th>Colors</th>
-                    <th>Session</th>
-                    <th>Actions</th>
-                </tr>
-            </thead>
-            <tbody id="account-list"></tbody>
-        </table>
-    </div>
-
-    <!-- ===================== BANS TAB ===================== -->
-    <div id="tab-bans" class="tab-content">
-        <h2>Banned IPs</h2>
-        <table>
-            <thead>
-                <tr>
-                    <th>IP Hash</th>
-                    <th>Date</th>
-                    <th>Reason</th>
-                    <th>Actions</th>
-                </tr>
-            </thead>
-            <tbody id="ban-list"></tbody>
-        </table>
-    </div>
-
-    <!-- ===================== CHANGELOGS TAB ===================== -->
-    <div id="tab-changelogs" class="tab-content">
-
-        <!-- Publish Changelog -->
-        <h2>Publish Changelog</h2>
+    <!-- DASHBOARD -->
+    <section class="view on" id="v-dashboard">
+      <div class="grid kpis" id="kpis"></div>
+      <div class="grid two" style="margin-top:12px">
         <div class="card">
-            <div class="form-group">
-                <label>Title</label>
-                <input type="text" id="cl-title" placeholder="e.g., Update v1.0.5">
-            </div>
-            <div class="form-group">
-                <label>Short Description</label>
-                <input type="text" id="cl-desc" placeholder="Brief summary...">
-            </div>
-            <div class="form-group">
-                <label>Full Markdown Notes</label>
-                <textarea id="cl-markdown" rows="4" placeholder="- Added new tank&#10;- Fixed bug"></textarea>
-            </div>
-            <div class="form-group" style="max-width:180px;">
-                <label>Sort Order (higher = first)</label>
-                <input type="number" id="cl-sort" value="10">
-            </div>
-            <button class="btn btn-green" onclick="postChangelog()">Publish Changelog</button>
+          <div class="row" style="justify-content:space-between"><b>Players online</b><span class="small muted" id="chart-range"></span></div>
+          <svg class="chart" id="chart" viewBox="0 0 800 190" preserveAspectRatio="none"></svg>
+          <div class="legend"><span><i style="background:#4cc98a"></i>World</span><span><i style="background:#00b2e1"></i>Arena</span><span><i style="background:#b07cff"></i>Sandbox</span><span><i style="background:#8ea2b0"></i>In menus</span></div>
         </div>
-
-        <hr class="section-sep">
-
-        <!-- Downtime Alert -->
-        <h2>⚠️ Publish Downtime Alert</h2>
         <div class="card">
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-                <div class="form-group" style="margin-bottom:0;">
-                    <label>Title</label>
-                    <input type="text" id="dt-title" placeholder="e.g., Scheduled Maintenance">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label>Severity</label>
-                    <select id="dt-severity">
-                        <option value="info">Info</option>
-                        <option value="warning" selected>Warning</option>
-                        <option value="critical">Critical</option>
-                        <option value="maintenance">Maintenance</option>
-                    </select>
-                </div>
-            </div>
-            <div class="form-group" style="margin-top:12px;">
-                <label>Message</label>
-                <textarea id="dt-message" rows="3" placeholder="Describe the downtime or issue..."></textarea>
-            </div>
-            <div class="form-group">
-                <label>Estimated End Time (optional)</label>
-                <input type="datetime-local" id="dt-end">
-            </div>
-            <button class="btn btn-kick" onclick="postDowntime()">Publish Alert</button>
+          <b>Quick broadcast</b>
+          <div class="fg" style="margin-top:10px"><textarea class="in" id="q-msg" maxlength="500" placeholder="Message shown to every connected player…"></textarea></div>
+          <div class="row"><select class="in" id="q-type" style="max-width:150px"><option value="announcement">📢 Announcement</option><option value="warning">⚠️ Warning</option><option value="event">🎉 Event</option></select><button class="btn p" onclick="quickBroadcast()">Send to everyone</button></div>
+          <div class="setting" style="margin-top:12px;border-top:1px solid var(--line)"><div class="t"><b>Maintenance mode</b><span>Only the admin can start games or enter World Mode.</span></div><label class="switch"><input type="checkbox" id="q-maint" onchange="saveConfig({maintenance_mode:this.checked})"><span></span></label></div>
         </div>
+      </div>
+      <div class="grid cols2" style="margin-top:12px">
+        <div class="card"><div class="row" style="justify-content:space-between"><b>Top players right now</b><button class="btn sm" onclick="go('players')">All players →</button></div><div id="dash-top" style="margin-top:8px"></div></div>
+        <div class="card"><div class="row" style="justify-content:space-between"><b>Recent admin activity</b><button class="btn sm" onclick="go('activity')">Full log →</button></div><div class="feed" id="dash-audit" style="margin-top:8px"></div></div>
+      </div>
+    </section>
 
-        <hr class="section-sep">
+    <!-- LIVE PLAYERS -->
+    <section class="view" id="v-players">
+      <div class="toolbar">
+        <input class="in" id="p-search" placeholder="Search name, account, IP, room…" oninput="renderPlayers()">
+        <div class="seg" id="p-seg"><button data-f="all" class="on">All</button><button data-f="world">World</button><button data-f="arena">Arena</button><button data-f="sandbox">Sandbox</button><button data-f="menu">Menu</button></div>
+        <span class="muted small" id="p-count"></span>
+      </div>
+      <div class="tbl-wrap"><table><thead><tr><th>Player</th><th>Where</th><th class="num">Score</th><th class="num">Lvl</th><th>Tank</th><th>Health</th><th>IP · country</th><th>Online for</th></tr></thead><tbody id="p-body"></tbody></table></div>
+    </section>
 
-        <!-- Existing entries -->
-        <h2>All Entries</h2>
-        <table>
-            <thead><tr><th>Type</th><th>Title</th><th>Date</th><th>Sort</th><th>Actions</th></tr></thead>
-            <tbody id="changelog-list"></tbody>
-        </table>
-    </div>
+    <!-- WORLD -->
+    <section class="view" id="v-world">
+      <div class="grid kpis" id="w-kpis"></div>
+      <h2>Players in the world</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Player</th><th>Place</th><th class="num">Score</th><th class="num">Lvl</th><th>Tank</th><th class="num">Cash</th><th class="num">Bank</th><th>Job</th></tr></thead><tbody id="w-players"></tbody></table></div>
+      <div class="grid cols2" style="margin-top:4px">
+        <div><h2>Companies</h2><div class="tbl-wrap"><table><thead><tr><th>Company</th><th>Kind</th><th class="num">Base pay</th><th class="num">XP</th><th>Level</th><th class="num">Staff online</th></tr></thead><tbody id="w-cos"></tbody></table></div></div>
+        <div><h2>Tank garage catalogue</h2><div class="tbl-wrap"><table><thead><tr><th>Tank</th><th>Unlock</th><th class="num">Price</th><th>Benefit</th></tr></thead><tbody id="w-tanks"></tbody></table></div></div>
+      </div>
+      <h2>Danger zone</h2>
+      <div class="card danger"><h3>Regenerate the world</h3><p class="muted small" style="margin:0 0 10px">Builds a new map from a new seed. Player levels, score and balances are kept; every house is released and cars go back to the dealership. Everyone in World Mode is reloaded.</p><button class="btn d" onclick="regenWorld()">Regenerate world…</button></div>
+    </section>
 
-    <!-- ===================== SERVER TAB ===================== -->
-    <div id="tab-server" class="tab-content">
+    <!-- ACCOUNTS -->
+    <section class="view" id="v-accounts">
+      <div class="toolbar">
+        <input class="in" id="a-search" placeholder="Search username or id…" oninput="aPage=0;renderAccounts()">
+        <select class="in" id="a-sort" style="max-width:200px" onchange="renderAccounts()"><option value="name">Sort: username</option><option value="coins">Sort: coins</option><option value="high">Sort: high score</option><option value="wlevel">Sort: world level</option><option value="seen">Sort: last seen in world</option><option value="online">Sort: online first</option></select>
+        <span class="muted small" id="a-count"></span>
+        <div class="grow" style="flex:1"></div>
+        <button class="btn d sm" onclick="expireAll()">Expire all sessions</button>
+      </div>
+      <div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Status</th><th class="num">Coins</th><th class="num">High score</th><th class="num">Kills</th><th>World</th><th>Last in world</th></tr></thead><tbody id="a-body"></tbody></table></div>
+      <div class="pager"><button class="btn sm" onclick="aPage--;renderAccounts()" id="a-prev">‹ Prev</button><span id="a-page"></span><button class="btn sm" onclick="aPage++;renderAccounts()" id="a-next">Next ›</button></div>
+    </section>
 
-        <!-- System stats -->
-        <h2>System Overview</h2>
-        <div class="stats-grid" id="sys-stats">
-            <div class="stat-card"><div class="stat-val" id="s-players">—</div><div class="stat-lbl">Online Players</div></div>
-            <div class="stat-card"><div class="stat-val" id="s-rooms">—</div><div class="stat-lbl">Active Rooms</div></div>
-            <div class="stat-card"><div class="stat-val" id="s-ram">—</div><div class="stat-lbl">RAM Used</div></div>
-            <div class="stat-card"><div class="stat-val" id="s-uptime">—</div><div class="stat-lbl">Uptime</div></div>
-            <div class="stat-card"><div class="stat-val" id="s-accounts">—</div><div class="stat-lbl">Total Accounts</div></div>
-        </div>
+    <!-- SERVERS -->
+    <section class="view" id="v-servers">
+      <div class="toolbar">
+        <button class="btn g sm" onclick="bulkServers('boot')">▶ Boot</button><button class="btn sm" onclick="bulkServers('restart')">⟳ Restart</button><button class="btn sm" onclick="bulkServers('kill')">■ Stop</button><button class="btn d sm" onclick="bulkServers('delete')">🗑 Delete</button>
+        <span class="muted small">Tick servers to act on several at once.</span>
+      </div>
+      <div class="tbl-wrap"><table><thead><tr><th style="width:30px"><input type="checkbox" id="s-all" onchange="document.querySelectorAll('.s-chk').forEach(c=>c.checked=this.checked)"></th><th>Server</th><th>Mode</th><th>Status</th><th class="num">Connections</th><th></th></tr></thead><tbody id="s-body"></tbody></table></div>
+      <h2>New server</h2>
+      <div class="card"><div class="row"><input class="in" id="s-id" placeholder="Server id, e.g. FFA-S2 (MODE-REGION)"><select class="in" id="s-mode" style="max-width:160px"><option>FFA</option><option>2TDM</option><option>4TDM</option><option>MAZE</option></select><button class="btn p" onclick="createServer()">Create</button></div><div class="small muted" style="margin-top:6px">The part before the dash is the mode shown in the menu, the part after it the server name.</div></div>
+    </section>
 
-        <!-- Create instance -->
-        <h2>Create Server Instance</h2>
-        <div class="card" style="display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap;">
-            <div class="form-group" style="margin-bottom:0; flex:1; min-width:140px;">
-                <label>Server ID</label>
-                <input type="text" id="new-server-id" placeholder="FFA-S3">
-            </div>
-            <div class="form-group" style="margin-bottom:0; flex:1; min-width:140px;">
-                <label>Game Mode</label>
-                <select id="new-server-mode" style="width:100%;padding:10px;border-radius:5px;border:2px solid #ccc;font-family:inherit;font-size:14px;">
-                    <option value="FFA">FFA</option>
-                    <option value="2TDM">2 Teams</option>
-                    <option value="4TDM">4 Teams</option>
-                </select>
-            </div>
-            <div class="form-group">
-    <label>Bots</label>
-    <input type="number"
-           id="new-server-bots"
-           value="50">
-</div>
+    <!-- MODERATION -->
+    <section class="view" id="v-moderation">
+      <div class="card"><b>Ban an IP</b><div class="row" style="margin-top:10px"><input class="in" id="b-ip" placeholder="IP address"><input class="in" id="b-reason" placeholder="Reason (optional)"><button class="btn d" onclick="manualBan()">Ban</button></div><div class="small muted" style="margin-top:6px">Players can also be banned straight from the Live players list. Anyone connected from that IP is disconnected.</div></div>
+      <h2>Banned IPs <span class="muted small" id="b-count"></span></h2>
+      <div class="tbl-wrap"><table><thead><tr><th>IP</th><th>Reason</th><th>Banned</th><th></th></tr></thead><tbody id="b-body"></tbody></table></div>
+    </section>
 
-<div class="form-group">
-    <label>Shapes</label>
-    <input type="number"
-           id="new-server-shapes"
-           value="200">
-</div>
-            <button class="btn btn-green" onclick="createServer()">+ CREATE</button>
-        </div>
-
-        <!-- Manage servers -->
-        <h2>Server Management</h2>
-        <div style="margin-bottom:15px; display:flex; gap:10px; flex-wrap:wrap;">
-            <button class="btn btn-green" onclick="massServerAction('boot')">BOOT SELECTED</button>
-            <button class="btn btn-kick" onclick="massServerAction('restart')">RESTART SELECTED</button>
-            <button class="btn btn-ban" onclick="massServerAction('kill')">KILL SELECTED</button>
-        </div>
-        <table>
-            <thead>
-                <tr>
-                    <th><input type="checkbox" id="selectAllServers" onclick="toggleSelectAllServers()"></th>
-                    <th>Server ID</th>
-                    <th>Mode</th>
-                    <th>Status</th>
-                    <th>Network</th>
-                    <th>Actions</th>
-                </tr>
-            </thead>
-            <tbody id="server-list"></tbody>
-        </table>
-    </div>
-
-    <!-- ===================== GAME CONFIG TAB ===================== -->
-    <div id="tab-config" class="tab-content">
-
-        <!-- Broadcast -->
-        <h2>📢 Broadcast to All Players</h2>
+    <!-- ANNOUNCEMENTS -->
+    <section class="view" id="v-announce">
+      <div class="grid cols2">
         <div class="card">
-            <div class="form-group">
-                <label>Message Type</label>
-                <div class="radio-group">
-                    <label><input type="radio" name="bc-type" value="announcement" checked>Announcement</label>
-                    <label><input type="radio" name="bc-type" value="warning">Warning</label>
-                    <label><input type="radio" name="bc-type" value="system">System</label>
-                </div>
-            </div>
-            <div class="form-group">
-                <label>Message</label>
-                <input type="text" id="bc-message" placeholder="Message visible to all players in-game...">
-            </div>
-            <button class="btn btn-blue" onclick="sendBroadcast()">BROADCAST</button>
-            <span id="bc-result" style="margin-left:12px; font-size:13px; color:#4CAF50;"></span>
+          <b>In-game broadcast</b><div class="small muted">Pops up as a banner for everyone connected (menus included).</div>
+          <div class="row" style="margin:10px 0"><select class="in" id="bc-target"><option value="all">Everyone</option><option value="world">World Mode only</option><option value="arena">Arena players only</option><option value="sandbox">Sandboxes only</option><option value="menu">In the menu only</option></select><select class="in" id="bc-type"><option value="announcement">📢 Announcement</option><option value="warning">⚠️ Warning</option><option value="event">🎉 Event</option><option value="maintenance">🛠 Maintenance</option></select></div>
+          <div class="fg"><textarea class="in" id="bc-msg" maxlength="500" placeholder="Message…"></textarea></div>
+          <button class="btn p" onclick="sendBroadcast()">Broadcast</button>
         </div>
-
-        <hr class="section-sep">
-
-        <!-- Game settings -->
-        <h2>⚙️ Game Settings</h2>
         <div class="card">
-            <div class="toggle-row">
-                <label class="toggle-wrap">
-                    <input type="checkbox" id="cfg-maintenance" onchange="saveConfig()">
-                    <span class="toggle-slider"></span>
-                </label>
-                <div>
-                    <div class="toggle-label">Maintenance Mode</div>
-                    <div style="font-size:12px; color:#777;">Prevents new players from joining. Existing sessions are unaffected.</div>
-                </div>
-            </div>
-
-
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
-                <div class="form-group" style="margin-bottom:0;">
-                    <label>Coin Multiplier: <strong id="cfg-coinmult-val">1x</strong></label>
-                    <input type="range" id="cfg-coinmult" min="0.5" max="5" step="0.5" value="1" oninput="updateRangeLabel('cfg-coinmult','cfg-coinmult-val','x'); debounceSaveConfig()">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label>Max Bots Per Room: <strong id="cfg-bots-val">24</strong></label>
-                    <input type="range" id="cfg-bots" min="0" max="48" step="4" value="24" oninput="updateRangeLabel('cfg-bots','cfg-bots-val',''); debounceSaveConfig()">
-                </div>
-            </div>
-
-            <div style="margin-top:16px; display:flex; gap:10px; align-items:center;">
-                <button class="btn btn-green" onclick="saveConfig()">Save Config</button>
-                <span id="cfg-result" style="font-size:13px; color:#4CAF50;"></span>
-            </div>
+          <b>Downtime notice</b><div class="small muted">Shown above the changelog on the main menu.</div>
+          <div class="fg" style="margin-top:10px"><input class="in" id="dt-title" placeholder="Title, e.g. Server maintenance"></div>
+          <div class="fg"><textarea class="in" id="dt-msg" placeholder="What is happening and why…"></textarea></div>
+          <div class="row fg"><select class="in" id="dt-sev"><option value="info">Info</option><option value="warning" selected>Warning</option><option value="critical">Critical</option></select><input class="in" type="datetime-local" id="dt-end" title="Estimated end"></div>
+          <button class="btn p" onclick="postDowntime()">Post notice</button>
         </div>
+      </div>
+      <h2>New changelog</h2>
+      <div class="card">
+        <div class="row fg"><input class="in" id="cl-title" placeholder="Title"><input class="in" id="cl-order" type="number" placeholder="Sort order (higher = first)" style="max-width:220px"></div>
+        <div class="fg"><input class="in" id="cl-desc" placeholder="Short description"></div>
+        <div class="fg"><textarea class="in" id="cl-md" style="min-height:120px" placeholder="Full notes (markdown)"></textarea></div>
+        <button class="btn p" onclick="postChangelog()">Publish</button>
+      </div>
+      <h2>Published</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Title</th><th>Type</th><th>Date</th><th></th></tr></thead><tbody id="cl-body"></tbody></table></div>
+    </section>
 
-        <hr class="section-sep">
+    <!-- SETTINGS -->
+    <section class="view" id="v-settings">
+      <div class="card">
+        <div class="setting"><div class="t"><b>Maintenance mode</b><span>Nobody but the admin can start an arena game or enter World Mode. Players already playing are not kicked.</span></div><label class="switch"><input type="checkbox" id="c-maint"><span></span></label></div>
+        <div class="setting"><div class="t"><b>Sandbox spawn mode</b><span>Public arenas spawn every new tank at a high level (for testing).</span></div><label class="switch"><input type="checkbox" id="c-sandbox"><span></span></label></div>
+        <div class="setting"><div class="t"><b>Message of the day</b><span>Shown to every player when they connect. Leave empty for none.</span><input class="in" id="c-motd" maxlength="300" style="margin-top:8px" placeholder="e.g. Double score weekend!"></div></div>
+        <div class="setting"><div class="t"><b>Coin multiplier</b><span>Arena coins earned on death, and World Mode job pay.</span></div><input class="in" id="c-coin" type="number" min="0" max="20" step="0.1" style="max-width:110px"></div>
+        <div class="setting"><div class="t"><b>World score multiplier</b><span>Score from World Mode jobs (shifts, gigs, harvests, flights).</span></div><input class="in" id="c-score" type="number" min="0" max="20" step="0.1" style="max-width:110px"></div>
+        <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn p" onclick="saveSettings()">Save settings</button></div>
+      </div>
+      <h2>Danger zone</h2>
+      <div class="grid cols2">
+        <div class="card danger"><h3>Kick everyone</h3><p class="muted small" style="margin:0 0 10px">Closes every connection. World progress is saved first.</p><button class="btn d" onclick="kickAll()">Kick all players…</button></div>
+        <div class="card danger"><h3>Expire all sessions</h3><p class="muted small" style="margin:0 0 10px">Logs every account out, including you – you will need to sign in again.</p><button class="btn d" onclick="expireAll()">Expire all sessions…</button></div>
+      </div>
+    </section>
 
-        <!-- Danger Zone -->
-        <h2 style="color:#f14e54;">⚠️ Danger Zone</h2>
-        <div class="card" style="border-color:#f14e54; background:#ffe8e8;">
-            <div style="display:flex; gap:12px; flex-wrap:wrap;">
-                <button class="btn btn-ban" onclick="expireAllSessions()">Expire ALL Player Sessions</button>
-                <button class="btn btn-ban" onclick="kickAllPlayers()">Kick All Players</button>
-            </div>
-            <p style="margin:12px 0 0; font-size:13px; color:#c83d42;">
-                These actions are immediate and cannot be undone. Expire sessions forces all accounts to re-login.
-            </p>
-        </div>
-    </div>
-</div>
+    <!-- ACTIVITY -->
+    <section class="view" id="v-activity">
+      <div class="tbl-wrap"><table><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Details</th></tr></thead><tbody id="act-body"></tbody></table></div>
+      <div class="small muted" style="margin-top:8px">The log is kept in memory and starts again when the server restarts.</div>
+    </section>
+  </div>
+</main>
 
-<!-- ===================== EDIT COINS MODAL ===================== -->
-<div class="modal-overlay" id="modal-coins">
-    <div class="modal-box">
-        <h3>Edit Coins</h3>
-        <div id="modal-coins-name" style="color:#555; margin-bottom:12px;"></div>
-        <div class="form-group">
-            <label>New Coin Balance</label>
-            <input type="number" id="modal-coins-val" min="0" placeholder="0">
-        </div>
-        <div class="modal-actions">
-            <button class="btn btn-green" onclick="confirmEditCoins()">Save</button>
-            <button class="btn btn-gray" onclick="closeModal('modal-coins')">Cancel</button>
-        </div>
-    </div>
-</div>
+<div class="scrim" id="scrim" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer"><div class="dr-head"><div class="grow" id="dr-title"></div><button class="x-btn" onclick="closeDrawer()" aria-label="Close">✕</button></div><div class="dr-body" id="dr-body"></div></aside>
+<div class="modal" id="modal"><div class="box"><h3 id="m-title"></h3><p id="m-text"></p><div id="m-extra"></div><div class="acts"><button class="btn" id="m-cancel">Cancel</button><button class="btn p" id="m-ok">OK</button></div></div></div>
+<div id="toasts"></div>
+<div class="gate" id="gate"><div class="card"><h3 style="margin-top:0">🔒 Admin access needed</h3><p class="muted" id="gate-msg">Sign in to the game with the admin account, then open the panel from the account menu.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Go to the game</a></div></div>
 
-<!-- ===================== ACCOUNT DETAIL MODAL ===================== -->
-<div class="modal-overlay" id="modal-account">
-    <div class="modal-box" style="width:500px;">
-        <h3>Account Details</h3>
-        <div id="modal-account-content"></div>
-        <div class="modal-actions">
-            <button class="btn btn-gray" onclick="closeModal('modal-account')">Close</button>
-        </div>
-    </div>
-</div>
-<div class="modal-overlay" id="modal-lobby">
-    <div class="modal-box" style="width:500px;">
-        <h3 id="lobby-title">Lobby Config</h3>
-
-        <div class="form-group">
-            <label>Bot Count</label>
-            <input type="number" id="lobby-bots" min="0">
-        </div>
-
-        <div class="form-group">
-            <label>Shape Count</label>
-            <input type="number" id="lobby-shapes" min="0">
-        </div>
-
-        <div class="toggle-row">
-            <label class="toggle-wrap">
-                <input type="checkbox" id="lobby-shape-respawn">
-                <span class="toggle-slider"></span>
-            </label>
-
-            <div>
-                <div class="toggle-label">
-                    Shape Respawn
-                </div>
-            </div>
-        </div>
-
-        <div class="form-group">
-            <label>Max Players</label>
-            <input type="number" id="lobby-maxplayers">
-        </div>
-
-        <div class="toggle-row">
-            <label class="toggle-wrap">
-                <input type="checkbox" id="lobby-boss">
-                <span class="toggle-slider"></span>
-            </label>
-
-            <div>
-                <div class="toggle-label">
-                    Boss Enabled
-                </div>
-            </div>
-        </div>
-
-        <div class="modal-actions">
-            <button class="btn btn-green"
-                    onclick="saveLobbyConfig()">
-                Save
-            </button>
-
-            <button class="btn btn-gray"
-                    onclick="closeModal('modal-lobby')">
-                Cancel
-            </button>
-        </div>
-    </div>
-</div>
 <script>
-    // ===================== AUTH =====================
-    const urlParams = new URLSearchParams(window.location.search);
-    let authToken = urlParams.get('token') || localStorage.getItem('sessionToken') || '';
-    if (authToken) localStorage.setItem('sessionToken', authToken);
+// ===================== basics =====================
+const qs = new URLSearchParams(location.search);
+let token = qs.get('token') || localStorage.getItem('sessionToken') || '';
+if (qs.get('token')) { localStorage.setItem('sessionToken', token); history.replaceState({}, '', location.pathname); }
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = n => Math.round(Number(n) || 0).toLocaleString('en-GB');
+function ago(t) { if (!t) return '–'; const s = Math.max(0, (Date.now() - t) / 1000); if (s < 60) return Math.floor(s) + 's ago'; if (s < 3600) return Math.floor(s / 60) + 'm ago'; if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago'; }
+function dur(sec) { sec = Math.max(0, Math.floor(sec)); const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${sec % 60}s`; }
+const date = t => t ? new Date(t).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
+function toast(msg, kind) { const el = document.createElement('div'); el.className = 'toast ' + (kind || ''); el.textContent = msg; $('toasts').appendChild(el); setTimeout(() => el.remove(), 4200); }
 
-    function getHeaders() {
-        return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` };
-    }
-
-    async function apiCall(endpoint, method = 'GET', body = null) {
-        const options = { method, headers: getHeaders() };
-        if (body) options.body = JSON.stringify(body);
-        const res = await fetch(endpoint, options);
-        if (res.status === 401 || res.status === 403) {
-            alert("Unauthorized! Redirecting to home.");
-            window.location.href = '/';
-            throw new Error("Auth failed");
-        }
-        return res.json();
-    }
-
-    // ===================== TAB SWITCHING =====================
-    function switchTab(tabId, btn) {
-        document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
-        document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
-        document.getElementById('tab-' + tabId).classList.add('active');
-        btn.classList.add('active');
-
-        if (tabId === 'rooms')      loadRooms();
-        if (tabId === 'accounts')   loadAccounts();
-        if (tabId === 'bans')       loadBans();
-        if (tabId === 'changelogs') loadChangelogs();
-        if (tabId === 'server')     { loadServers(); loadServerStats(); }
-        if (tabId === 'config')     loadConfig();
-    }
-
-    // ===================== ROOMS =====================
-    let currentRoomId = null;
-
-    async function loadRooms() {
-        document.getElementById('view-players').style.display = 'none';
-        document.getElementById('view-rooms').style.display = 'block';
-        const rooms = await apiCall('/api/admin/rooms');
-
-        document.getElementById('room-list').innerHTML = rooms.length
-            ? rooms.map(r => `
-                <div class="room-card">
-                    <div>
-    <strong style="font-size:18px;color:#00b2e1;">${r.id}</strong>
-    <span style="color:#888;margin-left:10px;font-size:14px;">
-        ${r.mode}
-    </span>
-</div>
-
-<div style="display:flex;gap:8px;">
-    <button class="btn btn-purple btn-sm"
-        onclick="event.stopPropagation();openLobbyConfig('${r.id}')">
-        Configure
-    </button>
-
-    <button class="btn btn-blue btn-sm"
-        onclick="event.stopPropagation();loadPlayers('${r.id}')">
-        View
-    </button>
-
-    <div style="font-weight:bold;font-size:18px;">
-        ${r.players}
-    </div>
-</div>
-                </div>
-            `).join('')
-            : '<div class="empty-state">No active rooms found.</div>';
-    }
-
-    function backToRooms() {
-        document.getElementById('view-players').style.display = 'none';
-        document.getElementById('view-rooms').style.display = 'block';
-        loadRooms();
-    }
-
-    async function loadPlayers(roomId) {
-        currentRoomId = roomId;
-        document.getElementById('view-rooms').style.display = 'none';
-        document.getElementById('view-players').style.display = 'block';
-        document.getElementById('room-title').innerText = `Players in ${roomId}`;
-
-        const data = await apiCall(`/api/admin/rooms/${roomId}`);
-        const tbody = document.getElementById('player-list');
-
-        tbody.innerHTML = data.players.length
-            ? data.players.map(p => {
-                const flagHtml = p.country !== 'xx'
-                    ? `<img src="https://flagcdn.com/w20/${p.country}.png" alt="${p.country}" title="${p.country.toUpperCase()}" style="vertical-align:middle;border-radius:2px;margin-right:5px;box-shadow:0 0 2px rgba(0,0,0,0.5);">`
-                    : '🏳️ ';
-                return `<tr>
-                    <td style="text-align:center;"><input type="checkbox" class="player-chk" data-id="${p.id}" data-hash="${p.ipHash}"></td>
-                    <td style="color:#aaa;font-family:monospace;font-size:13px;">${flagHtml}${p.ipHash}</td>
-                    <td style="color:${p.team===1?'#00b2e1':p.team===2?'#f14e54':'white'};font-weight:bold;">${p.name||'Unnamed'}</td>
-                    <td style="font-weight:bold;color:#40f252;">${p.score.toLocaleString()}</td>
-                    <td>
-                        <button class="btn btn-blue btn-sm" onclick="takeAction('rename',${p.id},'${p.ipHash}')">RENAME</button>
-                        <button class="btn btn-kick btn-sm" style="margin:0 3px;" onclick="takeAction('kick',${p.id},'${p.ipHash}')">KICK</button>
-                        <button class="btn btn-ban btn-sm" onclick="takeAction('ban',${p.id},'${p.ipHash}')">BAN</button>
-                    </td>
-                </tr>`;
-            }).join('')
-            : '<tr><td colspan="5" class="empty-state">No players in this room.</td></tr>';
-    }
-let currentLobbyConfig = null;
-    async function openLobbyConfig(roomId) {
-    currentLobbyConfig = roomId;
-
-    const cfg = await apiCall(
-        `/api/admin/lobbies/${roomId}/config`
-    );
-
-    document.getElementById('lobby-title').textContent =
-        `${roomId} Configuration`;
-
-    document.getElementById('lobby-bots').value =
-        cfg.botCount ?? 40;
-
-    document.getElementById('lobby-shapes').value =
-        cfg.shapeCount ?? 300;
-
-    document.getElementById('lobby-shape-respawn').checked =
-        cfg.shapeRespawn ?? true;
-
-    document.getElementById('lobby-maxplayers').value =
-        cfg.maxPlayers ?? '';
-
-    document.getElementById('lobby-boss').checked =
-        cfg.bossEnabled ?? false;
-
-    document.getElementById('modal-lobby')
-        .classList.add('open');
+async function api(path, method = 'GET', body) {
+    const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) { $('gate').classList.add('on'); $('gate-msg').textContent = res.status === 401 ? 'You are not signed in. Sign in to the game with the admin account first.' : 'This account is not the admin account.'; throw new Error('auth'); }
+    let data = null; try { data = await res.json(); } catch (e) { }
+    if (!res.ok) { const m = (data && data.error) || `Request failed (${res.status})`; toast(m, 'bad'); throw new Error(m); }
+    return data;
 }
-    async function saveLobbyConfig() {
-    await apiCall(
-        `/api/admin/lobbies/${currentLobbyConfig}/config`,
-        'POST',
-        {
-            botCount: parseInt(
-                document.getElementById('lobby-bots').value
-            ),
-
-            shapeCount: parseInt(
-                document.getElementById('lobby-shapes').value
-            ),
-
-            shapeRespawn:
-                document.getElementById(
-                    'lobby-shape-respawn'
-                ).checked,
-
-            maxPlayers: parseInt(
-                document.getElementById(
-                    'lobby-maxplayers'
-                ).value
-            ) || null,
-
-            bossEnabled:
-                document.getElementById(
-                    'lobby-boss'
-                ).checked
-        }
-    );
-
-    alert(
-        'Lobby updated.'
-    );
-
-    closeModal('modal-lobby');
-
-    loadRooms();
-}
-    async function takeAction(action, playerId, ipHash) {
-        let reason = '', newName = '';
-        if (action === 'ban') {
-            reason = prompt(`BAN ${ipHash}? Enter reason:`);
-            if (reason === null) return;
-        }
-        if (action === 'rename') {
-            newName = prompt("Enter new name:", "Player");
-            if (newName === null) return;
-        }
-        await apiCall('/api/admin/action', 'POST', { action, roomId: currentRoomId, playerId, ipHash, reason, newName });
-        loadPlayers(currentRoomId);
-    }
-
-    function toggleSelectAll() {
-        const checked = document.getElementById('selectAll').checked;
-        document.querySelectorAll('.player-chk').forEach(c => c.checked = checked);
-    }
-
-    async function massAction(action) {
-        const selected = Array.from(document.querySelectorAll('.player-chk:checked'));
-        if (!selected.length) return alert("Select at least one player.");
-        let reason = '';
-        if (action === 'ban') {
-            reason = prompt(`Banning ${selected.length} players. Enter reason:`);
-            if (reason === null) return;
-        }
-        for (let chk of selected) {
-            await apiCall('/api/admin/action', 'POST', {
-                action, roomId: currentRoomId,
-                playerId: parseInt(chk.dataset.id), ipHash: chk.dataset.hash, reason
-            });
-        }
-        loadPlayers(currentRoomId);
-    }
-
-    // ===================== ACCOUNTS =====================
-    let allAccounts = [];
-
-    async function loadAccounts() {
-        document.getElementById('account-list').innerHTML = '<tr><td colspan="6" class="empty-state">Loading...</td></tr>';
-        allAccounts = await apiCall('/api/admin/accounts');
-        renderAccounts(allAccounts);
-    }
-
-    function renderAccounts(accounts) {
-        const count = document.getElementById('accounts-count');
-        count.textContent = `Showing ${accounts.length} account${accounts.length !== 1 ? 's' : ''}`;
-
-        const tbody = document.getElementById('account-list');
-        if (!accounts.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No accounts found.</td></tr>';
-            return;
-        }
-
-        tbody.innerHTML = accounts.map(a => {
-            const colors = (a.unlocked_colors || ['#ffffff']);
-            const swatches = colors.slice(0, 8).map(c =>
-                `<div class="color-swatch" style="background:${c};" title="${c}"></div>`
-            ).join('') + (colors.length > 8 ? `<span style="color:#aaa;font-size:11px;">+${colors.length-8}</span>` : '');
-
-            const providerBadge = a.provider === 'discord'
-                ? `<span class="badge badge-discord">Discord</span>`
-                : `<span class="badge badge-google">Google</span>`;
-
-            const sessionBadge = a.has_session
-                ? `<span class="badge badge-active">Active</span>`
-                : `<span class="badge badge-offline">Offline</span>`;
-
-            return `<tr>
-                <td>
-                    <div style="display:flex;align-items:center;gap:10px;">
-                        <img class="avatar" src="${a.pfp||''}" onerror="this.src='data:image/svg+xml,<svg xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 40 40&quot;><rect width=&quot;40&quot; height=&quot;40&quot; fill=&quot;%23555&quot; rx=&quot;20&quot;/></svg>'">
-                        <div>
-                            <div style="font-weight:bold;">${escHtml(a.username||'Unknown')}</div>
-                            <div style="font-size:11px;color:#aaa;font-family:monospace;">${a.id}</div>
-                        </div>
-                    </div>
-                </td>
-                <td>${providerBadge}</td>
-                <td style="font-weight:bold;color:#f0c020;">🪙 ${(a.coins||0).toLocaleString()}</td>
-                <td><div class="color-swatches">${swatches}</div></td>
-                <td>${sessionBadge}</td>
-                <td>
-                    <button class="btn btn-blue btn-sm" style="margin:2px;" onclick='showAccountDetail(${JSON.stringify(a)})'>VIEW</button>
-                    <button class="btn btn-green btn-sm" style="margin:2px;" onclick="openEditCoins('${a.id}','${escHtml(a.username||'User')}',${a.coins||0})">COINS</button>
-                    <button class="btn btn-kick btn-sm" style="margin:2px;" onclick="resetAccount('${a.id}','${escHtml(a.username||'User')}')">RESET</button>
-                    <button class="btn btn-gray btn-sm" style="margin:2px;" onclick="expireSession('${a.id}','${escHtml(a.username||'User')}')">EXPIRE</button>
-                    <button class="btn btn-ban btn-sm" style="margin:2px;" onclick="deleteAccount('${a.id}','${escHtml(a.username||'User')}')">DELETE</button>
-                </td>
-            </tr>`;
-        }).join('');
-    }
-
-    function filterAccounts() {
-        const q = document.getElementById('account-search').value.toLowerCase();
-        if (!q) { renderAccounts(allAccounts); return; }
-        renderAccounts(allAccounts.filter(a =>
-            (a.username||'').toLowerCase().includes(q) ||
-            (a.provider||'').toLowerCase().includes(q) ||
-            (a.id||'').toLowerCase().includes(q)
-        ));
-    }
-
-    function showAccountDetail(a) {
-        const colors = a.unlocked_colors || ['#ffffff'];
-        const swatches = colors.map(c =>
-            `<div class="color-swatch" style="background:${c};width:22px;height:22px;" title="${c}"></div>`
-        ).join('');
-
-        document.getElementById('modal-account-content').innerHTML = `
-            <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;">
-                <img class="avatar" src="${a.pfp||''}" style="width:56px;height:56px;" onerror="this.src='data:image/svg+xml,<svg xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 40 40&quot;><rect width=&quot;40&quot; height=&quot;40&quot; fill=&quot;%23555&quot; rx=&quot;20&quot;/></svg>'">
-                <div>
-                    <div style="font-size:20px;font-weight:bold;">${escHtml(a.username||'Unknown')}</div>
-                    <div style="color:#888;font-size:13px;">${a.id}</div>
-                </div>
-            </div>
-            <table style="background:transparent;">
-                <tr style="background:transparent;"><td style="border:none;color:#555;padding:4px 8px 4px 0;">Provider</td><td style="border:none;padding:4px 0;">${a.provider === 'discord' ? '<span class="badge badge-discord">Discord</span>' : '<span class="badge badge-google">Google</span>'}</td></tr>
-                <tr style="background:transparent;"><td style="border:none;color:#555;padding:4px 8px 4px 0;">Coins</td><td style="border:none;padding:4px 0;font-weight:bold;color:#c8860a;">🪙 ${(a.coins||0).toLocaleString()}</td></tr>
-                <tr style="background:transparent;"><td style="border:none;color:#555;padding:4px 8px 4px 0;">Session</td><td style="border:none;padding:4px 0;">${a.has_session ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-offline">No Session</span>'}</td></tr>
-                <tr style="background:transparent;"><td style="border:none;color:#555;padding:4px 8px 4px 0;">Selected Color</td><td style="border:none;padding:4px 0;"><div style="display:flex;align-items:center;gap:6px;"><div class="color-swatch" style="background:${a.selected_color||'#fff'};width:22px;height:22px;"></div>${a.selected_color||'#ffffff'}</div></td></tr>
-            </table>
-            <div style="margin-top:14px;">
-                <div style="color:#555;font-size:13px;margin-bottom:6px;font-weight:bold;">UNLOCKED COLORS (${colors.length})</div>
-                <div class="color-swatches">${swatches}</div>
-            </div>
-        `;
-        document.getElementById('modal-account').classList.add('open');
-    }
-
-    // Edit coins modal
-    let editCoinsUserId = null;
-    function openEditCoins(id, username, currentCoins) {
-        editCoinsUserId = id;
-        document.getElementById('modal-coins-name').textContent = `Account: ${username}`;
-        document.getElementById('modal-coins-val').value = currentCoins;
-        document.getElementById('modal-coins').classList.add('open');
-    }
-    async function confirmEditCoins() {
-        const newCoins = parseInt(document.getElementById('modal-coins-val').value);
-        if (isNaN(newCoins) || newCoins < 0) return alert("Enter a valid coin amount.");
-        await apiCall(`/api/admin/accounts/${editCoinsUserId}`, 'PATCH', { coins: newCoins });
-        closeModal('modal-coins');
-        loadAccounts();
-    }
-
-    async function resetAccount(id, username) {
-        if (!confirm(`Reset account for "${username}"? This will clear their coins and unlocked colors.`)) return;
-        await apiCall(`/api/admin/accounts/${id}/reset`, 'POST');
-        loadAccounts();
-    }
-
-    async function deleteAccount(id, username) {
-        if (!confirm(`PERMANENTLY DELETE account "${username}"? This cannot be undone.`)) return;
-        if (!confirm(`Are you absolutely sure you want to delete "${username}"?`)) return;
-        await apiCall(`/api/admin/accounts/${id}`, 'DELETE');
-        loadAccounts();
-    }
-
-    async function expireSession(id, username) {
-        if (!confirm(`Expire session for "${username}"? They will need to log in again.`)) return;
-        await apiCall(`/api/admin/accounts/${id}/expire`, 'POST');
-        loadAccounts();
-    }
-
-    async function expireAllSessions() {
-        if (!confirm("Expire ALL player sessions? Every user will be logged out.")) return;
-        await apiCall('/api/admin/expire-all-sessions', 'POST');
-        alert("All sessions expired.");
-        if (document.getElementById('tab-accounts').classList.contains('active')) loadAccounts();
-    }
-
-    function closeModal(id) {
-        document.getElementById(id).classList.remove('open');
-    }
-
-    // Close modal on overlay click
-    document.querySelectorAll('.modal-overlay').forEach(overlay => {
-        overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
+// small modal: confirm / prompt. Resolves to true / the typed value, or null when cancelled.
+function ask({ title, text = '', ok = 'OK', danger = false, input = null, placeholder = '', value = '', match = null }) {
+    return new Promise(resolve => {
+        $('m-title').textContent = title; $('m-text').textContent = text;
+        $('m-extra').innerHTML = input ? `<input class="in" id="m-in" type="${input}" placeholder="${esc(placeholder)}" value="${esc(value)}">` : '';
+        const okB = $('m-ok'), inp = $('m-in'); okB.textContent = ok; okB.className = 'btn ' + (danger ? 'd' : 'p');
+        const check = () => { okB.disabled = !!(match && (!inp || inp.value !== match)); }; check(); if (inp) { inp.oninput = check; setTimeout(() => inp.focus(), 30); }
+        const done = v => { $('modal').classList.remove('on'); okB.onclick = $('m-cancel').onclick = null; document.removeEventListener('keydown', key); resolve(v); };
+        const key = e => { if (e.key === 'Escape') done(null); if (e.key === 'Enter' && !okB.disabled) okB.click(); };
+        okB.onclick = () => done(input ? $('m-in').value : true); $('m-cancel').onclick = () => done(null);
+        document.addEventListener('keydown', key); $('modal').classList.add('on');
     });
+}
 
-    function escHtml(str) {
-        return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
-    }
+// ===================== navigation & refresh =====================
+const TITLES = { dashboard: 'Dashboard', players: 'Live players', world: 'World Mode', accounts: 'Accounts', servers: 'Arena servers', moderation: 'Bans', announce: 'Announcements', settings: 'Settings', activity: 'Activity log' };
+let view = 'dashboard', busy = false;
+function go(v) {
+    view = v; document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v)); $('title').textContent = TITLES[v];
+    history.replaceState({}, '', '#' + v); refresh(true);
+}
+document.querySelectorAll('#nav button').forEach(b => b.onclick = () => go(b.dataset.v));
+const LOADERS = { dashboard: loadDashboard, players: loadPlayers, world: loadWorld, accounts: loadAccounts, servers: loadServers, moderation: loadBans, announce: loadChangelogs, settings: loadSettings, activity: loadActivity };
+async function refresh(force) {
+    if (busy && !force) return; busy = true;
+    try { await LOADERS[view](); $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB'); } catch (e) { if (e.message !== 'auth') console.error(e); } finally { busy = false; }
+}
+setInterval(() => { if ($('auto').checked && !document.hidden && ['dashboard', 'players', 'world', 'servers'].includes(view)) refresh(); }, 5000);
+setInterval(async () => { try { const p = await api('/api/admin/players'); players = p; $('nav-online').textContent = p.filter(x => x.where !== 'menu').length; } catch (e) { } }, 15000);
 
-    // ===================== BANS =====================
-    async function loadBans() {
-        const bans = await apiCall('/api/admin/bans');
-        const tbody = document.getElementById('ban-list');
-        tbody.innerHTML = bans.length
-            ? bans.map(b => `<tr>
-                <td style="font-family:monospace;color:#aaa;">${b.ip_hash}</td>
-                <td>${new Date(b.timestamp).toLocaleString()}</td>
-                <td>${b.reason||'No reason'}</td>
-                <td><button class="btn btn-green btn-sm" onclick="unban('${b.ip_hash}')">UNBAN</button></td>
-            </tr>`).join('')
-            : '<tr><td colspan="4" class="empty-state">No banned IPs.</td></tr>';
-    }
+// ===================== dashboard =====================
+let players = [];
+async function loadDashboard() {
+    const [o, p] = await Promise.all([api('/api/admin/overview'), api('/api/admin/players')]); players = p;
+    $('nav-online').textContent = o.online.total - o.online.menu;
+    $('maint-pill').style.display = o.config.maintenance_mode ? '' : 'none'; $('q-maint').checked = o.config.maintenance_mode;
+    const k = (l, v, s) => `<div class="kpi"><small>${l}</small><b>${v}</b>${s ? `<div class="k2">${s}</div>` : ''}</div>`;
+    $('kpis').innerHTML = k('Online now', num(o.online.total), `${o.online.world} world · ${o.online.arena} arena · ${o.online.sandbox} sandbox · ${o.online.menu} menu`) + k('Accounts', num(o.accounts), `${num(o.worldPlayers)} have played World Mode`)
+        + k('Arena servers', `${o.rooms}/${o.roomsTotal}`, `${o.sandboxes} private sandbox${o.sandboxes === 1 ? '' : 'es'}`) + k('World', num(o.online.world) + ' in', `${o.interiors} open interiors · ${o.houses} houses owned`)
+        + k('Memory', o.memory.heapMB + ' MB', `heap · ${o.memory.rssMB} MB resident`) + k('Uptime', dur(o.uptime), 'since the last restart') + k('Bans', num(o.bans), 'banned IPs');
+    drawChart(o.history);
+    const top = p.filter(x => x.alive).slice(0, 8);
+    $('dash-top').innerHTML = top.length ? `<table><tbody>${top.map(x => `<tr class="click" onclick="openPlayer(${x.cid})"><td>${whoCell(x)}</td><td>${wherePill(x)}</td><td class="num">${num(x.score)}</td><td>Lvl ${x.level}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nobody is playing right now.</div>';
+    $('dash-audit').innerHTML = o.audit.length ? o.audit.map(a => `<div><span class="t">${ago(a.t)}</span><span class="a">${esc(a.action)}</span><span class="x" title="${esc(a.detail)}">${esc(a.detail)}</span></div>`).join('') : '<div class="muted">No admin actions yet.</div>';
+}
+function drawChart(h) {
+    const W = 800, H = 190, pad = 22, svg = $('chart'); if (!h || h.length < 2) { svg.innerHTML = `<text x="400" y="95" fill="#8ea2b0" text-anchor="middle" font-size="13">Collecting data – a point is added every 30 seconds.</text>`; $('chart-range').textContent = ''; return; }
+    const keys = [['world', '#4cc98a'], ['arena', '#00b2e1'], ['sandbox', '#b07cff'], ['menu', '#8ea2b0']];
+    const max = Math.max(4, ...h.map(p => Math.max(p.world, p.arena, p.sandbox, p.menu))), t0 = h[0].t, t1 = h[h.length - 1].t || t0 + 1;
+    const X = t => pad + (W - 2 * pad) * (t - t0) / Math.max(1, t1 - t0), Y = v => H - pad - (H - 2 * pad) * v / max;
+    let g = ''; for (let i = 0; i <= 4; i++) { const v = Math.round(max * i / 4), y = Y(v); g += `<line x1="${pad}" x2="${W - pad}" y1="${y}" y2="${y}" stroke="rgba(255,255,255,.07)"/><text x="${pad - 6}" y="${y + 4}" fill="#5f7180" font-size="10" text-anchor="end">${v}</text>`; }
+    for (const [k, c] of keys) g += `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${h.map(p => X(p.t).toFixed(1) + ',' + Y(p[k]).toFixed(1)).join(' ')}"/>`;
+    svg.innerHTML = g; $('chart-range').textContent = `last ${dur((t1 - t0) / 1000)}`;
+}
+async function quickBroadcast() { const m = $('q-msg').value.trim(); if (!m) return toast('Write a message first.', 'bad'); const r = await api('/api/admin/broadcast', 'POST', { message: m, type: $('q-type').value, target: 'all' }); $('q-msg').value = ''; toast(`Sent to ${r.sent} connection${r.sent === 1 ? '' : 's'}.`, 'good'); }
 
-    async function unban(ipHash) {
-        if (!confirm("Lift ban for " + ipHash + "?")) return;
-        await apiCall('/api/admin/unban', 'POST', { ipHash });
-        loadBans();
-    }
+// ===================== live players =====================
+let pFilter = 'all';
+document.querySelectorAll('#p-seg button').forEach(b => b.onclick = () => { pFilter = b.dataset.f; document.querySelectorAll('#p-seg button').forEach(x => x.classList.toggle('on', x === b)); renderPlayers(); });
+async function loadPlayers() { players = await api('/api/admin/players'); $('nav-online').textContent = players.filter(x => x.where !== 'menu').length; renderPlayers(); if (drawerCid != null) { const p = players.find(x => x.cid === drawerCid); if (p) renderPlayerFacts(p); } }
+function whoCell(x) {
+    const nm = x.name || (x.account ? x.account.username : 'Guest'), sub = x.account ? `@${x.account.username}${x.admin ? ' · admin' : ''}` : 'not signed in';
+    return `<div class="who"><div class="av"></div><div><b>${esc(nm)}</b><small>${esc(sub)}</small></div></div>`;
+}
+function wherePill(x) { const t = x.where === 'world' ? (x.world && x.world.place) || 'World' : x.where === 'menu' ? 'Menu' : x.room || x.where; return `<span class="pill ${x.where}">${esc(t)}</span>`; }
+function renderPlayers() {
+    const q = $('p-search').value.trim().toLowerCase();
+    const list = players.filter(x => (pFilter === 'all' || x.where === pFilter) && (!q || [x.name, x.account && x.account.username, x.ip, x.room, x.tank, x.world && x.world.place].some(v => v && String(v).toLowerCase().includes(q))));
+    $('p-count').textContent = `${list.length} of ${players.length} connection${players.length === 1 ? '' : 's'}`;
+    $('p-body').innerHTML = list.length ? list.map(x => `<tr class="click" onclick="openPlayer(${x.cid})"><td>${whoCell(x)}</td><td>${wherePill(x)}${x.world && x.world.dead ? ' <span class="pill off">dead</span>' : ''}</td><td class="num">${x.alive ? num(x.score) : '–'}</td><td class="num">${x.alive ? x.level : '–'}</td><td>${x.alive ? esc(x.tank) : '<span class="dim">–</span>'}</td><td>${x.alive ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, x.hp / Math.max(1, x.maxHp) * 100))}%"></i></div>` : ''}</td><td class="small">${esc(x.ip || '–')} · ${esc((x.country || 'xx').toUpperCase())}</td><td class="small muted">${dur((Date.now() - x.since) / 1000)}</td></tr>`).join('')
+        : `<tr><td colspan="8" class="empty">${players.length ? 'No connection matches.' : 'Nobody is connected.'}</td></tr>`;
+}
 
-    // ===================== CHANGELOGS =====================
-    async function loadChangelogs() {
-        const logs = await apiCall('/api/changelogs');
-        const tbody = document.getElementById('changelog-list');
-        tbody.innerHTML = logs.length
-            ? logs.map(l => {
-                const typeBadge = l.type === 'downtime'
-                    ? `<span class="badge badge-${l.markdown?.split('\n')[0]?.replace('severity:','')||'warning'}">${l.markdown?.split('\n')[0]?.replace('severity:','').toUpperCase()||'DOWNTIME'}</span>`
-                    : `<span class="badge badge-changelog">CHANGELOG</span>`;
-                return `<tr>
-                    <td>${typeBadge}</td>
-                    <td style="font-weight:bold;">${escHtml(l.title)}</td>
-                    <td>${new Date(l.date).toLocaleDateString()}</td>
-                    <td>${l.sort_order}</td>
-                    <td><button class="btn btn-ban btn-sm" onclick="deleteChangelog(${l.id})">DELETE</button></td>
-                </tr>`;
-            }).join('')
-            : '<tr><td colspan="5" class="empty-state">No entries yet.</td></tr>';
-    }
+// ===================== drawer: one player =====================
+let drawerCid = null, tanksCat = null;
+async function getTanks() { if (!tanksCat) tanksCat = await api('/api/admin/tanks'); return tanksCat; }
+function openDrawer(titleHtml, bodyHtml) { $('dr-title').innerHTML = titleHtml; $('dr-body').innerHTML = bodyHtml; $('drawer').classList.add('on'); $('scrim').classList.add('on'); }
+function closeDrawer() { $('drawer').classList.remove('on'); $('scrim').classList.remove('on'); drawerCid = null; drawerAcc = null; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('drawer').classList.contains('on') && !$('modal').classList.contains('on')) closeDrawer(); });
+async function openPlayer(cid) {
+    const x = players.find(p => p.cid === cid); if (!x) return toast('That player has left.', 'bad');
+    drawerCid = cid; const T = await getTanks(), tankOpts = Object.keys(T).map(t => `<option>${esc(t)}</option>`).join('');
+    const lvlOpts = Array.from({ length: 45 }, (_, i) => `<option${i + 1 === x.level ? ' selected' : ''}>${i + 1}</option>`).join('');
+    openDrawer(`<b>${esc(x.name || (x.account ? x.account.username : 'Guest'))}</b><span class="muted small">Connection #${x.cid}${x.account ? ' · account ' + esc(x.account.id) : ''}</span>`, `
+      <div id="pf"></div>
+      <div class="dr-sec"><h3>Message</h3><div class="row"><input class="in" id="pa-msg" maxlength="300" placeholder="Shown to this player as a banner"><button class="btn p" onclick="pAct('message', $('pa-msg').value)">Send</button></div></div>
+      <div class="dr-sec"><h3>Tank</h3>
+        <div class="row fg"><input class="in" id="pa-score" type="number" placeholder="Score (negative removes)"><button class="btn" onclick="pAct('give_score', $('pa-score').value)">Give score</button></div>
+        <div class="row fg"><select class="in" id="pa-lvl">${lvlOpts}</select><button class="btn" onclick="pAct('set_level', $('pa-lvl').value)">Set level</button><button class="btn g" onclick="pAct('heal')">❤ Heal</button></div>
+        <div class="row"><input class="in" id="pa-name" maxlength="20" placeholder="New name"><button class="btn" onclick="pAct('rename', $('pa-name').value)">Rename</button></div>
+      </div>
+      ${x.world ? `<div class="dr-sec"><h3>World Mode</h3>
+        <div class="row fg"><input class="in" id="pa-cash" type="number" placeholder="Cash (unbanked)"><button class="btn" onclick="pAct('give_cash', $('pa-cash').value)">Give cash</button></div>
+        <div class="row fg"><input class="in" id="pa-bank" type="number" placeholder="Coins (bank)"><button class="btn" onclick="pAct('give_bank', $('pa-bank').value)">Give coins</button></div>
+        <div class="row fg"><select class="in" id="pa-tank"><option value="*">All tanks</option>${tankOpts}</select><button class="btn" onclick="pAct('give_tank', $('pa-tank').value)">Give tank</button><button class="btn" onclick="$('pa-tank').value!=='*'?pAct('set_tank', $('pa-tank').value):toast('Pick one tank to equip.','bad')">Give + equip</button></div>
+        <div class="row"><button class="btn" onclick="pAct('tp_spawn')">📍 Send to spawn</button><button class="btn" onclick="pAct('tp_home')">🏠 Send home</button><button class="btn" onclick="pAct('tutorial')">❓ Show the guide</button></div>
+      </div>` : x.account ? `<div class="dr-sec"><h3>Coins</h3><div class="row"><input class="in" id="pa-bank" type="number" placeholder="Coins (negative removes)"><button class="btn" onclick="pAct('give_bank', $('pa-bank').value)">Give coins</button></div></div>` : ''}
+      <div class="dr-sec"><h3>Moderation</h3><div class="row"><button class="btn" onclick="pKick()">Kick</button><button class="btn d" onclick="pBan()">Ban IP…</button>${x.account ? `<button class="btn" onclick="openAccount('${esc(x.account.id)}')">Open account →</button>` : ''}</div></div>`);
+    renderPlayerFacts(x);
+}
+function renderPlayerFacts(x) {
+    const el = $('pf'); if (!el) return; const w = x.world;
+    const f = (l, v) => `<div><small>${l}</small><b title="${esc(v)}">${v}</b></div>`;
+    el.innerHTML = `<div class="facts">${f('Where', esc(x.where === 'world' ? (w && w.place) || 'World' : x.room || 'Menu'))}${f('Score', x.alive ? num(x.score) : '–')}${f('Level', x.alive ? x.level : '–')}${f('Tank', esc(x.tank || '–'))}${f('Health', x.alive ? `${num(x.hp)} / ${num(x.maxHp)}` : '–')}${f('Online for', dur((Date.now() - x.since) / 1000))}${f('IP', esc(x.ip || '–'))}${f('Country', esc((x.country || 'xx').toUpperCase()))}${f('Account', esc(x.account ? x.account.provider : 'guest'))}</div>`
+        + (w ? `<div class="facts" style="margin-top:8px">${f('Cash', '🪙 ' + num(w.cash))}${f('Bank', '🏦 ' + num(w.bank))}${f('Status', w.dead ? 'Respawning' : w.flying ? 'Flying' : w.driving ? 'Driving' : w.scene === 'ext' ? 'Outside' : 'Indoors')}</div><div style="margin-top:8px" class="small muted">${w.job ? '💼 ' + esc(w.job) : 'No job'}${w.car ? ' · 🚗 ' + esc(w.car) : ''}</div><div class="chips" style="margin-top:8px">${w.owned.map(t => `<span class="pill ${t === x.tank ? 'gold' : ''}">${esc(t)}</span>`).join('')}</div>` : '');
+}
+async function pAct(action, value) {
+    if (drawerCid == null) return;
+    if (['message', 'rename'].includes(action) && !String(value || '').trim()) return toast('Type something first.', 'bad');
+    if (['give_score', 'give_cash', 'give_bank'].includes(action) && !Number(value)) return toast('Enter an amount.', 'bad');
+    const r = await api(`/api/admin/players/${drawerCid}/action`, 'POST', { action, value });
+    toast('Done.', 'good'); if (r.player) { const i = players.findIndex(p => p.cid === r.player.cid); if (i >= 0) players[i] = r.player; renderPlayerFacts(r.player); renderPlayers(); }
+}
+async function pKick() { if (await ask({ title: 'Kick this player?', text: 'They can reconnect straight away.', ok: 'Kick', danger: true })) { await api(`/api/admin/players/${drawerCid}/action`, 'POST', { action: 'kick' }); toast('Kicked.', 'good'); closeDrawer(); loadPlayers(); } }
+async function pBan() { const reason = await ask({ title: 'Ban this IP?', text: 'Everyone on this IP is disconnected and cannot come back until unbanned.', ok: 'Ban', danger: true, input: 'text', placeholder: 'Reason (optional)' }); if (reason === null) return; await api(`/api/admin/players/${drawerCid}/action`, 'POST', { action: 'ban', reason }); toast('Banned.', 'good'); closeDrawer(); loadPlayers(); }
 
-    async function postChangelog() {
-        const body = {
-            title: document.getElementById('cl-title').value,
-            description: document.getElementById('cl-desc').value,
-            markdown: document.getElementById('cl-markdown').value,
-            sort_order: parseInt(document.getElementById('cl-sort').value) || 0
-        };
-        if (!body.title) return alert("Title is required!");
-        await apiCall('/api/admin/changelogs', 'POST', body);
-        ['cl-title','cl-desc','cl-markdown'].forEach(id => document.getElementById(id).value = '');
-        document.getElementById('cl-sort').value = 10;
-        loadChangelogs();
-    }
+// ===================== world =====================
+async function loadWorld() {
+    const [w, p] = await Promise.all([api('/api/admin/world'), api('/api/admin/players')]); players = p; tanksCat = w.tanks;
+    const k = (l, v, s) => `<div class="kpi"><small>${l}</small><b>${v}</b>${s ? `<div class="k2">${s}</div>` : ''}</div>`;
+    $('w-kpis').innerHTML = k('Players in the world', num(w.players), `${w.interiors} open interiors`) + k('Cities', w.cities.length, `${num(w.airports)} airports`) + k('Buildings', num(w.buildings), `layout v${w.layoutVersion}`)
+        + k('Houses owned', num(w.houses), `${num(w.parkedCars)} player cars`) + k('Traffic', num(w.traffic), `${num(w.peds)} pedestrians · ${w.taxis} taxis`) + k('Seed', w.seed, w.ready ? 'world ready' : 'loading…');
+    const wp = p.filter(x => x.where === 'world');
+    $('w-players').innerHTML = wp.length ? wp.map(x => `<tr class="click" onclick="openPlayer(${x.cid})"><td>${whoCell(x)}</td><td>${esc(x.world.place)}${x.world.city && x.world.city !== x.world.place ? ` <span class="muted small">· ${esc(x.world.city)}</span>` : ''}</td><td class="num">${num(x.score)}</td><td class="num">${x.level}</td><td>${esc(x.tank || '–')}</td><td class="num">${num(x.world.cash)}</td><td class="num">${num(x.world.bank)}</td><td class="small">${esc(x.world.job || '–')}</td></tr>`).join('') : '<tr><td colspan="8" class="empty">Nobody is in the world right now.</td></tr>';
+    $('w-cos').innerHTML = w.companies.map(c => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.role)}</div></td><td>${esc(c.kind)}</td><td class="num">${num(c.pay)}</td><td class="num">${num(c.xp)}</td><td><select class="in" style="width:auto;padding:4px 6px" onchange="setCompany('${esc(c.id)}', this.value)">${[1, 2, 3, 4, 5, 6].map(l => `<option${l === c.level ? ' selected' : ''}>${l}</option>`).join('')}</select></td><td class="num">${c.staffOnline}</td></tr>`).join('');
+    $('w-tanks').innerHTML = Object.entries(w.tanks).map(([n, t]) => `<tr><td><b>${esc(n)}</b> <span class="pill gold">${t.ic} ${esc(t.perk)}</span></td><td style="white-space:nowrap">${t.tier ? 'Level ' + t.lvl : 'Starter'}${t.from && t.from.length && t.from[0] !== 'Basic' ? `<div class="small muted">from ${esc(t.from.join(' / '))}</div>` : ''}</td><td class="num">${t.price ? '⭐ ' + num(t.price) : '–'}</td><td class="small">${esc(t.desc)}</td></tr>`).join('');
+}
+async function setCompany(id, level) { await api('/api/admin/world/company', 'POST', { id, level }); toast('Company level updated.', 'good'); }
+async function regenWorld() {
+    const v = await ask({ title: 'Regenerate the world?', text: 'This cannot be undone. Type REGENERATE to confirm.', ok: 'Regenerate', danger: true, input: 'text', placeholder: 'REGENERATE', match: 'REGENERATE' });
+    if (v === null) return; const r = await api('/api/admin/world/regenerate', 'POST', { confirm: v }); toast('New world built (seed ' + r.seed + ').', 'good'); loadWorld();
+}
 
-    async function postDowntime() {
-        const body = {
-            title: document.getElementById('dt-title').value,
-            message: document.getElementById('dt-message').value,
-            severity: document.getElementById('dt-severity').value,
-            estimated_end: document.getElementById('dt-end').value
-        };
-        if (!body.title || !body.message) return alert("Title and message are required!");
-        await apiCall('/api/admin/downtime', 'POST', body);
-        alert("Downtime alert published!");
-        ['dt-title','dt-message','dt-end'].forEach(id => document.getElementById(id).value = '');
-        loadChangelogs();
-    }
+// ===================== accounts =====================
+let accounts = [], aPage = 0; const A_PER = 50;
+async function loadAccounts() { accounts = await api('/api/admin/accounts'); renderAccounts(); }
+function renderAccounts() {
+    const q = $('a-search').value.trim().toLowerCase(), s = $('a-sort').value;
+    let list = accounts.filter(a => !q || (a.username || '').toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
+    const by = { name: (a, b) => (a.username || '').localeCompare(b.username || ''), coins: (a, b) => b.coins - a.coins, high: (a, b) => b.high_score - a.high_score, wlevel: (a, b) => ((b.world || {}).level || 0) - ((a.world || {}).level || 0), seen: (a, b) => ((b.world || {}).lastSeen || 0) - ((a.world || {}).lastSeen || 0), online: (a, b) => (b.online - a.online) || (a.username || '').localeCompare(b.username || '') }[s];
+    list = list.slice().sort(by);
+    const pages = Math.max(1, Math.ceil(list.length / A_PER)); aPage = Math.max(0, Math.min(aPage, pages - 1));
+    $('a-count').textContent = `${list.length} account${list.length === 1 ? '' : 's'}`; $('a-page').textContent = `Page ${aPage + 1} of ${pages}`; $('a-prev').disabled = aPage === 0; $('a-next').disabled = aPage >= pages - 1;
+    $('a-body').innerHTML = list.length ? list.slice(aPage * A_PER, aPage * A_PER + A_PER).map(a => `<tr class="click" onclick="openAccount('${esc(a.id)}')"><td><div class="who">${a.pfp ? `<img src="${esc(a.pfp)}" alt="" referrerpolicy="no-referrer">` : '<div class="av"></div>'}<div><b>${esc(a.username)}</b><small>${esc(a.provider || '')} · ${esc(a.id)}</small></div></div></td><td>${a.inWorld ? '<span class="pill world">in world</span>' : a.online ? '<span class="pill on">online</span>' : a.has_session ? '<span class="pill">signed in</span>' : '<span class="pill menu">logged out</span>'}</td><td class="num">${num(a.coins)}</td><td class="num">${num(a.high_score)}</td><td class="num">${num(a.kills)}</td><td>${a.world ? `Lvl ${a.world.level} · ${esc(a.world.tank)} <span class="muted small">· ⭐ ${num(a.world.score)} · ${a.world.tanks} tank${a.world.tanks === 1 ? '' : 's'}</span>` : '<span class="dim">never played</span>'}</td><td class="small muted">${a.world ? ago(a.world.lastSeen) : '–'}</td></tr>`).join('')
+        : '<tr><td colspan="7" class="empty">No account matches.</td></tr>';
+}
+let drawerAcc = null;
+async function openAccount(id) {
+    const [a, T] = await Promise.all([api('/api/admin/accounts/' + encodeURIComponent(id)), getTanks()]); drawerAcc = id; drawerCid = null;
+    const w = a.world, f = (l, v) => `<div><small>${l}</small><b title="${esc(v)}">${v}</b></div>`, owned = new Set(w ? w.owned : []);
+    openDrawer(`<div class="who">${a.pfp ? `<img src="${esc(a.pfp)}" alt="" referrerpolicy="no-referrer" style="width:40px;height:40px">` : ''}<div><b>${esc(a.username)}</b><small>${esc(a.provider || '')} · ${esc(a.id)}</small></div></div>`, `
+      <div class="facts">${f('Status', a.inWorld ? 'In the world' : a.online ? 'Online' : a.has_session ? 'Signed in' : 'Logged out')}${f('Coins (bank)', '🪙 ' + num(a.coins))}${f('High score', num(a.high_score))}${f('Kills', num(a.kills))}${f('Houses', a.houses.length)}${f('Achievements', a.achievements.length)}</div>
+      <div class="dr-sec"><h3>Coins</h3><div class="row fg"><input class="in" id="ac-delta" type="number" placeholder="Add (negative removes)"><button class="btn" onclick="accCoins()">Apply</button></div><div class="row"><input class="in" id="ac-set" type="number" min="0" placeholder="Set exact balance"><button class="btn" onclick="accSetCoins()">Set</button></div></div>
+      <div class="dr-sec"><h3>World Mode progress</h3>${w ? `
+        <div class="facts fg">${f('Level', w.level)}${f('Score', '⭐ ' + num(w.score))}${f('Equipped', esc(w.tank))}${f('Cash', '🪙 ' + num(w.cash))}${f('Play time', num(w.playMinutes) + ' min')}${f('Last seen', ago(w.lastSeen))}</div>
+        <div class="small muted fg">${w.job ? '💼 ' + esc(w.job) + ` · ${num(w.jobTasks)} tasks` : 'No job'}${w.car ? ' · 🚗 ' + esc(w.car) : ''} · guide ${w.tutorialDone ? 'seen' : 'not seen yet'}</div>
+        <div class="row fg"><div style="flex:1"><label class="f">Score</label><input class="in" id="aw-score" type="number" min="0" value="${w.score}"></div><div style="flex:1"><label class="f">Level</label><input class="in" id="aw-level" type="number" min="1" max="45" value="${w.level}"></div></div>
+        <label class="f">Owned tanks</label><div class="tanks-pick fg">${Object.entries(T).map(([n, t]) => `<label><input type="checkbox" class="aw-t" value="${esc(n)}"${owned.has(n) || n === 'Basic' ? ' checked' : ''}${n === 'Basic' ? ' disabled' : ''}>${t.ic} ${esc(n)} <span class="dim small">${t.tier ? 'L' + t.lvl : ''}</span></label>`).join('')}</div>
+        <div class="row"><button class="btn p" onclick="accWorldSave()">Save world progress</button><button class="btn d" onclick="accWorldReset()">Reset world progress…</button></div>
+        <div class="small muted" style="margin-top:6px">${a.inWorld ? 'The player is in the world right now – changes apply instantly.' : 'Saved to the database; applied the next time they join.'}</div>` : '<div class="muted">This account has never played World Mode.</div>'}</div>
+      ${a.achievements.length ? `<div class="dr-sec"><h3>Achievements</h3><div class="chips">${a.achievements.map(x => `<span class="pill gold" title="${esc(date(x.unlocked_at))}">${esc(x.name)}</span>`).join('')}</div></div>` : ''}
+      <div class="dr-sec"><h3>Account</h3><div class="row"><button class="btn" onclick="accExpire()">Log out everywhere</button><button class="btn" onclick="accResetCos()">Reset coins & colours…</button><button class="btn d" onclick="accDelete()">Delete account…</button></div></div>`);
+}
+async function accCoins() { const d = Number($('ac-delta').value); if (!d) return toast('Enter an amount.', 'bad'); await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}/coins`, 'POST', { delta: d }); toast('Coins updated.', 'good'); openAccount(drawerAcc); loadAccounts(); }
+async function accSetCoins() { const v = $('ac-set').value; if (v === '' || Number(v) < 0) return toast('Enter a balance of 0 or more.', 'bad'); await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}`, 'PATCH', { coins: Number(v) }); toast('Balance set.', 'good'); openAccount(drawerAcc); loadAccounts(); }
+async function accWorldSave() {
+    const tanks = [...document.querySelectorAll('.aw-t')].filter(c => c.checked && !c.disabled).map(c => c.value);
+    const r = await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}/world`, 'POST', { action: 'set', score: Number($('aw-score').value), level: Number($('aw-level').value), tanks });
+    toast(r.live ? 'Saved and applied live.' : 'Saved.', 'good'); openAccount(drawerAcc); loadAccounts();
+}
+async function accWorldReset() { if (!await ask({ title: 'Reset World Mode progress?', text: 'Score, level, unbanked cash and every bought tank are wiped. Bank coins, houses and the car are kept.', ok: 'Reset', danger: true })) return; await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}/world`, 'POST', { action: 'reset' }); toast('World progress reset.', 'good'); openAccount(drawerAcc); loadAccounts(); }
+async function accExpire() { await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}/expire`, 'POST'); toast('Session expired.', 'good'); openAccount(drawerAcc); }
+async function accResetCos() { if (!await ask({ title: 'Reset coins and colours?', text: 'Sets coins to 0 and removes every unlocked name colour.', ok: 'Reset', danger: true })) return; await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}/reset`, 'POST'); toast('Reset.', 'good'); openAccount(drawerAcc); loadAccounts(); }
+async function accDelete() { if (!await ask({ title: 'Delete this account?', text: 'The account row is removed for good and the player is disconnected.', ok: 'Delete', danger: true })) return; await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}`, 'DELETE'); toast('Account deleted.', 'good'); closeDrawer(); loadAccounts(); }
+async function expireAll() { if (!await ask({ title: 'Expire every session?', text: 'Every account is logged out, including yours.', ok: 'Expire all', danger: true })) return; await api('/api/admin/expire-all-sessions', 'POST'); toast('All sessions expired.', 'good'); }
 
-    async function deleteChangelog(id) {
-        if (!confirm("Delete this entry?")) return;
-        await apiCall('/api/admin/changelogs/' + id, 'DELETE');
-        loadChangelogs();
-    }
+// ===================== servers =====================
+async function loadServers() {
+    const list = await api('/api/admin/server_instances'), keep = new Set([...document.querySelectorAll('.s-chk:checked')].map(c => c.value));
+    $('s-body').innerHTML = list.length ? list.map(r => `<tr><td>${r.id === 'WORLD' ? '' : `<input type="checkbox" class="s-chk" value="${esc(r.id)}"${keep.has(r.id) ? ' checked' : ''}>`}</td><td><b>${esc(r.id)}</b></td><td>${esc(r.mode)}</td><td><span class="pill ${r.status === 'running' ? 'on' : 'off'}">${esc(r.status)}</span></td><td class="num">${r.players}</td><td style="text-align:right;white-space:nowrap">${r.id === 'WORLD' ? '<span class="small muted">persistent world</span>' : `<button class="btn sm" onclick="lobbyConfig('${esc(r.id)}')">Configure</button> ${r.status === 'running' ? `<button class="btn sm" onclick="serverAct('${esc(r.id)}','restart')">Restart</button> <button class="btn sm" onclick="serverAct('${esc(r.id)}','kill')">Stop</button>` : `<button class="btn g sm" onclick="serverAct('${esc(r.id)}','boot')">Boot</button>`}`}</td></tr>`).join('') : '<tr><td colspan="6" class="empty">No servers.</td></tr>';
+}
+async function serverAct(id, action) { await api('/api/admin/server_instances/action', 'POST', { action, serverIds: [id] }); toast(`${id}: ${action}`, 'good'); loadServers(); }
+async function bulkServers(action) {
+    const ids = [...document.querySelectorAll('.s-chk:checked')].map(c => c.value); if (!ids.length) return toast('Tick at least one server.', 'bad');
+    if ((action === 'delete' || action === 'kill') && !await ask({ title: `${action === 'delete' ? 'Delete' : 'Stop'} ${ids.length} server${ids.length > 1 ? 's' : ''}?`, text: ids.join(', '), ok: action === 'delete' ? 'Delete' : 'Stop', danger: true })) return;
+    await api('/api/admin/server_instances/action', 'POST', { action, serverIds: ids }); toast('Done.', 'good'); $('s-all').checked = false; loadServers();
+}
+async function createServer() { const id = $('s-id').value.trim(); if (!id) return toast('Enter an id.', 'bad'); await api('/api/admin/server_instances/create', 'POST', { id, mode: $('s-mode').value }); $('s-id').value = ''; toast('Server created.', 'good'); loadServers(); }
+async function lobbyConfig(id) {
+    const c = await api(`/api/admin/lobbies/${encodeURIComponent(id)}/config`);
+    openDrawer(`<b>${esc(id)}</b><span class="muted small">Lobby configuration</span>`, `
+      <div class="row fg"><div style="flex:1"><label class="f">Bots</label><input class="in" id="lc-bots" type="number" min="0" value="${c.botCount ?? 40}"></div><div style="flex:1"><label class="f">Shapes</label><input class="in" id="lc-shapes" type="number" min="0" value="${c.shapeCount ?? 300}"></div></div>
+      <div class="fg"><label class="f">Max players (empty = unlimited)</label><input class="in" id="lc-max" type="number" min="1" value="${c.maxPlayers ?? ''}"></div>
+      <div class="setting"><div class="t"><b>Shapes respawn</b></div><label class="switch"><input type="checkbox" id="lc-respawn"${c.shapeRespawn ?? true ? ' checked' : ''}><span></span></label></div>
+      <div class="setting"><div class="t"><b>Boss enabled</b></div><label class="switch"><input type="checkbox" id="lc-boss"${c.bossEnabled ? ' checked' : ''}><span></span></label></div>
+      <button class="btn p" style="margin-top:10px" onclick="saveLobby('${esc(id)}')">Save configuration</button>`);
+}
+async function saveLobby(id) { await api(`/api/admin/lobbies/${encodeURIComponent(id)}/config`, 'POST', { botCount: parseInt($('lc-bots').value) || 0, shapeCount: parseInt($('lc-shapes').value) || 0, shapeRespawn: $('lc-respawn').checked, maxPlayers: parseInt($('lc-max').value) || null, bossEnabled: $('lc-boss').checked }); toast('Lobby updated.', 'good'); closeDrawer(); }
 
-    // ===================== SERVERS =====================
-    async function loadServerStats() {
-        try {
-            const stats = await apiCall('/api/admin/stats');
-            document.getElementById('s-players').textContent = stats.totalPlayers;
-            document.getElementById('s-rooms').textContent = stats.totalRooms;
-            document.getElementById('s-ram').textContent = stats.memory.usedMB + ' MB';
-            document.getElementById('s-uptime').textContent = formatUptime(stats.uptime);
-            document.getElementById('s-accounts').textContent = stats.totalAccounts.toLocaleString();
-        } catch(e) {}
-    }
+// ===================== bans =====================
+async function loadBans() {
+    const list = await api('/api/admin/bans'); $('b-count').textContent = `(${list.length})`;
+    $('b-body').innerHTML = list.length ? list.map(b => `<tr><td><b>${esc(b.ip_hash)}</b></td><td>${esc(b.reason || '–')}</td><td class="small muted">${date(b.timestamp)}</td><td style="text-align:right"><button class="btn sm" onclick="unban('${esc(b.ip_hash)}')">Unban</button></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nobody is banned.</td></tr>';
+}
+async function unban(ip) { await api('/api/admin/unban', 'POST', { ipHash: ip }); toast('Unbanned.', 'good'); loadBans(); }
+async function manualBan() { const ip = $('b-ip').value.trim(); if (!ip) return toast('Enter an IP.', 'bad'); const r = await api('/api/admin/bans', 'POST', { ip, reason: $('b-reason').value.trim() }); $('b-ip').value = $('b-reason').value = ''; toast(`Banned${r.kicked ? ` · ${r.kicked} disconnected` : ''}.`, 'good'); loadBans(); }
 
-    function formatUptime(secs) {
-        const h = Math.floor(secs / 3600);
-        const m = Math.floor((secs % 3600) / 60);
-        return h > 0 ? `${h}h ${m}m` : `${m}m`;
-    }
+// ===================== announcements =====================
+async function loadChangelogs() {
+    const list = await api('/api/changelogs');
+    $('cl-body').innerHTML = list.length ? list.map(c => `<tr><td><b>${esc(c.title)}</b><div class="small muted">${esc(c.description || '')}</div></td><td><span class="pill ${c.type === 'downtime' ? 'off' : 'arena'}">${esc(c.type || 'changelog')}</span></td><td class="small muted">${date(c.date)}</td><td style="text-align:right"><button class="btn d sm" onclick="delChangelog(${Number(c.id)})">Delete</button></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nothing published yet.</td></tr>';
+}
+async function sendBroadcast() { const m = $('bc-msg').value.trim(); if (!m) return toast('Write a message first.', 'bad'); const r = await api('/api/admin/broadcast', 'POST', { message: m, type: $('bc-type').value, target: $('bc-target').value }); $('bc-msg').value = ''; toast(`Sent to ${r.sent} connection${r.sent === 1 ? '' : 's'}.`, 'good'); }
+async function postDowntime() { const title = $('dt-title').value.trim(), message = $('dt-msg').value.trim(); if (!title || !message) return toast('Title and message are required.', 'bad'); await api('/api/admin/downtime', 'POST', { title, message, severity: $('dt-sev').value, estimated_end: $('dt-end').value || null }); $('dt-title').value = $('dt-msg').value = $('dt-end').value = ''; toast('Notice posted.', 'good'); loadChangelogs(); }
+async function postChangelog() { const title = $('cl-title').value.trim(); if (!title) return toast('A title is required.', 'bad'); await api('/api/admin/changelogs', 'POST', { title, description: $('cl-desc').value.trim(), markdown: $('cl-md').value, sort_order: parseInt($('cl-order').value) || 0 }); ['cl-title', 'cl-desc', 'cl-md', 'cl-order'].forEach(i => $(i).value = ''); toast('Changelog published.', 'good'); loadChangelogs(); }
+async function delChangelog(id) { if (!await ask({ title: 'Delete this entry?', ok: 'Delete', danger: true })) return; await api('/api/admin/changelogs/' + id, 'DELETE'); toast('Deleted.', 'good'); loadChangelogs(); }
 
-    async function loadServers() {
-        const servers = await apiCall('/api/admin/server_instances');
-        const tbody = document.getElementById('server-list');
-        tbody.innerHTML = servers.length
-            ? servers.map(s => {
-                const humanPlayers = s.players;
-                const statusColor = s.status === 'running' ? '#4CAF50' : '#f14e54';
-                const tickInfo = s.avgTickMs != null
-                    ? `<span class="info-pill">⚡ ${s.avgTickMs}ms</span>` : '';
-                const ramInfo = s.roomRamMB != null
-                    ? `<span class="info-pill">📊 ~${s.roomRamMB}MB</span>` : '';
+// ===================== settings =====================
+async function loadSettings() {
+    const c = await api('/api/admin/game-config');
+    $('c-maint').checked = !!c.maintenance_mode; $('c-sandbox').checked = !!c.sandbox_mode; $('c-motd').value = c.motd || ''; $('c-coin').value = c.coin_multiplier; $('c-score').value = c.world_score_multiplier;
+    $('maint-pill').style.display = c.maintenance_mode ? '' : 'none';
+}
+async function saveConfig(body) { const r = await api('/api/admin/game-config', 'POST', body); $('maint-pill').style.display = r.config.maintenance_mode ? '' : 'none'; toast('Settings saved.', 'good'); return r; }
+async function saveSettings() {
+    const coin = Number($('c-coin').value), score = Number($('c-score').value);
+    if (!(coin >= 0 && coin <= 20) || !(score >= 0 && score <= 20)) return toast('Multipliers must be between 0 and 20.', 'bad');
+    await saveConfig({ maintenance_mode: $('c-maint').checked, sandbox_mode: $('c-sandbox').checked, motd: $('c-motd').value.trim(), coin_multiplier: coin, world_score_multiplier: score }); loadSettings();
+}
+async function kickAll() { if (!await ask({ title: 'Kick everyone?', text: 'Every connection is closed. Players can reconnect straight away unless maintenance mode is on.', ok: 'Kick all', danger: true })) return; const r = await api('/api/admin/kick-all', 'POST', {}); toast(`Kicked ${r.kicked} connection${r.kicked === 1 ? '' : 's'}.`, 'good'); }
 
-                return `<tr>
-                    <td style="text-align:center;"><input type="checkbox" class="server-chk" value="${s.id}"></td>
-                    <td style="font-weight:bold;color:#00b2e1;">${s.id}</td>
-                    <td>${s.mode}</td>
-                    <td style="font-weight:bold;color:${statusColor};">${s.status.toUpperCase()}</td>
-                    <td>
-                        <span class="info-pill">👤 ${humanPlayers}
-                        ${tickInfo}${ramInfo}</span>
-                    </td>
-                    <td>
-                        ${s.status === 'stopped'
-                            ? `<button class="btn btn-green btn-sm" onclick="singleServerAction('${s.id}','boot')">BOOT</button>
-                               <button class="btn btn-ban btn-sm" style="margin-left:4px;" onclick="singleServerAction('${s.id}','delete')">DELETE</button>`
-                            : `<button class="btn btn-kick btn-sm" onclick="singleServerAction('${s.id}','restart')">RESTART</button>
-                               <button class="btn btn-ban btn-sm" style="margin-left:4px;" onclick="singleServerAction('${s.id}','kill')">KILL</button>`
-                        }
-                    </td>
-                </tr>`;
-            }).join('')
-            : '<tr><td colspan="6" class="empty-state">No server instances.</td></tr>';
-    }
+// ===================== activity =====================
+async function loadActivity() {
+    const list = await api('/api/admin/audit');
+    $('act-body').innerHTML = list.length ? list.map(a => `<tr><td class="small muted" title="${esc(date(a.t))}">${ago(a.t)}</td><td>${esc(a.who)}</td><td><span class="pill">${esc(a.action)}</span></td><td class="small">${esc(a.detail)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">No admin actions since the server started.</td></tr>';
+}
 
-    async function createServer() {
-        const id = document.getElementById('new-server-id').value.trim();
-        const mode = document.getElementById('new-server-mode').value;
-        if (!id) return alert("Please enter a Server ID.");
-        try {
-            const result = await apiCall('/api/admin/server_instances/create', 'POST', { id, mode, config: {
-        botCount: parseInt(
-            document.getElementById('new-server-bots').value
-        ),
-
-        shapeCount: parseInt(
-            document.getElementById('new-server-shapes').value
-        )
-    }});
-            if (result.error) throw new Error(result.error);
-            document.getElementById('new-server-id').value = '';
-            loadServers();
-        } catch(err) {
-            alert(err.message || "Failed to create server");
-        }
-    }
-
-    function toggleSelectAllServers() {
-        const checked = document.getElementById('selectAllServers').checked;
-        document.querySelectorAll('.server-chk').forEach(c => c.checked = checked);
-    }
-
-    async function massServerAction(action) {
-        const selected = Array.from(document.querySelectorAll('.server-chk:checked')).map(c => c.value);
-        if (!selected.length) return alert("Select at least one server.");
-        if (!confirm(`${action.toUpperCase()} ${selected.length} server(s)?`)) return;
-        await apiCall('/api/admin/server_instances/action', 'POST', { action, serverIds: selected });
-        loadServers();
-    }
-
-    async function singleServerAction(id, action) {
-        if (!confirm(`${action.toUpperCase()} server ${id}?`)) return;
-        await apiCall('/api/admin/server_instances/action', 'POST', { action, serverIds: [id] });
-        loadServers();
-    }
-
-    // ===================== GAME CONFIG =====================
-    let configSaveTimer = null;
-
-    async function loadConfig() {
-        try {
-            const cfg = await apiCall('/api/admin/game-config');
-            document.getElementById('cfg-maintenance').checked = cfg.maintenance_mode === '1';
-            const mult = parseFloat(cfg.coin_multiplier) || 1;
-            document.getElementById('cfg-coinmult').value = mult;
-            document.getElementById('cfg-coinmult-val').textContent = mult + 'x';
-            const bots = parseInt(cfg.max_bots) || 24;
-            document.getElementById('cfg-bots').value = bots;
-            document.getElementById('cfg-bots-val').textContent = bots;
-        } catch(e) {}
-    }
-
-    async function saveConfig() {
-        const cfg = {
-            maintenance_mode: document.getElementById('cfg-maintenance').checked ? '1' : '0',
-            motd: document.getElementById('cfg-motd').value,
-            coin_multiplier: document.getElementById('cfg-coinmult').value,
-            max_bots: document.getElementById('cfg-bots').value
-        };
-        await apiCall('/api/admin/game-config', 'POST', cfg);
-        const el = document.getElementById('cfg-result');
-        el.textContent = '✓ Saved!';
-        setTimeout(() => el.textContent = '', 2000);
-    }
-
-    function debounceSaveConfig() {
-        clearTimeout(configSaveTimer);
-        configSaveTimer = setTimeout(saveConfig, 800);
-    }
-
-    function updateRangeLabel(inputId, labelId, suffix) {
-        document.getElementById(labelId).textContent = document.getElementById(inputId).value + suffix;
-    }
-
-    // ===================== BROADCAST =====================
-    async function sendBroadcast() {
-        const message = document.getElementById('bc-message').value.trim();
-        if (!message) return alert("Message cannot be empty.");
-        const type = document.querySelector('input[name="bc-type"]:checked')?.value || 'announcement';
-        const result = await apiCall('/api/admin/broadcast', 'POST', { message, type });
-        const el = document.getElementById('bc-result');
-        el.textContent = `✓ Sent to ${result.sent || 0} player(s)`;
-        document.getElementById('bc-message').value = '';
-        setTimeout(() => el.textContent = '', 3000);
-    }
-
-    // ===================== KICK ALL =====================
-    async function kickAllPlayers() {
-        if (!confirm("Kick ALL players from all rooms? They can rejoin.")) return;
-        await apiCall('/api/admin/kick-all', 'POST');
-        alert("All players kicked.");
-    }
-
-    // ===================== INIT =====================
-    loadRooms();
+// ===================== start =====================
+const start = (location.hash || '').slice(1);
+if (!token) { $('gate').classList.add('on'); } else go(TITLES[start] ? start : 'dashboard');
 </script>
 </body>
 </html>
