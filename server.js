@@ -289,6 +289,17 @@ const VIEW_DISTANCE = 1000;
 const WORLD_SIZE = 5500;
 const BASE_SIZE = 600;
 const MAX_LEVEL = 45;                        // diep.io-style: new tank tiers at levels 15, 30 and 45
+// Stat points (diep.io-style, capped at 33): one per level from 2 to 27, then at 29 and 30, then only at 33, 36, 39, 42 and 45.
+const MAX_STAT_POINTS = 33;
+function levelGivesStatPoint(l) { return (l >= 2 && l <= 27) || l === 29 || l === 30 || (l > 30 && l % 3 === 0); }
+function statPointsBetween(from, to) { let n = 0; for (let l = from + 1; l <= to; l++) if (levelGivesStatPoint(l)) n++; return n; }
+function statsSpent(e) { let n = 0; for (const v of e.stats || []) n += v; return n; }
+// Every tank reloads at 0.75× the old interval.
+const RELOAD_SCALE = 0.75;
+// Field of view per tank (arenas): the server sends a wider area and the client zooms out by the same factor.
+const TANK_FOV = { 'Sniper': 1.15, 'Overseer': 1.15, 'Overlord': 1.15, 'Manager': 1.15, 'Hunter': 1.22, 'Predator': 1.26, 'Necromancer': 1.26, 'Assassin': 1.32, 'Ranger': 1.45 };
+// How far a scoping Predator's camera is pushed ahead (world units, before the FOV factor).
+const SCOPE_DIST = 540;
 const TICK_RATE = 60; 
 const SERVER_LOCATION = process.env.SERVER_LOCATION;
 const LEVEL_REQUIREMENTS = [ 0, 0, 22, 100, 210, 355, 470, 600, 775, 930, 1100, 1300, 1525, 1650, 1780, 1900, 2500, 3200, 4100, 5000, 6100, 7000, 8000, 9000, 10000, 11100, 12200, 13300, 14400, 15600, 16800,
@@ -1134,7 +1145,7 @@ app.post('/api/admin/players/:cid/action', requireAdmin, (req, res) => {
             if (p.score < LEVEL_REQUIREMENTS[lvl]) p.addXP(LEVEL_REQUIREMENTS[lvl] - p.score, true);
             if (w && p.level !== lvl) {                                        // World Mode keeps the level separately from the score
                 const f = p.hp / Math.max(1, p.getEffectiveMaxHp());
-                p.statPoints = Math.max(0, p.statPoints + (lvl - p.level)); p.level = lvl; p.maxHp = 100 + 15 * (lvl - 1); p.radius = lvl > 1 ? 20 + lvl * 0.3 : 20;
+                p.statPoints = Math.max(0, Math.min(MAX_STAT_POINTS - statsSpent(p), p.statPoints + (lvl > p.level ? statPointsBetween(p.level, lvl) : -statPointsBetween(lvl, p.level)))); p.level = lvl; p.maxHp = 100 + 15 * (lvl - 1); p.radius = lvl > 1 ? 20 + lvl * 0.3 : 20;
                 p.hp = p.getEffectiveMaxHp() * f;
             }
             p.xp = p.level >= MAX_LEVEL ? 0 : Math.max(0, p.score - LEVEL_REQUIREMENTS[p.level]);
@@ -2072,7 +2083,7 @@ getPowerupBulletSpeedMultiplier() {
         
         while(this.level < MAX_LEVEL && this.score >= LEVEL_REQUIREMENTS[this.level + 1]) {
             this.level++; 
-            this.statPoints++;
+            if (levelGivesStatPoint(this.level) && this.statPoints + statsSpent(this) < MAX_STAT_POINTS) this.statPoints++;
             this.maxHp += 15; 
             this.hp = this.maxHp;
             this.radius = 20 + (this.level * 0.3);
@@ -2679,7 +2690,7 @@ if (tooDeep) {
     Math.max(
         5,
         ((30 * 1.002) - (this.stats[6] * (3 * 0.995)))
-    ) * this.getPowerupReloadMultiplier();
+    ) * this.getPowerupReloadMultiplier() * RELOAD_SCALE;
 
         if (this.vehicle || this.flight || this.taxiRide || (this.room && this.room.noCombat)) isShooting = false;   // no shooting from a car, a plane or indoors
         if (isShooting && !this.wasShooting) {
@@ -2763,7 +2774,7 @@ class Drone {
             this.radius = 15;
             this.isNecroSquare = true;
         } else {
-            this.radius = 12;
+            this.radius = 18;                     // bigger, diep-sized drones (drawn as an equilateral triangle)
             this.hp = (20 + (owner.stats[4] * 5)) * 2.5;
             this.dmg = 15 + (owner.stats[5] * 5);
         }
@@ -2777,7 +2788,7 @@ class Drone {
             return;
         }
 
-        let speed = 4 + (this.owner.stats[3] * 0.5);
+        let speed = (4 + (this.owner.stats[3] * 0.5)) * this.owner.getPowerupBulletSpeedMultiplier();   // bullet-speed powerup
         if (this.owner.tankType === 'Necromancer') speed *= 0.93;
 
         let tx = this.x, ty = this.y, moving = false;
@@ -2959,7 +2970,8 @@ function shoot(who, droneOnly) {
         who.barrelTimers = new Array(specs.barrels.length).fill(0);
     }
 
-    let baseReload = Math.max(5, ((30 * 1.002) - (who.stats[6] * (3 * 0.995))));
+    // the reload powerup used to be left out here, so it never changed how fast you fired
+    let baseReload = Math.max(5, ((30 * 1.002) - (who.stats[6] * (3 * 0.995)))) * who.getPowerupReloadMultiplier() * RELOAD_SCALE;
     let baseSpeed =
     ((6 * 0.998) + (who.stats[3] * (0.4 * 0.995))) *
     who.getPowerupBulletSpeedMultiplier();
@@ -2975,7 +2987,7 @@ let baseDmg =
         specs.barrels.forEach((b, i) => {
             if (who.barrelTimers[i] <= 0 && who.activeDrones < specs.maxDrones) {
                 room.drones.push(new Drone(room, who.x, who.y, who));
-                who.barrelTimers[i] = Math.max(10, baseReload * (b.rel || 1));
+                who.barrelTimers[i] = Math.max(6, baseReload * (b.rel || 1));
             }
         });
         return;
@@ -2986,7 +2998,7 @@ let baseDmg =
             if (who.barrelTimers[i] <= 0 && who.activeDrones < (specs.maxDrones || 2)) {
                 const d = new Drone(room, who.x + Math.cos(who.angle + b.angle) * who.radius, who.y + Math.sin(who.angle + b.angle) * who.radius, who);
                 d.auto = true; room.drones.push(d);
-                who.barrelTimers[i] = Math.max(10, baseReload * (b.rel || 1));
+                who.barrelTimers[i] = Math.max(6, baseReload * (b.rel || 1));
             }
             return;
         }
@@ -3033,7 +3045,7 @@ room.bullets.push({
     powerupEffects
 });
 
-            who.barrelTimers[i] = Math.max(5, baseReload * (b.rel || 1));
+            who.barrelTimers[i] = Math.max(4, baseReload * (b.rel || 1));
         }
     });
 }
@@ -3358,7 +3370,8 @@ function updateRoom(room) {
             if (dx*dx + dy*dy < rad*rad) {
                 let damageRate = 0.45; 
                 
-                en.hp -= d.dmg * damageRate;
+                const ow = d.owner, dmgMul = ow && ow.getPowerupDamageMultiplier ? ow.getPowerupDamageMultiplier() * (ow.worldFx && ow.worldFx.damage ? 1 + ow.worldFx.damage : 1) : 1;   // damage powerup / perk
+                en.hp -= d.dmg * dmgMul * damageRate;
                 d.hp -= (['ai','tank'].includes(en.type) ? 20 : 5) * damageRate; 
                 en.lastDamageTime = Date.now();
                 if (d.owner) en.lastDamagedBy = d.owner.id;
@@ -5883,7 +5896,7 @@ function worldApplyProgress(ent, prog) {
     lvl = clamp(Math.max(lvl, prog.level | 0), 1, MAX_LEVEL);
     ent.level = lvl; ent.maxHp = 100 + 15 * (lvl - 1); ent.radius = lvl > 1 ? 20 + lvl * 0.3 : 20;
     ent.stats = Array.isArray(prog.stats) && prog.stats.length === 8 ? prog.stats.map(n => clamp(n | 0, 0, 7)) : [0, 0, 0, 0, 0, 0, 0, 0];
-    ent.statPoints = Math.max(0, prog.statPoints | 0);
+    ent.statPoints = Math.max(0, Math.min(prog.statPoints | 0, MAX_STAT_POINTS - statsSpent(ent)));
     ent.tankType = TANK_SPECS[prog.tankType] ? prog.tankType : 'Basic';
     ent.worldFx = worldFxFor(ent.tankType);
     ent.xp = lvl >= MAX_LEVEL ? 0 : Math.max(0, ent.score - LEVEL_REQUIREMENTS[lvl]);
@@ -6034,12 +6047,22 @@ function worldSpawnNewlyOrAfterDeath(client) {
 }
 
 // ---- chunk streaming ---------------------------------------------------------------------------
+// Arena view size for a tank: its FOV class and the FOV powerup.
+function tankViewMul(p) { return (TANK_FOV[p.tankType] || 1) * (p.getPowerupActive('fov') ? 1.3 : 1); }
+// Where a player looks. A scoping Predator looks ahead towards the mouse, so the server sends (and in World Mode streams
+// map chunks for) that spot instead of only the area round the tank. k = the zoom factor the client uses for the same offset.
+function viewFocus(p, k) {
+    if (p.tankType !== 'Predator' || !p.inputs || !p.inputs.scope || p.vehicle || p.flight || (p.room && p.room.noCombat)) return { x: p.x, y: p.y, scoped: false };
+    const dx = (p.inputs.mouseX ?? p.x) - p.x, dy = (p.inputs.mouseY ?? p.y) - p.y, a = dx || dy ? Math.atan2(dy, dx) : p.angle;
+    return { x: p.x + Math.cos(a) * SCOPE_DIST * k, y: p.y + Math.sin(a) * SCOPE_DIST * k, scoped: true };
+}
 function worldViewScale(p) { return Math.max(1, (1 + ((p.level || 1) - 1) * 0.011) * (p.flight ? 1.4 + 1.6 * p.flight.alt : p.vehicle ? 1.5 : 1) * (p.getPowerupActive('fov') ? 1.3 : 1) * (1 + ((p.worldFx && p.worldFx.vision) || 0))); }
 function worldStreamChunks(client, force) {
     const w = client.world, p = client.player; if (!w || !p || w.scene !== 'ext' || !WL) return;
     if (Math.abs(p.y - W_YEQ) > W_EXTY * 0.62) return;                     // out over the polar oceans: there is nothing to stream
-    const NX = Math.round(W_CIRC / W_CHUNK), cx = Math.floor(wrapX(p.x) / W_CHUNK) % NX, cy = clamp(Math.floor(p.y / W_CHUNK), 0, W_NCH - 1);
-    const vs = worldViewScale(p), R = vs > 2.2 ? 3 : vs > 1.35 ? 2 : 1;
+    const vs = worldViewScale(p), f = viewFocus(p, 0.74 * vs);                // scoping: stream the chunks the camera is looking at
+    const NX = Math.round(W_CIRC / W_CHUNK), cx = Math.floor(wrapX(f.x) / W_CHUNK) % NX, cy = clamp(Math.floor(f.y / W_CHUNK), 0, W_NCH - 1);
+    const R = vs > 2.2 ? 3 : vs > 1.35 ? 2 : 1;
     // forget chunks far behind (the client drops them too), so long flights don't pile up memory on either side
     if (w.sentChunks.size > 120) for (const key of w.sentChunks) { const kx = key % W_NCH, ky = Math.floor(key / W_NCH), ddx = Math.abs(kx - cx), wdx = Math.min(ddx, NX - ddx); if (Math.max(wdx, Math.abs(ky - cy)) > 7) w.sentChunks.delete(key); }
     for (let dx = -R; dx <= R; dx++) for (let dy = -R; dy <= R; dy++) {
@@ -7858,6 +7881,7 @@ wss.on('connection', (ws, req) => {
                         shooting: !!(flags & 16),
                         repel: !!(flags & 32),
                         levelUp: !!(flags & 64),          // K held (only does anything in a sandbox)
+                        scope: !!(flags & 128),           // Predator scoping (right mouse / Shift)
                         angle: view.getFloat32(2, true),
                         mouseX: view.getFloat32(6, true),
                         mouseY: view.getFloat32(10, true)
@@ -7963,7 +7987,7 @@ wss.on('connection', (ws, req) => {
         }
         else if (data.type === 'upgradeStat' && client.player && !client.player.markedForDeletion) {
             let i = data.statIndex;
-            if(Number.isInteger(i) && i >= 0 && i < 8 && client.player.statPoints > 0 && client.player.stats[i] < 7) {
+            if(Number.isInteger(i) && i >= 0 && i < 8 && client.player.statPoints > 0 && client.player.stats[i] < 7 && statsSpent(client.player) < MAX_STAT_POINTS) {
                 client.player.stats[i]++; client.player.statPoints--;
                 if(client.room?.mode === 'WORLD' && client.world) worldSave(client);
             }
@@ -8086,6 +8110,10 @@ function bcDrone(d, tick) {
     d._dTick = tick;
     const o = { id: d.id, x: Math.round(d.x), y: Math.round(d.y), radius: d.radius, angle: Math.round(d.angle * 100) / 100, team: d.team };
     if (d.owner && d.owner.tankType === 'Necromancer') o.square = true;
+    if (d.owner && d.owner.powerups) {                                   // glow for the bullet powerups, like bullets get
+        const pe = []; if (d.owner.getPowerupActive('damage')) pe.push('damage'); if (d.owner.getPowerupActive('bulletSpeed')) pe.push('bulletSpeed'); if (d.owner.getPowerupActive('reload')) pe.push('reload');
+        if (pe.length) o.pe = pe;
+    }
     return (d._d = o);
 }
 
@@ -8107,7 +8135,8 @@ setInterval(() => {
                 let focalY = room.mode === 'WORLD' ? W_CY : (room.size || WORLD_SIZE) / 2;
 
                 if (c.player && !c.player.markedForDeletion) {
-                    focalX = c.player.x; focalY = c.player.y;
+                    const f = viewFocus(c.player, room.mode === 'WORLD' ? 0.74 * worldViewScale(c.player) : tankViewMul(c.player));
+                    focalX = f.x; focalY = f.y;
                 } else if (c.spectatingId) {
                     let specTarget = room.entities.find(en => en.id === c.spectatingId);
                     if (specTarget) { focalX = specTarget.x; focalY = specTarget.y; }
@@ -8115,7 +8144,7 @@ setInterval(() => {
 
                 let payloadEntities = [], payloadBullets = [], payloadDrones = [];
                 // World mode zooms out as you grow / drive, so the area we send grows with it (and is square).
-                const VD = VIEW_DISTANCE * ((room.mode === 'WORLD' && c.player) ? worldViewScale(c.player) : 1);
+                const VD = VIEW_DISTANCE * (!c.player ? 1 : room.mode === 'WORLD' ? worldViewScale(c.player) : tankViewMul(c.player));   // tank FOV class + FOV powerup
                 const VDY = room.mode === 'WORLD' ? VD : VD / 1.8;
 
                 const vq = room.worldKind === 'exterior' && c.player && c.player.flight && c.player.flight.q, vk = vq ? Math.min(8, wSec(focalY)) : 1;   // flying: compare on the sphere
@@ -8154,8 +8183,8 @@ setInterval(() => {
                 wsSendObj(c.ws, ({ type: 'state', entities: payloadEntities, bullets: payloadBullets, drones: payloadDrones }));
                 
                 if(c.player && !c.player.markedForDeletion) {
-                    const ps = { type: 'playerStats', xp: c.player.xp, level: c.player.level, statPoints: c.player.statPoints, stats: c.player.stats, tankType: c.player.tankType, score: c.player.score };
-                    const psKey = ps.xp + '|' + ps.level + '|' + ps.statPoints + '|' + ps.stats.join(',') + '|' + ps.tankType + '|' + ps.score;
+                    const ps = { type: 'playerStats', xp: c.player.xp, level: c.player.level, statPoints: c.player.statPoints, stats: c.player.stats, tankType: c.player.tankType, score: c.player.score, powerups: getActivePowerups(c.player, now) };
+                    const psKey = ps.xp + '|' + ps.level + '|' + ps.statPoints + '|' + ps.stats.join(',') + '|' + ps.tankType + '|' + ps.score + '|' + Object.keys(ps.powerups).join(',');
                     if (psKey !== c.lastStatsKey || tickCount - (c.lastStatsTick || 0) > 120) { c.lastStatsKey = psKey; c.lastStatsTick = tickCount; wsSendObj(c.ws, ps); }   // only when something changed (plus a 2 s refresh)
                 } else {
                     if (!c.spectatingId) {
