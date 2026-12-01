@@ -863,9 +863,56 @@ const TANK_SPECS = {
 
         {x:0, y:0, w:17, w2:33, l:1.4, angle:0}
 
+    ] },
+
+    // ---- diep.io-style tiers 3 and 4 (keep in step with TANK_SPECS in server.js) ----
+    'Triple Shot': { barrels: [{x:0, y:0, w:18, l:1.75, angle:Math.PI/4}, {x:0, y:0, w:18, l:1.75, angle:-Math.PI/4}, {x:0, y:0, w:18, l:1.8, angle:0}] },
+    'Spread Shot': { barrels: [...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12}))), {x:0, y:0, w:18, l:2.0, angle:0}] },
+    'Quad Tank': { barrels: [0, 1, 2, 3].map(i => ({x:0, y:0, w:18, l:1.8, angle: i * Math.PI / 2})) },
+    'Triple Twin': { barrels: [0, 1, 2].flatMap(i => [-10, 10].map(y => ({x:0, y, w:16, l:1.8, angle: i * 2 * Math.PI / 3}))) },
+    'Assassin': { barrels: [{x:0, y:0, w:18, l:2.75, angle:0}] },
+    'Ranger': { barrels: [{x:0, y:0, w:18, l:3.05, angle:0}, {x:0, y:0, w:32, w2:18, l:1.55, angle:0}] },
+    'Overseer': { barrels: [{x:0, y:0, w:17, w2:33, l:1.4, angle:Math.PI/2}, {x:0, y:0, w:17, w2:33, l:1.4, angle:-Math.PI/2}] },
+    'Hunter': { barrels: [{x:0, y:0, w:12, l:2.4, angle:0}, {x:0, y:0, w:20, l:2.0, angle:0}] },
+    'Gunner': { barrels: [{x:0, y:-7, w:8, l:1.65, angle:0}, {x:0, y:7, w:8, l:1.65, angle:0}] },
+    'Hybrid': { barrels: [{x:0, y:0, w:30, l:1.9, angle:0}, {x:0, y:0, w:17, w2:30, l:1.3, angle:Math.PI}] },
+    'Annihilator': { barrels: [{x:0, y:0, w:40, l:1.9, angle:0}] },
+    'Booster': { barrels: [
+        {x:0, y:0, w:16, l:1.4, angle:3*Math.PI/4}, {x:0, y:0, w:16, l:1.4, angle:-3*Math.PI/4},
+        {x:0, y:0, w:16, l:1.6, angle:5*Math.PI/6}, {x:0, y:0, w:16, l:1.6, angle:-5*Math.PI/6},
+        {x:0, y:0, w:18, l:1.8, angle:0}
+    ] },
+    'Fighter': { barrels: [
+        {x:0, y:0, w:16, l:1.6, angle:5*Math.PI/6}, {x:0, y:0, w:16, l:1.6, angle:-5*Math.PI/6},
+        {x:0, y:0, w:16, l:1.6, angle:Math.PI/2}, {x:0, y:0, w:16, l:1.6, angle:-Math.PI/2},
+        {x:0, y:0, w:18, l:1.8, angle:0}
     ] }
 
 };
+
+// ---- diep.io-style upgrade tree (keep in step with UPGRADE_TREE in server.js): tiers open at levels 15, 30 and 45 ----
+const MAX_LEVEL = 45;
+const UPGRADE_TREE = {
+    'Basic': ['Twin', 'Sniper', 'Machine Gun', 'Flank Guard'],
+    'Twin': ['Triple Shot', 'Quad Tank', 'Twin Flank'],
+    'Sniper': ['Assassin', 'Overseer', 'Hunter'],
+    'Machine Gun': ['Destroyer', 'Gunner'],
+    'Flank Guard': ['Tri-angle', 'Quad Tank', 'Twin Flank'],
+    'Triple Shot': ['Triplet', 'Pentashot', 'Spread Shot'],
+    'Quad Tank': ['Octo Tank'],
+    'Twin Flank': ['Triple Twin'],
+    'Assassin': ['Ranger'],
+    'Overseer': ['Overlord', 'Necromancer', 'Manager'],
+    'Hunter': ['Predator'],
+    'Gunner': ['Railgun', 'Sprayer'],
+    'Destroyer': ['Hybrid', 'Annihilator'],
+    'Tri-angle': ['Booster', 'Fighter']
+};
+const TANK_LEVEL = (() => {
+    const out = { 'Basic': 1 }, step = [1, 15, 30, 45], q = [['Basic', 0]];
+    while (q.length) { const [t, d] = q.shift(); for (const n of UPGRADE_TREE[t] || []) if (out[n] === undefined) { out[n] = step[Math.min(d + 1, 3)]; q.push([n, d + 1]); } }
+    return out;
+})();
 
 const ACHIEVEMENT_BADGES = {
 
@@ -2155,7 +2202,7 @@ let worldState = { sessionCoins: 0, bank: 0, job: null, car: null, house: null, 
 const WC = {
     center: 25200, extent: 50400, chunk: 1800, nch: 28, roads: [], cars: [], carColors: [], companies: [], spawn: null, bank: null, dealer: null,
     fireMs: 900000, taskMs: 8000, chunks: new Map(), houses: new Map(), dyn: new Map(), scene: 'ext', interior: null, intKey: null,
-    prompt: null, task: -1, pos: { x: 0, y: 0 }, allBld: new Map(), shapeDots: []
+    prompt: null, task: -1, pos: { x: 0, y: 0 }, allBld: new Map(), shapeDots: [], branch: new Map(), tanks: {}, extPos: null
 };
 // Car-park bay layout: identical to the server's lotBays() so painted bays match where cars really park.
 function lotBays(lot) {
@@ -2205,7 +2252,7 @@ function handleWorldMessage(d) {
     switch (d.type) {
         case 'world_air_slots': if (!WC.airSlots) WC.airSlots = new Map(); for (const [k, a, b] of d.s || []) WC.airSlots.set(k, [a, b]); break;
         case 'world_static':
-            WC.inflight = d.inflight || {}; WC.itemDefs = d.items || {};
+            WC.inflight = d.inflight || {}; WC.itemDefs = d.items || {}; WC.tanks = d.tanks || {};
             if (d.now) WC.clockSkew = d.now - Date.now();
         Object.assign(WC, { globe: d.globe, cultures: d.cultures, air: d.air, dayMs: d.dayMs, center: d.center, centerY: d.centerY, extent: d.extent, extentY: d.extentY, circ: d.circ, gap: d.gap, land: d.land, airports: d.airports || [], chunk: d.chunk, nch: d.nch, roads: d.roads, cities: d.cities, cars: d.cars, carColors: d.carColors, companies: d.companies, spawn: d.spawn, bank: d.bank, dealer: d.dealer, fireMs: d.fireMs, taskMs: d.taskMs }); WC.cityById = new Map((d.cities || []).map(c => [c.id, c])); WC._aiPlans = new Map(); WC._apBy = null; WC._dep = null; WC.airSlots = new Map(((d.air && d.air.slots) || []).map(([k, a, b]) => [k, [a, b]])); phEl();
             wcBuildGates();
@@ -2215,11 +2262,12 @@ function handleWorldMessage(d) {
         case 'world_chunk': wcIngestChunk(d.c); return true;
         case 'world_scene': {
             casClose(); WC.casFx = new Map(); WC.coins = [];
-            WC.scene = d.scene; WC.intKey = d.key; WC.interior = d.interior; WC.fstate = d.fs || {}; WC.pos = { x: d.x, y: d.y }; wcIntCache = null; WC.prompt = null; wcRenderPrompt(); WC.task = -1; wcRenderTask();
+            WC.scene = d.scene; WC.intKey = d.key; WC.interior = d.interior; WC.fstate = d.fs || {}; WC.pos = { x: d.x, y: d.y }; WC.extPos = d.ext || null; wcIntCache = null; WC.prompt = null; wcRenderPrompt(); WC.task = -1; wcRenderTask();
             gameState = { entities: [], bullets: [], drones: [] }; renderEntities.clear(); lastBullets.clear(); lastDrones.clear(); dyingEntities = [];
             myId = null; camera.x = d.x - (canvas.width * fov) / 2; camera.y = d.y - (canvas.height * fov) / 2; return true;
         }
-        case 'world_state': worldState = { ...worldState, ...d }; updateWorldHud(); return true;
+        case 'world_state': worldState = { ...worldState, ...d }; if (d.ext && WC.scene !== 'ext') WC.extPos = d.ext; updateWorldHud(); wcGarageRender(); return true;
+        case 'world_tutorial': wcTutorialOpen(0); return true;
         case 'world_notice':
             if (d.sessionCoins !== undefined) worldState.sessionCoins = d.sessionCoins;
             if (d.message) { wcToast(d.message, d.level); PH.inbox.push({ text: d.message, level: d.level, t: Date.now() }); if (PH.inbox.length > 80) PH.inbox.shift(); }
@@ -2283,7 +2331,7 @@ function updateWorldHud() {
     const j = worldState.job;
     if (j) wcJobBase = { t: performance.now(), left: j.left };
     wcJobBase.st = performance.now();
-    wcRenderChip();
+    wcRenderChip(); wcGarageRender();
 }
 function wcRenderChip() {
     const chip = document.getElementById('world-chip'); if (!chip) return;
@@ -2293,10 +2341,12 @@ function wcRenderChip() {
     if (worldState.car) { const fu = worldState.car.fuel ?? 100; html += `<div class="wc-row${fu < 15 ? ' wc-warn' : ''}"><span class="wc-ico">🚗</span><span><small>CAR · FUEL</small><b>${worldState.car.driven ? 'Driving' : 'Parked'} · ${Math.round(fu)}%</b><i class="wc-fuel"><i style="width:${Math.max(0, Math.min(100, fu))}%;background:${fu < 15 ? '#ff6b5a' : fu < 35 ? '#ffb000' : '#5fd38a'}"></i></i></span></div>`; }
     if (worldState.souv) html += `<div class="wc-row"><span class="wc-ico">🎁</span><span><small>SOUVENIRS</small><b>${worldState.souv.length}/${worldState.souvTotal || 8}</b></span></div>`;
     if (worldState.stay) html += `<div class="wc-row"><span class="wc-ico">🏨</span><span><small>${escapeHTML(worldState.stay.name)}</small><b>Room ${wcFmtMs(worldState.stay.left - (performance.now() - (wcJobBase.st || performance.now())))}</b></span></div>`;
-    html += `<div class="wc-row"><button class="wc-btn" data-act="taxi">🚕 Taxi</button><button class="wc-btn" data-act="map">🗺 Map</button></div>`;
+    const nb = wcGarageBuyable();
+    html += `<div class="wc-row${nb ? ' wc-new' : ''}"><span class="wc-ico">⭐</span><span><small>SCORE · LEVEL ${myStats.level || 1}</small><b>${numberWithCommas(Math.floor(myStats.score || 0))}</b></span><button class="wc-btn" data-act="garage">🛡 Garage${nb ? ` <em class="wc-badge">${nb}</em>` : ''} <kbd>G</kbd></button></div>`;
+    html += `<div class="wc-row"><button class="wc-btn" data-act="taxi">🚕 Taxi</button><button class="wc-btn" data-act="map">🗺 Map <kbd>M</kbd></button><button class="wc-btn" data-act="help">❓ <kbd>H</kbd></button></div>`;
     if (chip.dataset.h !== html) {
         chip.dataset.h = html; chip.innerHTML = html;
-        chip.querySelectorAll('.wc-btn').forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); const a = b.dataset.act; if (a === 'gig') wcGigKey(); else if (a === 'taxi') wcMapToggle(true, 'taxi'); else wcMapToggle(true); }));
+        chip.querySelectorAll('.wc-btn').forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); const a = b.dataset.act; if (a === 'gig') wcGigKey(); else if (a === 'taxi') wcMapToggle(true, 'taxi'); else if (a === 'garage') wcGarageToggle(true); else if (a === 'help') wcTutorialOpen(0); else wcMapToggle(true); }));
     }
 }
 function wcToast(msg, level) {
@@ -2345,6 +2395,7 @@ function worldFovMultiplier() {
     const me = myId != null ? gameState.entities.find(e => e.id === myId) : null;
     if (me && me.veh) m *= 1 + Math.min(0.5, Math.abs(me.veh.v) * 0.05);
     if (me && me.fl) m *= 1.4 + 1.6 * me.fl.alt;                    // planes: the view opens up as you climb
+    const tk = WC.tanks && WC.tanks[myStats.tankType]; if (tk && tk.fx && tk.fx.vision) m *= 1 + tk.fx.vision;   // garage: Scout / Hawk-eye
     return m;
 }
 
@@ -3659,9 +3710,12 @@ function wcMapDraw() {
         g.save(); g.translate(p[0], p[1]); g.rotate(ang); g.fillStyle = wcAirline(P.liv.split(':')[0]).c1 || '#fff'; g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.beginPath(); g.moveTo(8, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore(); }
     const pin = wcMapSel || (n && { x: n.x, y: n.y, label: n.label });
     if (pin) { const p = prXY(pin.x, pin.y); if (p[2] > 0) { g.font = '22px sans-serif'; g.fillText('📍', p[0], p[1]); g.font = 'bold 13px sans-serif'; g.fillStyle = '#000'; g.fillText(pin.label || '', p[0] + 1, p[1] - 22); g.fillStyle = '#fff'; g.fillText(pin.label || '', p[0], p[1] - 23); } }
-    // you
-    const me = gameState.entities.find(e => e.id === myId), mq = me ? wcEntQ(me) : null;
-    if (mq) { const p = pr(mq); if (p[2] > 0) { g.fillStyle = '#fff'; g.strokeStyle = '#e22'; g.lineWidth = 3; g.beginPath(); g.arc(p[0], p[1], 6, 0, 7); g.fill(); g.stroke(); } }
+    // you (inside a building: drawn at that building's entrance, not at the interior's own coordinates)
+    const myPos = wcMyWorldPos(), mq = wcMyQ();
+    if (mq) { const p = pr(mq); if (p[2] > 0) {
+        g.fillStyle = '#fff'; g.strokeStyle = '#e22'; g.lineWidth = 3; g.beginPath(); g.arc(p[0], p[1], 6, 0, 7); g.fill(); g.stroke();
+        const t = myPos && myPos.inside ? 'You · inside' : 'You'; g.font = 'bold 12px Ubuntu, sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(0,0,0,.8)'; g.fillText(t, p[0] + 1, p[1] + 21); g.fillStyle = '#fff'; g.fillText(t, p[0], p[1] + 20);
+    } }
     g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '12px Ubuntu, sans-serif'; g.textAlign = 'left';
     g.fillText(`${Math.abs(v.lat * 180 / Math.PI).toFixed(1)}°${v.lat >= 0 ? 'N' : 'S'} · ${(((v.lon * 180 / Math.PI) % 360 + 360) % 360).toFixed(1)}° · drag to spin · scroll to zoom`, 10, N - 10);
 }
@@ -3676,7 +3730,7 @@ function wcMapBuild() {
     btn.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:60;padding:8px 20px;border:0;border-radius:20px;background:#1d6fa5;color:#fff;font:bold 15px sans-serif;cursor:pointer;display:none;box-shadow:0 2px 8px rgba(0,0,0,.45)';
     btn.onclick = () => wcMapToggle(true); document.body.appendChild(btn);
     const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;z-index:155;background:rgba(3,6,14,.86);display:none;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;font-family:sans-serif';
-    ov.innerHTML = '<canvas id="wc-map-cv" style="border-radius:50%;cursor:grab;touch-action:none"></canvas><div id="wc-map-side" style="display:flex;flex-direction:column;gap:6px;min-width:200px;max-height:94vh;overflow-y:auto;padding-right:4px"></div>';
+    ov.innerHTML = '<canvas id="wc-map-cv" style="border-radius:50%;cursor:grab;touch-action:none"></canvas><div id="wc-map-side" style="display:flex;flex-direction:column;gap:6px;width:250px;flex:0 0 250px;max-height:94vh;overflow-y:auto;padding-right:4px"></div>';
     document.body.appendChild(ov);
     const side = ov.querySelector('#wc-map-side'), mk = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'padding:9px 12px;border:0;border-radius:8px;background:#26496b;color:#fff;font:bold 14px sans-serif;cursor:pointer;text-align:left'; b.onclick = f; side.appendChild(b); return b; };
     side.innerHTML = '<div style="color:#fff;font:bold 18px sans-serif">World map</div><div style="color:#9fd8ff;font-size:13px">Drag to spin the globe, scroll to zoom, click to pick a destination.</div>';
@@ -3711,21 +3765,33 @@ function wcMapBuild() {
     const grid = document.createElement('div'); grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px'; side.appendChild(grid);
     for (const q of WC.cities) { const b = mk(`📍 ${q.name} ${wcTzLabel(q.tz)}`, () => wcMapFocus(q)); b.style.fontSize = '12px'; b.style.padding = '7px 8px'; grid.appendChild(b); }
     wcMapEl = { btn, ov, cv, view, target: null };
-    setInterval(() => { if (!isWorldMode || !WC.circ) return; const [bx, by] = wcCamC(), hc = wcCityHere(bx, by); const Ld = WC.land, sea = Ld && (bx < Ld.x0 || bx > Ld.x1 || by < Ld.y0 || by > Ld.y1); btn.textContent = `🗺 Map · ${hc ? hc.name : sea ? 'Open ocean' : 'Open road'} · ${wcClock(bx)}`; }, 1000);
+    setInterval(() => { if (!isWorldMode || !WC.circ) return; const mp = wcMyWorldPos() || {}, bx = mp.x ?? wcCamC()[0], by = mp.y ?? wcCamC()[1], hc = wcCityHere(bx, by); const Ld = WC.land, sea = Ld && (bx < Ld.x0 || bx > Ld.x1 || by < Ld.y0 || by > Ld.y1); btn.textContent = `🗺 Map · ${hc ? hc.name : sea ? 'Open ocean' : 'Open road'} · ${wcClock(bx)}`; }, 1000);
 }
+// Where you are in the world. Inside a building the tank's x/y are the interior's own coordinates (which land in the
+// polar sea if read as world positions), so the street position of that building's entrance is used instead.
+function wcMyWorldPos() {
+    if (!isWorldMode) return null;
+    if (WC.scene !== 'ext') { const e = WC.extPos || worldState.ext; return e ? { x: e.x, y: e.y, inside: true } : null; }
+    const me = gameState.entities.find(e => e.id === myId); if (me && me.x != null) return { x: me.x, y: me.y, me };
+    const c = wcCamC(); return { x: c[0], y: c[1] };
+}
+function wcMyQ() { const p = wcMyWorldPos(); return !p ? null : p.me ? wcEntQ(p.me) : wcVec(p.x, p.y); }
+function wcMapOpen() { return !!(wcMapEl && wcMapEl.ov.style.display !== 'none'); }
 function wcMapFocus(city) {
     const M = wcMapEl, N = M.cv.width || 800;
-    if (!city) { const me = gameState.entities.find(e => e.id === myId), q = me ? wcEntQ(me) : wcVec(WC.center, WC.centerY || 0); M.target = { lat: Math.asin(q[2]), lon: Math.atan2(q[1], q[0]), zoom: 1 }; return; }
+    if (!city) { const q = wcMyQ() || wcVec(WC.center, WC.centerY || 0); M.target = { lat: Math.asin(q[2]), lon: Math.atan2(q[1], q[0]), zoom: 1 }; return; }
     const lat = wcLat(city.cy), zoom = (0.42 * N) / (city.border * 1.15 * Math.cos(lat)) * wcR() / (0.46 * N);
     M.target = { lat, lon: city.cx / WC.circ * Math.PI * 2, zoom: Math.max(1, zoom) };
 }
 function wcMapToggle(on, mode) {
     if (!wcMapEl) wcMapBuild();
     const M = wcMapEl; M.ov.style.display = on ? 'flex' : 'none'; M.taxi = mode === 'taxi';
-    const hint = M.ov.querySelector('#wc-map-side div:nth-child(2)'); if (hint) hint.textContent = M.taxi ? '🚕 Taxi mode: pick a place below, or click the globe then “Taxi to selected point”.' : 'Drag to spin the globe, scroll to zoom, click to pick a destination.';
+    const pos = wcMyWorldPos();
+    const hint = M.ov.querySelector('#wc-map-side div:nth-child(2)'); if (hint) hint.textContent = (M.taxi ? '🚕 Taxi mode: pick a place below, or click the globe then “Taxi to selected point”.' : 'Drag to spin the globe, scroll to zoom, click to pick a destination.') + (pos && pos.inside ? ' You are inside a building – the map shows you at its entrance.' : '');
     if (on) {
-        const sz = Math.floor(Math.min(innerWidth - 260, innerHeight - 40, 860)); M.cv.width = M.cv.height = Math.max(320, sz); M.cv.style.width = M.cv.style.height = M.cv.width + 'px'; M.vkey = null;
-        const [px, py] = wcCamC(), hc = wcCityHere(px, py), me = gameState.entities.find(e => e.id === myId), q = me ? wcEntQ(me) : wcVec(px, py);
+        if (!WC.circ || !pos) { M.ov.style.display = 'none'; wcToast('The map is still loading – try again in a moment.', 'warn'); return; }
+        const sz = Math.floor(Math.min(innerWidth > 640 ? innerWidth - 300 : innerWidth - 24, innerHeight - 40, 860)); M.cv.width = M.cv.height = Math.max(320, sz); M.cv.style.width = M.cv.style.height = M.cv.width + 'px'; M.vkey = null;
+        const hc = wcCityHere(pos.x, pos.y), q = wcMyQ();
         M.view.lat = Math.asin(q[2]); M.view.lon = Math.atan2(q[1], q[0]); M.view.zoom = 1;
         if (hc) wcMapFocus(hc); else M.target = { lat: M.view.lat, lon: M.view.lon, zoom: wcFlight ? 2.2 : 6 };
         worldSend('world_map'); if (!M.raf) M.raf = requestAnimationFrame(wcMapAnimate);
@@ -3734,7 +3800,7 @@ function wcMapToggle(on, mode) {
 
 // Sunlight follows longitude continuously (one full day round the globe); clocks show zone time, 6 hours per column.
 function wcDayPhase(px) { return (((Date.now() % WC_DAY_MS) / WC_DAY_MS + wcWrapD(px - WC.center) / (WC.circ || 1800000)) % 1 + 1) % 1; }
-function wcTzAt(px) { const c = wcCityHere(px, camera.y + canvas.height * fov / 2); if (c) return c.tz; let tz = Math.round(wcWrapD(px - WC.center) / (WC.gap || 450000)) * 6; if (tz <= -12) tz += 24; return tz; }
+function wcTzAt(px, py) { const c = wcCityHere(px, py ?? camera.y + canvas.height * fov / 2); if (c) return c.tz; let tz = Math.round(wcWrapD(px - WC.center) / (WC.gap || 450000)) * 6; if (tz <= -12) tz += 24; return tz; }
 function wcClock(px) { const tz = wcTzAt(px), h = ((6 + (Date.now() % WC_DAY_MS) / WC_DAY_MS * 24 + tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0') + ' ' + wcTzLabel(tz); }
 function wcCityHere(px, py) { return (WC.cities || []).find(q => wcInCity(q, px, py)) || null; }
 function wcNightLevel() { const t = wcDayPhase(wcCamC()[0]), sun = Math.sin(t * Math.PI * 2); return Math.max(0, Math.min(1, (0.2 - sun) / 0.7)); }
@@ -5396,7 +5462,7 @@ function phToggle(on) { phEl(); PH.open = on === undefined ? !PH.open : on; PH.e
 function phGo(app) { PH.app = app; PH.chat = null; if (app === 'flights') worldSend('world_phone', { act: 'flights', from: PH.from || undefined }); if (app === 'trips') worldSend('world_phone', { act: 'trip' }); if (app === 'hotels') worldSend('world_phone', { act: 'hotels' }); if (app === 'msgs') worldSend('world_phone', { act: 'players' }); if (app === 'maps') { phToggle(false); wcMapToggle(true); return; } phRender(); }
 function phBadge() { const b = document.getElementById('ph-badge'); if (b) { b.textContent = PH.unread ? PH.unread : ''; b.style.display = PH.unread ? 'flex' : 'none'; } }
 function phLocalTime(tz) { const dms = WC.dayMs || WC_DAY_MS, hrs = 6 + Date.now() / dms * 24 + tz, h = ((hrs % 24) + 24) % 24; return { hh: String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'), day: Math.floor(hrs / 24), h }; }
-function phMyTz() { const me = gameState.entities.find(e => e.id === myId); return isWorldMode && WC.circ ? wcTzAt(me ? me.x : WC.pos.x) : 0; }
+function phMyTz() { const p = wcMyWorldPos(); return isWorldMode && WC.circ ? wcTzAt(p ? p.x : WC.pos.x, p ? p.y : undefined) : 0; }
 function phStatus() { const t = document.getElementById('ph-time'), l = document.getElementById('ph-loc'); if (!t) return; t.textContent = phLocalTime(phMyTz()).hh; const me = gameState.entities.find(e => e.id === myId), c = me && WC.scene === 'ext' ? wcCityHere(me.x, me.y) : null; l.textContent = c ? c.code : WC.scene === 'ext' ? '' : '🏠'; }
 function phHead(title, back = 'home') { return `<div class="ph-head"><button class="ph-back" data-go="${back}">‹</button><b>${title}</b></div>`; }
 function phRender() {
@@ -5478,6 +5544,135 @@ function phOnMsg(d) {
         case 'msg': PH.msgs.push(d); if (PH.msgs.length > 200) PH.msgs.shift(); if (!d.mine) { if (!(PH.open && PH.app === 'msgs' && PH.chat === d.from)) { PH.unread++; phBadge(); wcToast(`💬 ${d.from}: ${d.text}`); } } break;
     }
     if (PH.open) phRender();
+}
+
+// ===================== World Mode: tank garage, first-time guide, admin broadcasts =====================
+// ---- tank garage: tanks follow the upgrade tree (levels 15 / 30 / 45) and are bought with score; each gives its own benefit ----
+function wcGarageBuyable() {
+    if (!isWorldMode || !WC.tanks) return 0;
+    const owned = new Set((worldState.garage && worldState.garage.owned) || ['Basic']), lvl = myStats.level || 1, sc = myStats.score || 0;
+    let n = 0; for (const [name, t] of Object.entries(WC.tanks)) if (!owned.has(name) && lvl >= t.lvl && sc >= t.price && wcGarageHasParent(t, owned)) n++;
+    return n;
+}
+function wcGarageHasParent(t, owned) { return !t.from || !t.from.length || t.from.some(f => owned.has(f)); }
+let wcGarageEl = null;
+function wcGarageIsOpen() { return !!(wcGarageEl && wcGarageEl.classList.contains('open')); }
+function wcGarageToggle(on) {
+    if (on === undefined) on = !wcGarageIsOpen();
+    if (on && !isWorldMode) return;
+    if (!wcGarageEl) {
+        wcGarageEl = document.createElement('div'); wcGarageEl.id = 'wc-garage';
+        wcGarageEl.addEventListener('click', ev => {
+            if (ev.target === wcGarageEl || ev.target.closest('[data-close]')) { wcGarageToggle(false); return; }
+            const b = ev.target.closest('button[data-tank]'); if (!b || b.disabled) return;
+            worldSend('world_tank', { act: b.dataset.act, tank: b.dataset.tank });
+        });
+        document.body.appendChild(wcGarageEl);
+    }
+    wcGarageEl.classList.toggle('open', on);
+    if (on) { wcGarageEl.dataset.h = ''; wcGarageRender(); }
+}
+function wcGarageRender() {
+    const el = wcGarageEl; if (!el || !el.classList.contains('open')) return;
+    if (!isWorldMode) { wcGarageToggle(false); return; }
+    const T = WC.tanks || {}, g = worldState.garage || { owned: ['Basic'], tank: 'Basic' }, owned = new Set(g.owned || ['Basic']), cur = myStats.tankType || g.tank;
+    const lvl = myStats.level || 1, sc = Math.floor(myStats.score || 0), col = getTeamColor(myTeam);
+    const card = (name, t) => {
+        const own = owned.has(name), eq = cur === name, locked = lvl < t.lvl, noPath = !wcGarageHasParent(t, owned), short = sc < t.price, n = escapeHTML(name);
+        const from = (t.from || []).filter(f => f !== 'Basic'), path = from.length ? `<div class="wcg-from">from ${from.map(f => `<b class="${owned.has(f) ? 'ok' : ''}">${escapeHTML(f)}</b>`).join(' or ')}</div>` : '';
+        let btn;
+        if (eq) btn = `<button class="wcg-b eq" disabled>✔ Equipped</button>`;
+        else if (own) btn = `<button class="wcg-b" data-act="equip" data-tank="${n}">Equip</button>`;
+        else if (locked) btn = `<button class="wcg-b" disabled>🔒 Level ${t.lvl}</button>`;
+        else if (noPath) btn = `<button class="wcg-b" disabled>🔒 Needs ${escapeHTML(from.join(' / '))}</button>`;
+        else btn = `<button class="wcg-b buy" data-act="buy" data-tank="${n}"${short ? ' disabled' : ''}>Buy · ⭐ ${numberWithCommas(t.price)}</button>`;
+        const need = own ? '' : locked ? `<div class="wcg-need">Reach level ${t.lvl} to unlock · ⭐ ${numberWithCommas(t.price)}</div>` : noPath ? `<div class="wcg-need">Own the ${escapeHTML(from.join(' or '))} first · ⭐ ${numberWithCommas(t.price)}</div>` : short ? `<div class="wcg-need">${numberWithCommas(t.price - sc)} more score needed</div>` : '';
+        return `<div class="wcg-card${eq ? ' eq' : own ? ' own' : locked || noPath ? ' locked' : ''}"><img src="${getCachedTankIcon(name, col)}" alt=""><div class="wcg-name">${n}</div>${path}<div class="wcg-perk">${t.ic} ${escapeHTML(t.perk)}</div><div class="wcg-desc">${escapeHTML(t.desc)}</div>${need}${btn}</div>`;
+    };
+    const tier = (k, title) => { const list = Object.entries(T).filter(([, t]) => t.tier === k); return list.length ? `<h4>${title}</h4><div class="wcg-grid">${list.map(([n, t]) => card(n, t)).join('')}</div>` : ''; };
+    const html = `<div class="wcg-box"><div class="wcg-head"><div><b>🛡 Tank Garage</b><span>⭐ ${numberWithCommas(sc)} score · Level ${lvl}</span></div><button class="wcg-x" data-close aria-label="Close">✕</button></div>
+        <div class="wcg-note">Tanks follow the upgrade tree: a tank unlocks for purchase at <b>level 15</b>, <b>30</b> or <b>45</b>, once you own a tank it upgrades from (for example Twin → Triple Shot → Pentashot). Pay with <b>score</b> – spending it never lowers your level. Each tank gives a different benefit while equipped, and tanks you buy are yours for good, even after your tank is destroyed.</div>
+        ${tier(0, 'Starter')}${tier(1, 'Tier 2 · unlocks at level 15')}${tier(2, 'Tier 3 · unlocks at level 30')}${tier(3, 'Tier 4 · unlocks at level 45')}</div>`;
+    if (el.dataset.h === html) return;
+    const box = el.querySelector('.wcg-box'), top = box ? box.scrollTop : 0;
+    el.dataset.h = html; el.innerHTML = html;
+    const nb = el.querySelector('.wcg-box'); if (nb) nb.scrollTop = top;
+}
+
+// ---- first-time guide (also: H, or the ❓ button) ------------------------------------------------------------------
+let wcTut = null;
+function wcTutSteps() {
+    const T = WC.tanks || {}, ex = n => T[n] ? `<li><b>${escapeHTML(n)}</b> ${T[n].ic} ${escapeHTML(T[n].desc)}</li>` : '';
+    return [
+        { ic: '🌍', title: 'Welcome to the World', html: `<p>This is a persistent world: your tank, score, money, house and car are saved between visits.</p><ul><li><b>WASD</b> to move, <b>mouse</b> to aim and shoot.</li><li>Walk up to doors, desks, shops, ATMs and cars and press <b>F</b> to use them.</li><li>Your money, job and score are in the panel at the top-left.</li></ul><p class="wct-tip">This guide takes about a minute. You can reopen it any time with <b>H</b>.</p>` },
+        { ic: '⭐', title: 'How to earn score', html: `<p>Score levels your tank up <i>and</i> buys new tanks. The main way to earn it is <b>working</b>: every finished piece of work pays coins <b>and</b> score.</p><ul><li><b>Get hired:</b> find a building with a company sign, press <b>F</b> to go in, and apply at <b>Reception</b>.</li><li><b>Office jobs:</b> stand at a work station and press <b>F</b>. Stay at the desk until the bar fills.</li><li><b>Couriers, taxi drivers and tour guides:</b> go outside and press <b>J</b> for the next job.</li><li><b>Farm hands</b> shoot the crops in farm fields; <b>Central Air pilots</b> fly real routes for big rewards.</li><li>Every 8 tasks you are <b>promoted</b>: +15% pay and +10% score.</li><li>Extras: galleries, museums and some attractions give a little score, and defeating another tank outdoors gives you its score.</li></ul><p class="wct-tip">Keep working regularly or you will be fired – the countdown is shown at the top-left.</p>` },
+        { ic: '🪙', title: 'Cash, the bank and dying', html: `<ul><li>Jobs pay <b>unbanked cash</b>. If your tank is destroyed you lose that cash <b>and your score</b>.</li><li>Deposit cash at any <b>ATM</b> or the <b>Central Bank</b> (press <b>F</b>) to keep it safe.</li><li>Coins buy cars, houses, food, fuel, plane tickets and hotel rooms. A house (or a booked hotel room) becomes your spawn point.</li></ul>` },
+        { ic: '🛡', title: 'The Tank Garage', html: `<p>In the world you don't upgrade for free: tanks <b>unlock for purchase at levels 15, 30 and 45</b> along the same tree as the arenas (Twin → Triple Shot → Pentashot, Sniper → Overseer → Overlord…), and you buy them with <b>score</b> in the garage (<b>G</b>, or the 🛡 button). Spending score never lowers your level.</p><p>Every tank gives a different kind of benefit, for example:</p><ul class="wct-tanks">${ex('Twin')}${ex('Sniper')}${ex('Machine Gun')}${ex('Flank Guard')}${ex('Quad Tank')}${ex('Overseer')}${ex('Manager')}${ex('Annihilator')}</ul><p class="wct-tip">Tanks you buy are yours for good – swap between them any time, even after you are destroyed.</p>` },
+        { ic: '🗺', title: 'The map and getting around', html: `<ul><li>Open the <b>map</b> with <b>M</b> (or the 🗺 button). Drag to spin the globe, scroll to zoom, click a place and choose <b>Navigate</b> for satnav, or call a <b>taxi</b> there.</li><li>Inside a building, the map shows you at that building's entrance.</li><li><b>N</b> switches the satnav between your workplace, home and car.</li><li>Buy a car at the <b>Car Dealership</b>. Watch your fuel, and note the toll gates between cities.</li><li><b>P</b> opens your phone: flights, hotels, your trip and messages.</li></ul>` },
+        { ic: '⌨', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>WASD</kbd> move</span><span><kbd>Mouse</kbd> aim · shoot</span><span><kbd>F</kbd> interact</span><span><kbd>J</kbd> next gig</span><span><kbd>M</kbd> map</span><span><kbd>G</kbd> garage</span><span><kbd>P</kbd> phone</span><span><kbd>N</kbd> satnav</span><span><kbd>H</kbd> this guide</span><span><kbd>Esc</kbd> close</span></div><p>Good luck – go find a job! 💼</p>` }
+    ];
+}
+function wcTutorialOpen(i) {
+    if (!isWorldMode) return;
+    if (!wcTut) {
+        const el = document.createElement('div'); el.id = 'wc-tut';
+        el.addEventListener('click', ev => {
+            const b = ev.target.closest('[data-t]'); if (!b) return;
+            const a = b.dataset.t, n = wcTutSteps().length;
+            if (a === 'skip' || a === 'done') wcTutorialClose();
+            else if (a === 'next') wcTutorialShow(Math.min(n - 1, wcTut.i + 1));
+            else if (a === 'back') wcTutorialShow(Math.max(0, wcTut.i - 1));
+            else if (a === 'dot') wcTutorialShow(Number(b.dataset.i) || 0);
+        });
+        document.body.appendChild(el); wcTut = { el, i: 0 };
+    }
+    wcTutorialShow(i || 0);
+}
+function wcTutorialShow(i) {
+    const S = wcTutSteps(), s = S[i], last = i === S.length - 1; wcTut.i = i;
+    wcTut.el.innerHTML = `<div class="wct-box" role="dialog" aria-label="World Mode guide"><div class="wct-top"><span class="wct-ic">${s.ic}</span><div><small>WORLD GUIDE · ${i + 1} / ${S.length}</small><b>${s.title}</b></div><button class="wct-skip" data-t="skip">Skip ✕</button></div>
+        <div class="wct-body">${s.html}</div>
+        <div class="wct-foot"><div class="wct-dots">${S.map((_, k) => `<i data-t="dot" data-i="${k}" class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="wct-btns">${i ? '<button data-t="back">◀ Back</button>' : ''}${last ? '<button class="go" data-t="done">Start playing ▶</button>' : '<button class="go" data-t="next">Next ▶</button>'}</div></div></div>`;
+}
+function wcTutorialClose() {
+    if (!wcTut) return;
+    wcTut.el.remove(); wcTut = null;
+    worldSend('world_tutorial', { act: 'done' });
+}
+// M map · G garage · H guide · Esc closes whichever is open. Returns true when the key was used.
+function wcOverlayKey(e) {
+    const k = (e.key || '').toLowerCase();
+    if (e.key === 'Escape') {
+        if (wcTut) { wcTutorialClose(); return true; }
+        if (wcGarageIsOpen()) { wcGarageToggle(false); return true; }
+        if (wcMapOpen()) { wcMapToggle(false); return true; }
+        return false;
+    }
+    if (!['m', 'g', 'h'].includes(k) || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.repeat) return true;
+    if (k === 'm') wcMapToggle(!wcMapOpen());
+    else if (k === 'g') wcGarageToggle();
+    else if (k === 'h') { if (wcTut) wcTutorialClose(); else wcTutorialOpen(0); }
+    return true;
+}
+function wcCloseOverlays() { if (wcTut) { wcTut.el.remove(); wcTut = null; } if (wcGarageIsOpen()) wcGarageToggle(false); if (wcMapOpen()) wcMapToggle(false); }
+
+// ---- announcements from the admin panel (every mode, also the menu) ----------------------------------------------------
+const BC_META = { announcement: ['📢', 'Announcement'], warning: ['⚠️', 'Warning'], maintenance: ['🛠', 'Maintenance'], motd: ['💬', 'Message of the day'], admin: ['🛡', 'Message from an admin'], event: ['🎉', 'Event'] };
+function showBroadcast(d) {
+    if (!d || !d.message) return;
+    let box = document.getElementById('bc-stack'); if (!box) { box = document.createElement('div'); box.id = 'bc-stack'; document.body.appendChild(box); }
+    const t = BC_META[d.msgType] ? d.msgType : 'announcement', m = BC_META[t];
+    if (t === 'motd' || t === 'maintenance') for (const old of box.querySelectorAll('.bc-' + t)) old.remove();   // never stack the same notice twice
+    const el = document.createElement('div'); el.className = 'bc-item bc-' + t;
+    el.innerHTML = `<span class="bc-ic">${m[0]}</span><div class="bc-txt"><small>${m[1]}</small><div class="bc-msg"></div></div><button class="bc-x" aria-label="Dismiss">✕</button>`;
+    el.querySelector('.bc-msg').textContent = d.message;
+    const close = () => { el.classList.add('out'); setTimeout(() => el.remove(), 350); };
+    el.querySelector('.bc-x').onclick = close;
+    box.appendChild(el); while (box.children.length > 4) box.removeChild(box.firstChild);
+    setTimeout(close, t === 'maintenance' ? 20000 : 14000);
+    if (isWorldMode && typeof PH !== 'undefined' && PH.inbox) { PH.inbox.push({ text: `${m[0]} ${d.message}`, level: 'warn', t: Date.now() }); if (PH.inbox.length > 80) PH.inbox.shift(); }
 }
 
 function drawWorldEnvironment() {
@@ -5744,6 +5939,7 @@ function connectWS(regionStr, modeStr) {
         else if(data.type === 'playerStats') { myStats = data; myStats.powerups = data.powerups || myStats.powerups || {}; updateVisualFov(); updateUI(); checkUpgrades(); if(isWorldMode) updateWorldHud(); }
 
         else if(data.type === 'spectate_update') { spectateId = data.id; }
+        else if (data.type === 'broadcast') { showBroadcast(data); }
 
         
 
@@ -5949,7 +6145,7 @@ window.addEventListener('mousemove', e => {
 
 
 
-    if (upgradesIgnored && e.clientX < 80 && currentUpgradesShown !== "") {
+    if (upgradesIgnored && e.clientX < 80 && currentUpgradesShown !== "" && !isWorldMode) {
 
         upgradesIgnored = false;
 
@@ -6072,24 +6268,9 @@ function renderUpgradePanel(options) {
 function checkUpgrades() {
 
     let options = [];
-
-
-
-    if (myStats.level >= 15 && myStats.tankType === 'Basic') {
-
-        options = ['Twin', 'Sniper', 'Machine Gun', 'Flank Guard'];
-
-    } else if (myStats.level >= 30) {
-
-        if (myStats.tankType === 'Sniper')       options = ['Overlord', 'Necromancer', 'Predator', 'Manager'];
-
-        else if (myStats.tankType === 'Machine Gun') options = ['Destroyer', 'Sprayer', 'Railgun'];
-
-        else if (myStats.tankType === 'Twin')    options = ['Octo Tank', 'Triplet', 'Twin Flank', 'Pentashot'];
-
-        else if (myStats.tankType === 'Flank Guard') options = ['Tri-angle', 'Octo Tank', 'Twin Flank'];
-
-    }
+    if (isWorldMode) { if (currentUpgradesShown !== 'world') { currentUpgradesShown = 'world'; renderUpgradePanel([]); } return; }
+    // the next tier of the tree, once the level allows it (Basic → 15 → 30 → 45)
+    options = (UPGRADE_TREE[myStats.tankType] || []).filter(t => (myStats.level || 1) >= TANK_LEVEL[t]);
 
 
 
@@ -6135,7 +6316,7 @@ function updateUI() {
 
         xpBar.style.backgroundColor = getTeamColor(myTeam);
 
-        xpBar.style.width = myStats.level >= 30 ? "100%" : ((myStats.xp / (myStats.level * 40)) * 100 + "%");
+        xpBar.style.width = myStats.level >= MAX_LEVEL ? "100%" : ((myStats.xp / (myStats.level * 40)) * 100 + "%");
 
     }
 
@@ -7656,6 +7837,7 @@ window.onkeydown = e => {
     if (typeof CAS !== 'undefined' && CAS.open) { if (e.key === 'Escape') casClose(); return; }
     if (isWorldMode && (e.key === 'p' || e.key === 'P')) { phToggle(); return; }
     if (isWorldMode && PH.open && e.key === 'Escape') { phToggle(false); return; }
+    if (isWorldMode && wcOverlayKey(e)) return;                         // M map · G garage · H guide · Esc closes them
 
     let key = e.key.toLowerCase();
 
