@@ -460,10 +460,15 @@ const BASE_FOV = 1.2;
 let baseFov = BASE_FOV;
 let fov = BASE_FOV;
 
+// Field of view per tank in the arenas (keep in step with TANK_FOV in server.js, which sends the same wider area).
+const TANK_FOV = { 'Sniper': 1.15, 'Overseer': 1.15, 'Overlord': 1.15, 'Manager': 1.15, 'Hunter': 1.22, 'Predator': 1.26, 'Necromancer': 1.26, 'Assassin': 1.32, 'Ranger': 1.45 };
+const SCOPE_DIST = 540;                       // how far a scoping Predator looks ahead (world units, before the FOV factor)
+let fovEased = false;
+function isScoping() { return myStats.tankType === 'Predator' && !!(mouse.rightDown || keys.shift) && myId != null; }
 function updateVisualFov() {
     // World Mode is closer-in than the normal arena, but uses the same camera math.
-    fovTarget = baseFov * (isWorldMode ? 0.74 * worldFovMultiplier() : 1) * (powerupActive(myStats, "fov") ? 1.3 : 1);
-    if (!isWorldMode) fov = fovTarget;        // World Mode eases toward the target in draw()
+    fovTarget = baseFov * (isWorldMode ? 0.74 * worldFovMultiplier() : (TANK_FOV[myStats.tankType] || 1)) * (powerupActive(myStats, "fov") ? 1.3 : 1);
+    if (!isWorldMode && !fovEased) fov = fovTarget;   // first frame snaps; after that both modes ease toward the target in draw()
 }
 
 function worldToScreenX(x) {
@@ -604,12 +609,20 @@ function powerupColor(type) {
     return POWERUP_COLORS[type] || "#ffffff";
 }
 
+// Equilateral triangle with circumradius R, pointing along +x (drones).
+const DRONE_DRAW_SCALE = 1.3;
+function droneTriPath(g, R) {
+    g.beginPath();
+    for (let k = 0; k < 3; k++) { const a = k * 2 * Math.PI / 3; g.lineTo(Math.cos(a) * R, Math.sin(a) * R); }
+    g.closePath();
+}
 function powerupActive(source, type) {
     if (!source || !source.powerups) return false;
     const value = source.powerups[type];
     if (typeof value === "number") {
-        if (value <= 0) return false;
-        return value > Date.now() || value <= 30000;
+        // either an expiry timestamp or the milliseconds left (what the server sends) – the old check treated
+        // anything over 30 s left as expired, so long powerups (shop items) never showed
+        return value > 1e12 ? value > Date.now() : value > 0;
     }
     return !!value;
 }
@@ -5852,6 +5865,7 @@ function connectWS(regionStr, modeStr) {
         if (mouse.repel)                                flags |= (1 << 5); // Bit 5
 
         if (gameMode === 'SANDBOX' && (keys.k || sandboxHoldLevel)) flags |= (1 << 6); // Bit 6: K held = level up (sandbox)
+        if (isScoping())                                flags |= (1 << 7); // Bit 7: Predator scoping (server shifts the view too)
 
         
 
@@ -6804,6 +6818,8 @@ function draw() {
     // Camera targeting logic stays exactly the same...
 
     if (isWorldMode) { updateVisualFov(); fov += (fovTarget - fov) * 0.08; }
+    else if (myId != null) { fovEased = true; if (Math.abs(fovTarget - fov) > 1e-5) fov += (fovTarget - fov) * 0.1; }   // zoom out smoothly on upgrading / FOV powerup
+    else fovEased = false;
     const activeWorldExtent = isWorldMode ? wcExtent() : arenaSize;
     let targetCamX = activeWorldExtent/2 - (canvas.width * fov) / 2;
 
@@ -6831,14 +6847,13 @@ function draw() {
 
 
 
-            if (myStats.tankType === 'Sniper' && (mouse.rightDown || keys.shift)) {
-
+            if (isScoping()) {
+                // the server looks at the same spot (input bit 7), so shapes and tanks out there are sent – and in
+                // World Mode the map chunks under it are streamed – instead of the view running out
                 let mouseAngle = Math.atan2(mouse.ry - rMe.renderY, mouse.rx - rMe.renderX);
-
-                targetCamX += Math.cos(mouseAngle) * (450 * fov);
-
-                targetCamY += Math.sin(mouseAngle) * (450 * fov);
-
+                const k = fov / baseFov;
+                targetCamX += Math.cos(mouseAngle) * SCOPE_DIST * k;
+                targetCamY += Math.sin(mouseAngle) * SCOPE_DIST * k;
             }
 
         } else if (isWorldMode) {
@@ -7244,7 +7259,7 @@ const sy = worldToScreenY(d.renderY);
 
             let existing = lastDrones.get(d.id);
 
-            existing.x = d.x; existing.y = d.y; existing.angle = d.angle;
+            existing.x = d.x; existing.y = d.y; existing.angle = d.angle; existing.pe = d.pe; existing.radius = d.radius;
 
         }
 
@@ -7280,9 +7295,14 @@ const sy = worldToScreenY(d.renderY);
 
 ) return;
 
+        if (d.pe && d.pe.length) {                       // the owner's bullet powerups glow on their drones too
+            d.pe.forEach((type, idx) => {
+                ctx.save(); ctx.globalAlpha = 0.25; ctx.fillStyle = powerupColor(type); ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = scaleSize(8);
+                ctx.beginPath(); ctx.arc(sx, sy, scaleSize(d.radius) * (1.5 + idx * 0.18), 0, Math.PI * 2); ctx.fill(); ctx.restore();
+            });
+        }
         ctx.save(); ctx.translate(sx, sy); ctx.rotate(d.renderAngle);
-
-        ctx.lineWidth = 3; ctx.fillStyle = getTeamColor(d.team); ctx.strokeStyle = darkenColor(ctx.fillStyle, 30);
+        ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.fillStyle = getTeamColor(d.team); ctx.strokeStyle = darkenColor(ctx.fillStyle, 30);
 
         if (d.square) {
 
@@ -7312,17 +7332,8 @@ const sy = worldToScreenY(d.renderY);
 
 } else {
 
-    // Triangle drone
-
-    ctx.beginPath();
-
-    ctx.lineTo(scaleSize(d.radius), 0);
-
-    ctx.lineTo(scaleSize(-d.radius) * 0.8, scaleSize(d.radius) * 0.8);
-
-    ctx.lineTo(scaleSize(-d.radius) * 0.8, scaleSize(-d.radius) * 0.8);
-
-    ctx.closePath();
+    // Triangle drone: a true equilateral triangle, point first
+    droneTriPath(ctx, scaleSize(d.radius) * DRONE_DRAW_SCALE);
 
     ctx.fill();
 
@@ -7426,15 +7437,7 @@ if (e.square) {
 
 } else {
 
-    deathCtx.beginPath();
-
-    deathCtx.lineTo(e.radius, 0);
-
-    deathCtx.lineTo(-e.radius * 0.8, e.radius * 0.8);
-
-    deathCtx.lineTo(-e.radius * 0.8, -e.radius * 0.8);
-
-    deathCtx.closePath();
+    droneTriPath(deathCtx, e.radius * DRONE_DRAW_SCALE);
 
 
 
