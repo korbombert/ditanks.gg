@@ -1261,6 +1261,81 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
 #world-prompt.wide{max-width:440px;min-width:340px}
 #world-prompt.wide .wp-btn{justify-content:flex-start;font-size:12px;padding:6px 10px;text-align:left}
 #world-prompt.mini .wp-title{font-size:13px}
+/* ===== World Mode: score row, tank garage, first-time guide ===== */
+#world-chip .wc-new{border-color:rgba(255,212,119,.75);box-shadow:0 0 0 1px rgba(255,212,119,.25),0 0 14px rgba(255,212,119,.25)}
+#world-chip .wc-badge{display:inline-block;min-width:16px;padding:0 4px;border-radius:8px;background:#ff5a4e;color:#fff;font:700 10px/16px 'Ubuntu',sans-serif;font-style:normal;text-align:center}
+#wc-garage{display:none;position:fixed;inset:0;z-index:170;background:rgba(4,8,14,.72);align-items:center;justify-content:center;font-family:'Ubuntu',sans-serif;padding:16px;box-sizing:border-box}
+#wc-garage.open{display:flex}
+#wc-garage .wcg-box{width:min(980px,100%);max-height:calc(100vh - 32px);overflow-y:auto;background:linear-gradient(180deg,#18222b,#111920);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:18px 20px 22px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#e9f0f4;box-sizing:border-box}
+#wc-garage .wcg-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+#wc-garage .wcg-head b{display:block;font-size:22px;color:#fff}
+#wc-garage .wcg-head span{display:block;margin-top:3px;font-size:14px;color:#ffd477;font-weight:700}
+#wc-garage .wcg-x{border:0;background:rgba(255,255,255,.08);color:#fff;width:34px;height:34px;border-radius:10px;font-size:16px;cursor:pointer}
+#wc-garage .wcg-x:hover{background:rgba(255,255,255,.18)}
+#wc-garage .wcg-note{margin:12px 0 4px;font-size:13px;line-height:1.45;color:#a9c0cc}
+#wc-garage .wcg-note b{color:#e9f0f4}
+#wc-garage h4{margin:18px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8fb3c6}
+#wc-garage .wcg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px}
+#wc-garage .wcg-card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:12px 12px 12px}
+#wc-garage .wcg-card img{width:64px;height:64px}
+#wc-garage .wcg-card.locked img{filter:grayscale(1) brightness(.75)}
+#wc-garage .wcg-card.own{border-color:rgba(95,211,138,.45)}
+#wc-garage .wcg-card.eq{border-color:#5fd38a;background:rgba(95,211,138,.1)}
+#wc-garage .wcg-name{font-weight:700;font-size:16px;color:#fff}
+#wc-garage .wcg-from{font-size:11px;color:#8ea4b1}
+#wc-garage .wcg-from b{color:#c6d6df;font-weight:700}
+#wc-garage .wcg-from b.ok{color:#9ff0c4}
+#wc-garage .wcg-perk{font-size:12px;font-weight:700;color:#ffd477;background:rgba(255,212,119,.12);border-radius:10px;padding:2px 9px}
+#wc-garage .wcg-desc{font-size:12.5px;line-height:1.35;color:#c6d6df;flex:1;min-height:34px}
+#wc-garage .wcg-need{font-size:11px;color:#8ea4b1}
+#wc-garage .wcg-b{margin-top:4px;width:100%;border:1px solid rgba(255,255,255,.18);border-radius:9px;background:rgba(255,255,255,.1);color:#fff;font:700 13px 'Ubuntu',sans-serif;padding:8px 10px;cursor:pointer}
+#wc-garage .wcg-b:hover:not(:disabled){filter:brightness(1.2)}
+#wc-garage .wcg-b.buy{background:linear-gradient(180deg,#e0a93a,#b9801c);border-color:#f1c565;color:#1b1203}
+#wc-garage .wcg-b.eq{background:rgba(95,211,138,.18);border-color:rgba(95,211,138,.6);color:#c8f5d9}
+#wc-garage .wcg-b:disabled{cursor:default;opacity:.75}
+#wc-garage .wcg-b.buy:disabled{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#9aa9b2}
+#wc-tut{position:fixed;inset:0;z-index:175;display:flex;align-items:center;justify-content:center;background:rgba(4,8,14,.6);padding:16px;box-sizing:border-box;font-family:'Ubuntu',sans-serif}
+#wc-tut .wct-box{width:min(620px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:linear-gradient(180deg,#1a2731,#111a21);border:1px solid rgba(160,200,225,.3);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#e4edf2;overflow:hidden}
+#wc-tut .wct-top{display:flex;align-items:center;gap:12px;padding:16px 18px 10px}
+#wc-tut .wct-ic{font-size:34px;line-height:1}
+#wc-tut .wct-top small{display:block;font-size:10px;letter-spacing:.1em;color:#8fb3c6}
+#wc-tut .wct-top b{display:block;font-size:21px;color:#fff}
+#wc-tut .wct-top>div{flex:1}
+#wc-tut .wct-skip{border:0;background:none;color:#8fa3ae;font:600 12px 'Ubuntu',sans-serif;cursor:pointer;padding:6px}
+#wc-tut .wct-skip:hover{color:#fff}
+#wc-tut .wct-body{padding:2px 20px 6px;overflow-y:auto;font-size:14px;line-height:1.5}
+#wc-tut .wct-body p{margin:8px 0}
+#wc-tut .wct-body ul{margin:6px 0;padding-left:20px}
+#wc-tut .wct-body li{margin:5px 0}
+#wc-tut .wct-body b{color:#ffd477}
+#wc-tut .wct-tip{font-size:12.5px;color:#9fd8ff;background:rgba(80,170,230,.1);border-radius:8px;padding:7px 10px}
+#wc-tut .wct-tanks li b{color:#fff}
+#wc-tut kbd{display:inline-block;min-width:18px;text-align:center;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.35);border-bottom-width:2px;border-radius:5px;padding:0 6px;font:700 12px 'Ubuntu',sans-serif;color:#fff}
+#wc-tut .wct-keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:8px 0}
+#wc-tut .wct-keys span{background:rgba(255,255,255,.05);border-radius:8px;padding:7px 9px;font-size:13px}
+#wc-tut .wct-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px 16px;border-top:1px solid rgba(255,255,255,.08)}
+#wc-tut .wct-dots{display:flex;gap:6px}
+#wc-tut .wct-dots i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.22);cursor:pointer}
+#wc-tut .wct-dots i.on{background:#ffd477}
+#wc-tut .wct-btns{display:flex;gap:8px}
+#wc-tut .wct-btns button{border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;border-radius:9px;padding:8px 14px;font:700 13px 'Ubuntu',sans-serif;cursor:pointer}
+#wc-tut .wct-btns button.go{background:linear-gradient(180deg,#3d9d6a,#2b7a50);border-color:rgba(128,220,177,.55)}
+#wc-tut .wct-btns button:hover{filter:brightness(1.15)}
+/* ===== announcements from the admin panel ===== */
+#bc-stack{position:fixed;z-index:200;top:64px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;width:min(520px,calc(100vw - 24px));pointer-events:none;font-family:'Ubuntu',sans-serif}
+#bc-stack .bc-item{pointer-events:auto;display:flex;align-items:flex-start;gap:10px;background:rgba(16,22,30,.95);border:1px solid rgba(255,255,255,.15);border-left:4px solid #4aa3ff;border-radius:10px;padding:10px 12px;color:#eef3f6;box-shadow:0 10px 26px rgba(0,0,0,.4);animation:bcIn .3s ease-out;transition:opacity .35s,transform .35s}
+#bc-stack .bc-item.out{opacity:0;transform:translateY(-8px)}
+#bc-stack .bc-warning{border-left-color:#ffb000}
+#bc-stack .bc-maintenance{border-left-color:#ff5a4e}
+#bc-stack .bc-motd{border-left-color:#5fd38a}
+#bc-stack .bc-admin{border-left-color:#b07cff}
+#bc-stack .bc-event{border-left-color:#ff6bd6}
+#bc-stack .bc-ic{font-size:20px;line-height:1.2}
+#bc-stack .bc-txt{flex:1;min-width:0}
+#bc-stack small{display:block;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#9fb4c1}
+#bc-stack .bc-msg{font-size:14px;line-height:1.4;word-wrap:break-word;white-space:pre-wrap}
+#bc-stack .bc-x{border:0;background:none;color:#8fa3ae;cursor:pointer;font-size:14px;padding:2px 4px}
+@keyframes bcIn{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
 </style>
 <!-- Game canvas -->
 <canvas id="gameCanvas"></canvas>
@@ -1363,7 +1438,7 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
             })
                 .then(r => r.json())
                 .then(user => {
-                    if (user && user.username === '0darkforce') {
+                    if (user && (user.is_admin || user.username === '0darkforce')) {
                         document.getElementById('admin-panel-btn').style.display = 'block';
                     }
                 })
