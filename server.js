@@ -8,16 +8,31 @@ function runDbWorker(cfg) {
     const Database = require('better-sqlite3');
     const fs = require('fs'), path = require('path');
     let db = null, stmts = new Map();
-    const st = sql => { let s = stmts.get(sql); if (!s) { s = db.prepare(sql); stmts.set(sql, s); } return s; };
+    // Regions: the hub's database also holds every other region's own world. Those regions use the same SQL; their
+    // world tables (and their settings in bot_config / lobby_configs) get a suffix: world_players_na, bot_config_na…
+    const REGION_TABLES = ['world_meta', 'world_players', 'world_houses', 'world_companies', 'lobby_configs', 'bot_config'];
+    const RG_RE = new RegExp('\\b(' + REGION_TABLES.join('|') + ')\\b', 'g'), RG_TEST = new RegExp('\\b(' + REGION_TABLES.join('|') + ')\\b');
+    let RG = '';                                     // the region the current message belongs to ('' = the hub's own)
+    const regionsReady = new Set();
+    const rw = (sql, rg) => sql.replace(RG_RE, '$1_' + rg);
+    const st = sql => { const key = RG ? RG + '|' + sql : sql; let s = stmts.get(key); if (!s) { s = db.prepare(RG ? rw(sql, RG) : sql); stmts.set(key, s); } return s; };
     const tryRun = sql => { try { db.prepare(sql).run(); return true; } catch (err) { if (!/duplicate column/i.test(String(err.message))) throw err; return false; } };
     function open() {
         db = new Database(cfg.dbPath); stmts = new Map();
         try { db.pragma('journal_mode = WAL'); db.pragma('synchronous = NORMAL'); } catch (e) { console.error('[DB] WAL not available:', e.message); }
         db.pragma('busy_timeout = 5000');
-        schema();
+        schema(); regionsReady.clear();
+    }
+    let SCHEMA = '', MIGRATIONS = [];
+    // a region's own copies of the world tables (created the first time that region talks to the hub)
+    function schemaRegion(rg) {
+        if (regionsReady.has(rg)) return;
+        for (const q of SCHEMA.split(';').map(x => x.trim()).filter(x => x && RG_TEST.test(x))) db.exec(rw(q, rg));
+        for (const q of MIGRATIONS) if (RG_TEST.test(q)) tryRun(rw(q, rg));
+        regionsReady.add(rg);
     }
     function schema() {
-        db.exec(`
+        db.exec(SCHEMA = `
             CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT, pfp TEXT, provider TEXT, coins INTEGER DEFAULT 0, unlocked_colors TEXT DEFAULT '["#ffffff"]', selected_color TEXT DEFAULT '#ffffff', session_token TEXT);
             CREATE TABLE IF NOT EXISTS world_meta (id INTEGER PRIMARY KEY CHECK(id=1), seed INTEGER NOT NULL, created_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS world_players (user_id TEXT PRIMARY KEY, x REAL NOT NULL DEFAULT 0, y REAL NOT NULL DEFAULT 0, upgrades TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0, owned_car TEXT, session_coins INTEGER NOT NULL DEFAULT 0);
@@ -36,7 +51,7 @@ function runDbWorker(cfg) {
             CREATE INDEX IF NOT EXISTS idx_leaderboard_mode_score ON leaderboard_scores(mode, score DESC);
         `);
         // Migrations run after every CREATE TABLE above, since they ALTER tables that must already exist.
-        for (const q of [
+        for (const q of MIGRATIONS = [
             `ALTER TABLE changelogs ADD COLUMN type TEXT DEFAULT 'changelog'`, `ALTER TABLE changelogs ADD COLUMN estimated_end INTEGER`,
             `ALTER TABLE users ADD COLUMN high_score INTEGER DEFAULT 0`, `ALTER TABLE users ADD COLUMN kills INTEGER DEFAULT 0`,
             'ALTER TABLE world_meta ADD COLUMN layout_version INTEGER NOT NULL DEFAULT 1',
@@ -110,7 +125,10 @@ function runDbWorker(cfg) {
     parentPort.on('message', async m => {
         let res = null, err = null;
         try {
+            RG = m.rg && /^[a-z0-9]{1,12}$/.test(m.rg) ? m.rg : '';
+            if (RG) schemaRegion(RG);
             switch (m.k) {
+                case 'region': res = true; break;
                 case 'run': { const r = st(m.sql).run(...(m.p || [])); res = { changes: r.changes, id: Number(r.lastInsertRowid) }; break; }
                 case 'get': res = st(m.sql).get(...(m.p || [])) ?? null; break;
                 case 'all': res = st(m.sql).all(...(m.p || [])); break;
@@ -240,6 +258,31 @@ const DEPLOY = {
     // Staff roles are read over Discord's REST API with the bot token either way, so they work locally too.
     discordBot: IS_RAILWAY ? process.env.DISCORD_BOT !== 'false' : process.env.LOCAL_DISCORD_BOT === 'true'
 };
+// ===================== REGIONS =====================
+// The same code runs as every region. One instance is the HUB: it keeps the only database – every account, coins,
+// cosmetics, high scores, bans, icons, changelogs, staff titles – plus the Discord bot and backups, serves the
+// website and logins, and tells players which regions exist. Every other instance is a REGION server with its own
+// arenas and its own World Mode; it reads and writes the hub's database over HTTPS (its world lives in tables of its
+// own, e.g. world_players_na), so accounts and coins are shared and one Discord backup holds everything.
+//   Hub (e.g. Europe):          REGION_ID=eu  REGION_NAME=Europe         HUB_KEY=<long random secret>
+//   Region (e.g. N. America):   REGION_ID=na  REGION_NAME=North America  HUB_KEY=<same secret>
+//                               HUB_URL=https://<hub's domain>   PUBLIC_URL=https://<this server's domain>
+// Leave HUB_URL unset on the hub. A region announces itself to the hub every few seconds (no list to keep on the hub).
+const REGION = {
+    id: String(process.env.REGION_ID || 'eu').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'eu',
+    name: process.env.REGION_NAME || 'Europe',
+    hubUrl: String(process.env.HUB_URL || '').replace(/\/+$/, ''),
+    key: process.env.HUB_KEY || '',
+    get publicUrl() {
+        const u = process.env.PUBLIC_URL || (IS_RAILWAY && process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : (this.isHub ? DEPLOY.baseUrl : `http://localhost:${DEPLOY.port}`));
+        return u.replace(/\/+$/, '');
+    }
+};
+REGION.isHub = !REGION.hubUrl;
+if (!REGION.isHub && !REGION.key) { console.error('[Region] HUB_URL is set but HUB_KEY is missing – a region server needs the hub\'s secret.'); process.exit(1); }
+if (!REGION.isHub) DEPLOY.discordBot = false;                 // only the hub runs the Discord bot (backups, leaderboard)
+const hubKeyOk = req => !!REGION.key && req.get('x-hub-key') === REGION.key;
+console.log(REGION.isHub ? `[Region] HUB "${REGION.name}" (${REGION.id})` : `[Region] "${REGION.name}" (${REGION.id}) – data hub: ${REGION.hubUrl}`);
 const PORT = DEPLOY.port;
 const PUBLIC_URL = DEPLOY.baseUrl.replace(/^https?:\/\//, '');
 // ===================== DATABASE =====================
@@ -249,7 +292,7 @@ const PUBLIC_URL = DEPLOY.baseUrl.replace(/^https?:\/\//, '');
 // always sees every write sent before it. What the game needs synchronously – accounts of connected players, IP bans,
 // house ownership, company levels – lives in memory and is written through.
 const dbPath = path.join(DEPLOY.dbDir, 'game.db');
-console.log(`[Database] Mounted at: ${dbPath} (worker thread)`);
+console.log(REGION.isHub ? `[Database] Mounted at: ${dbPath} (worker thread)` : `[Database] using the data hub at ${REGION.hubUrl}`);
 let dbWorker = null, dbSeq = 0, shuttingDown = false;
 const dbWait = new Map();
 function dbStart() {
@@ -261,9 +304,9 @@ function dbStart() {
         if (!shuttingDown) { console.error(`[DB] worker exited (code ${code}) – restarting`); dbStart(); }
     });
 }
-dbStart();
+if (REGION.isHub) dbStart();
 function dbAsk(msg) { return new Promise((res, rej) => { const id = ++dbSeq; dbWait.set(id, { res, rej }); msg.id = id; dbWorker.postMessage(msg); }); }
-const DB = {
+const LocalDB = {
     get: (sql, ...p) => dbAsk({ k: 'get', sql, p }),
     all: (sql, ...p) => dbAsk({ k: 'all', sql, p }),
     run: (sql, ...p) => dbAsk({ k: 'run', sql, p }),
@@ -274,6 +317,47 @@ const DB = {
     wop: (op, a) => dbWorker.postMessage({ k: 'op', op, a }),
     barrier: () => dbAsk({ k: 'get', sql: 'SELECT 1 AS ok', p: [] })      // resolves once every earlier message is done
 };
+// A region server's database is the hub's. Calls are queued in order and sent in small batches (one request in flight
+// at a time), so reads still see every earlier write. If the hub can't be reached the batch is retried; a read that
+// waited more than 30 s fails.
+const RemoteDB = (() => {
+    let q = [], busy = false, timer = null, backoff = 0, lastErr = 0;
+    const url = () => REGION.hubUrl + '/api/hub/db';
+    const push = (msg, wait) => new Promise((res, rej) => { q.push({ msg, res, rej, wait, t: Date.now() }); if (!busy && !timer) timer = setTimeout(flush, 6); });
+    const quiet = p => { p.catch(() => {}); };
+    async function flush() {
+        timer = null; if (busy || !q.length) return; busy = true;
+        const batch = q.splice(0, 400);
+        try {
+            const r = await fetch(url(), { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-key': REGION.key },
+                body: JSON.stringify({ rg: REGION.id, list: batch.map(b => b.msg) }), signal: AbortSignal.timeout(20000) });
+            if (!r.ok) throw new Error('hub answered ' + r.status + ' ' + (await r.text()).slice(0, 160));
+            const out = await r.json();
+            batch.forEach((b, i) => { const o = out[i] || {}; if (o.err) { if (b.wait) b.rej(new Error(o.err)); else console.error('[HubDB]', o.err, '–', b.msg.sql || b.msg.op || b.msg.k); } else b.res(o.res ?? null); });
+            backoff = 0;
+        } catch (e) {
+            backoff = Math.min(10000, backoff ? backoff * 2 : 500);
+            if (Date.now() - lastErr > 10000) { lastErr = Date.now(); console.error(`[HubDB] hub unreachable (${e.message}) – retrying, ${batch.length + q.length} queued`); }
+            const now = Date.now(), keep = [];
+            for (const b of batch) { if (b.wait && now - b.t > 30000) b.rej(new Error('data hub unreachable')); else keep.push(b); }
+            q = keep.concat(q); busy = false; setTimeout(flush, backoff); return;
+        }
+        busy = false; if (q.length) timer = setTimeout(flush, 0);
+    }
+    return {
+        get: (sql, ...p) => push({ k: 'get', sql, p }, true),
+        all: (sql, ...p) => push({ k: 'all', sql, p }, true),
+        run: (sql, ...p) => push({ k: 'run', sql, p }, true),
+        tx: list => push({ k: 'tx', list }, true),
+        op: (op, a) => push({ k: 'op', op, a }, true),
+        w: (sql, ...p) => quiet(push({ k: 'run', sql, p }, false)),
+        wtx: list => quiet(push({ k: 'tx', list }, false)),
+        wop: (op, a) => quiet(push({ k: 'op', op, a }, false)),
+        barrier: () => push({ k: 'get', sql: 'SELECT 1 AS ok', p: [] }, true),
+        pending: () => q.length
+    };
+})();
+const DB = REGION.isHub ? LocalDB : RemoteDB;
 // Wrap async Express handlers so a rejected promise becomes a 500 instead of an unhandled rejection.
 const ah = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(err => { console.error('[HTTP]', req.method, req.path, err); if (!res.headersSent) res.status(500).json({ error: 'Internal Server Error' }); });
 
@@ -714,8 +798,120 @@ async function loadLobbyConfig(roomId) {
 
 const app = express();
 if (DEPLOY.trustProxy) app.set('trust proxy', true);          // Railway sits behind a proxy: req.ip / req.protocol come from X-Forwarded-*
+// A region server only runs arenas and its world: the website, logins and the admin panel live on the hub.
+if (!REGION.isHub) {
+    app.get(['/', '/index.html'], (req, res) => res.redirect(`${REGION.hubUrl}/?region=${REGION.id}`));
+    app.use((req, res, next) => req.method === 'GET' && /^\/(app|admin|admin\.html|auth|login)(\/|$|\?)/.test(req.path) ? res.redirect(REGION.hubUrl + req.originalUrl) : next());
+}
 app.use(express.static(path.join(__dirname, 'public')));
-app.use(express.json());
+const jsonBody = express.json(), jsonBig = express.json({ limit: '16mb' });
+app.use((req, res, next) => (req.path === '/api/hub/db' ? jsonBig : jsonBody)(req, res, next));
+
+// ===================== REGIONS: hub <-> region servers =====================
+const regionPeers = new Map();          // hub only: id -> { id, name, url, servers, players, world, seen }
+const REGION_STALE = 20000;             // a region that hasn't checked in for 20 s is shown as offline
+const cors = res => res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type' });
+// The arena list for the menu: { FFA: [{ id, name, players }], ... } (also served as /api/servers)
+function serverListData() {
+    const serverList = {};
+    for (let roomId in rooms) {
+        const room = rooms[roomId];
+        if (room.status === 'stopped') continue;
+        // WORLD has its own button; listing it here put a second "Free For All" entry in the mode menu
+        if (room.mode === 'WORLD' || roomId === 'WORLD') continue;
+        const parts = roomId.split('-'), mode = parts[0], region = parts.slice(1).join('-');
+        if (!serverList[mode]) serverList[mode] = [];
+        serverList[mode].push({ id: region, name: `Server ${region.replace('S', '')}`, players: room.clients.filter(c => c.player && c.player.type !== 'ai').length });
+    }
+    // Sandbox is always available: picking it opens a new private room (or the one in a party link).
+    serverList.SANDBOX = [{ id: 'new', name: 'Private room', players: 0 }];
+    return serverList;
+}
+function regionSelf() {
+    let players = 0; for (const id in rooms) players += rooms[id].clients.filter(c => c.player && c.player.type !== 'ai').length;
+    return { id: REGION.id, name: REGION.name, url: REGION.publicUrl, hub: REGION.isHub, online: true, players, world: worldClients.size, servers: serverListData() };
+}
+let regionsCache = null;
+async function regionList() {
+    if (REGION.isHub) {
+        const now = Date.now(), out = [regionSelf()];
+        for (const r of regionPeers.values()) out.push({ id: r.id, name: r.name, url: r.url, hub: false, online: now - r.seen < REGION_STALE, players: r.players || 0, world: r.world || 0, servers: r.servers || {} });
+        return out;
+    }
+    if (regionsCache && Date.now() - regionsCache.at < 3000) return regionsCache.list;
+    try { const r = await fetch(REGION.hubUrl + '/api/regions', { signal: AbortSignal.timeout(4000) }); const list = await r.json(); regionsCache = { at: Date.now(), list }; return list; }
+    catch (e) { return [regionSelf()]; }
+}
+app.get('/api/regions', ah(async (req, res) => { cors(res); res.set('Cache-Control', 'no-store'); res.json(await regionList()); }));
+app.get('/api/ping', (req, res) => { cors(res); res.set('Cache-Control', 'no-store'); res.json({ ok: true, id: REGION.id }); });
+if (REGION.isHub) {
+    // a region server checking in (every 5 s): where it is, its arenas and player counts
+    app.post('/api/hub/hello', ah(async (req, res) => {
+        if (!hubKeyOk(req)) return res.status(403).json({ error: 'bad hub key' });
+        const b = req.body || {}, id = String(b.id || '').toLowerCase();
+        if (!/^[a-z0-9]{1,12}$/.test(id) || id === REGION.id) return res.status(400).json({ error: `region id "${id}" is invalid or the hub's own` });
+        const first = !regionPeers.has(id);
+        regionPeers.set(id, { id, name: String(b.name || id).slice(0, 40), url: String(b.url || '').replace(/\/+$/, ''), servers: b.servers || {}, players: +b.players || 0, world: +b.world || 0, seen: Date.now() });
+        if (first) { await dbAsk({ k: 'region', rg: id }); console.log(`[Region] "${b.name}" (${id}) connected from ${b.url}`); }
+        res.json({ ok: true, hub: { id: REGION.id, name: REGION.name } });
+    }));
+    // a region server's database calls, in order. Its world tables are its own (world_players_<id> …).
+    app.post('/api/hub/db', ah(async (req, res) => {
+        if (!hubKeyOk(req)) return res.status(403).json({ error: 'bad hub key' });
+        const rg = String((req.body && req.body.rg) || '').toLowerCase(), list = (req.body && req.body.list) || [];
+        if (!/^[a-z0-9]{1,12}$/.test(rg) || rg === REGION.id) return res.status(400).json({ error: 'bad region' });
+        const out = await Promise.allSettled(list.map(m => {
+            if (m.k === 'op' && (m.op === 'backup' || m.op === 'restore')) return Promise.reject(new Error('not allowed remotely'));
+            return dbAsk({ k: m.k, sql: m.sql, p: m.p, list: m.list, op: m.op, a: m.a, rg });
+        }));
+        res.json(out.map(o => o.status === 'fulfilled' ? { res: o.value } : { err: String(o.reason && o.reason.message || o.reason) }));
+    }));
+    app.get('/api/hub/staff/:id', ah(async (req, res) => {
+        if (!hubKeyOk(req)) return res.status(403).json({ error: 'bad hub key' });
+        const u = await DB.get('SELECT id, username FROM users WHERE id = ?', String(req.params.id));
+        res.json({ role: u ? await staffRole(u.id, u.username) : null });
+    }));
+    // The admin panel always talks to the hub. Requests for another region (X-Region header) are checked here and
+    // passed on to that region with the staff member's role; the region trusts them because of the hub key.
+    app.use('/api/admin', ah(async (req, res, next) => {
+        const rg = String(req.get('x-region') || '').toLowerCase();
+        if (!rg || rg === REGION.id) return next();
+        const token = tokenFrom(req);
+        const user = token ? await DB.get('SELECT id, username FROM users WHERE session_token = ?', token) : null;
+        if (!user) return res.status(401).json({ error: 'Not logged in.' });
+        const role = await staffRole(user.id, user.username);
+        if (!role) return res.status(403).json({ error: 'Staff only.' });
+        const peer = regionPeers.get(rg);
+        if (!peer || Date.now() - peer.seen > REGION_STALE) return res.status(503).json({ error: `The ${peer ? peer.name : rg} server is offline.` });
+        try {
+            const r = await fetch(peer.url + req.originalUrl.replace(/([?&])token=[^&]*&?/, '$1'), {
+                method: req.method, signal: AbortSignal.timeout(20000),
+                headers: { 'content-type': 'application/json', 'x-hub-key': REGION.key, 'x-staff-role': role, 'x-staff-name': user.username || '', 'x-staff-id': user.id },
+                body: ['GET', 'HEAD'].includes(req.method) ? undefined : JSON.stringify(req.body || {})
+            });
+            res.status(r.status).set('Content-Type', r.headers.get('content-type') || 'application/json').send(Buffer.from(await r.arrayBuffer()));
+        } catch (e) { res.status(502).json({ error: `Couldn't reach the ${peer.name} server (${e.message}).` }); }
+    }));
+}
+// region server: check in with the hub every 5 s (also how the hub learns this server's address)
+function regionHeartbeat() {
+    if (REGION.isHub) return;
+    const beat = async () => {
+        try {
+            const r = await fetch(REGION.hubUrl + '/api/hub/hello', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-key': REGION.key }, body: JSON.stringify(regionSelf()), signal: AbortSignal.timeout(8000) });
+            if (!r.ok) console.error('[Region] hub refused the check-in:', r.status, (await r.text()).slice(0, 120));
+        } catch (e) { console.error('[Region] check-in failed:', e.message); }
+    };
+    beat(); setInterval(beat, 5000);
+}
+async function waitForHub() {
+    if (REGION.isHub) return;
+    for (let i = 0; ; i++) {
+        try { const r = await fetch(REGION.hubUrl + '/api/ping', { signal: AbortSignal.timeout(5000) }); if (r.ok) { console.log('[Region] data hub reachable.'); return; } } catch (e) { }
+        if (i % 5 === 0) console.log(`[Region] waiting for the data hub at ${REGION.hubUrl}…`);
+        await new Promise(r => setTimeout(r, 2000));
+    }
+}
 
 // ===================== MIDDLEWARE ========================
 
@@ -782,6 +978,13 @@ async function staffRole(dbId, username, force) {
     if (!dbId) return null;
     const e = staffCache.get(dbId);
     if (e && !force && Date.now() - e.at < (e.err ? STAFF_ERR_TTL : STAFF_TTL)) return e.role;
+    if (!REGION.isHub) {                                    // region servers ask the hub (it has the Discord bot)
+        try {
+            const r = await fetch(`${REGION.hubUrl}/api/hub/staff/${encodeURIComponent(dbId)}`, { headers: { 'x-hub-key': REGION.key }, signal: AbortSignal.timeout(5000) });
+            const role = r.ok ? ((await r.json()).role || null) : (e ? e.role : null);
+            staffCache.set(dbId, { role, at: Date.now(), err: !r.ok }); return role;
+        } catch (err) { staffCache.set(dbId, { role: e ? e.role : null, at: Date.now(), err: true }); return e ? e.role : null; }
+    }
     if (!String(dbId).startsWith('discord_') || !process.env.DISCORD_BOT_TOKEN) return e ? e.role : null;
     try {
         const g = await staffGuild();
@@ -806,6 +1009,14 @@ function tokenFrom(req) {
 const requirePerm = (perm, json = true) => ah(async (req, res, next) => {
     const token = tokenFrom(req);
     const deny = (code, msg) => json ? res.status(code).json({ error: msg }) : res.status(code).sendFile(path.join(__dirname, 'public', code + '.html'));
+    // passed on by the hub's admin panel (it already checked the login); the hub key proves where it came from
+    if (!REGION.isHub && hubKeyOk(req) && req.get('x-staff-role')) {
+        const role = req.get('x-staff-role');
+        if (!STAFF_PERMS[role]) return deny(403, 'Staff only.');
+        if (perm && !staffCan(role, perm)) return deny(403, `Your role (${role}) can't do that.`);
+        req.adminName = req.get('x-staff-name') || role; req.staffRole = role; req.staffId = req.get('x-staff-id') || null;
+        return next();
+    }
     if (!token) return deny(401, 'Not logged in.');
     const user = await DB.get("SELECT id, username FROM users WHERE session_token = ?", token);
     if (!user) return deny(401, 'Session expired.');
@@ -1143,30 +1354,7 @@ app.get('/app/build/tank', requirePerm('view', false), (req, res) => {
     res.sendFile(path.join(__dirname, 'tankbuilder.html'));
 });
 
-app.get('/api/servers', (req, res) => {
-    const serverList = {};
-    for (let roomId in rooms) {
-        const room = rooms[roomId];
-        if (room.status === 'stopped') continue;
-        // WORLD has its own button; listing it here put a second "Free For All" entry in the mode menu
-        if (room.mode === 'WORLD' || roomId === 'WORLD') continue;
-        const parts = roomId.split('-');
-        const mode = parts[0];
-        const region = parts.slice(1).join('-'); 
-        
-        if (!serverList[mode]) serverList[mode] = [];
-        
-        const playerCount = room.clients.filter(c => c.player && c.player.type !== 'ai').length;
-        serverList[mode].push({ 
-            id: region, 
-            name: `Server ${region.replace('S', '')}`, 
-            players: playerCount 
-        });
-    }
-    // Sandbox is always available: picking it opens a new private room (or the one in a party link).
-    serverList.SANDBOX = [{ id: 'new', name: 'Private room', players: 0 }];
-    res.json(serverList);
-});
+app.get('/api/servers', (req, res) => { cors(res); res.json(serverListData()); });
 
 app.get('/api/admin/rooms', requireAdmin, (req, res) => {
     const roomData = Object.keys(rooms).filter(roomId => rooms[roomId].status === 'running').map(roomId => ({
@@ -3997,15 +4185,19 @@ setInterval(() => {
 //      so nothing inside a block can overlap anything else.
 // ---------------------------------------------------------------------------
 // ---- world geometry ------------------------------------------------------------------------------
-// The world is a cylinder: it wraps east-west like the real globe. Four 6-hour time-zone columns
-// (CT-6, CT, CT+6, CT+12) make up the full 24 hours, so x = 0 and x = W_CIRC are the same meridian.
-// The seam (the date line) runs through open ocean between the CT+12 and CT-6 columns, which is why
-// a flight from a CT+12 city to a CT-6 city is shorter – and operated – eastbound.
+// The world is a cylinder: it wraps east-west like the real globe. Four city columns, 6 hours of sun apart, make up
+// the full 24 hours, so x = 0 and x = W_CIRC are the same meridian. The clock is divided into 12 time-zone bars of
+// 2 hours each (a third of a column wide). CT (offset 0) is the meridian through Meridian Crossing, half-way between
+// the Central City and Port Aldren columns, so the city columns sit in the middle of the CT-9, CT-3, CT+3 and CT+9
+// bars. The seam (the date line, CT±12) runs through open ocean between the CT+9 and CT-9 columns, which is why a
+// flight from a CT+9 city to a CT-9 city is shorter – and operated – eastbound.
 // Every city centre is a multiple of W_S from every other, so all cities share one global road grid.
 const W_S = 600;
 const W_SCALE = 1.5;                        // v6: the whole world and every city 1.5x larger than v5
 const W_GAP = 1011600;                      // distance between neighbouring city centres = one 6-hour time zone (≈675 000 × 1.5; a multiple of the chunk size)
-const W_COLS = 4;                           // CT-6, CT, CT+6, CT+12
+const W_COLS = 4;                           // city columns at CT-9, CT-3, CT+3, CT+9
+const W_TZ_BARS = 12;                       // 2-hour time-zone bars around the world
+const W_CLOCK_BASE = 9;                     // local clock = W_CLOCK_BASE + day fraction × 24 + offset (Central City keeps its old clock)
 const W_CIRC = W_COLS * W_GAP;              // east-west circumference of the world
 const W_MARGIN = 113400;                    // land between the outermost city centres and the coast
 const W_SHORE = 1800;                       // width of the beach strip that ends the land
@@ -4061,7 +4253,7 @@ function wGCPole(x1, y1, x2, y2, deg = 82) {
     for (let i = 1; i < 48; i++) { const z = wSlerp(a, b, i / 48)[2]; if (z > lim) return 'N'; if (z < -lim) return 'S'; }
     return '';
 }
-// Cities: col = time-zone column (CT-6 .. CT+12), row = 0 north / 1 south. `size` is the base radius
+// Cities: col = time-zone column (CT-9 .. CT+9), row = 0 north / 1 south. `size` is the base radius
 // of the organic outline (the old cities were 18 000-unit squares). The first four keep their order.
 // style: 'cyber' (the capital: neon financial district, skyscrapers, multi-level malls, highest wages and prices),
 //        'oldtown' (historic quarter: terraces, galleries, cobbled streets, markets – touristy, not poor),
@@ -4084,19 +4276,19 @@ const W_CITIES = [
     { id: 'kaimana',  name: 'Kaimana Bay',  code: 'KMB', col: 3, row: 0, seedAdd: 606, style: 'generic', theme: 'tropic',  size: 39600, wageMul: 1.25, priceMul: 1.2,  toll: 25 },
     { id: 'hanami',   name: 'Hanami Ridge', code: 'HNR', col: 3, row: 1, seedAdd: 707, style: 'generic', theme: 'blossom', size: 37200, wageMul: 1.35, priceMul: 1.45, toll: 30 },
     // the interior of the continent: four towns half-way between the northern and southern cities, and three crossroads
-    // towns between the time-zone columns (those keep their local solar offset: CT-3, CT+3, CT+9)
+    // towns between the city columns (they keep their exact solar offset: CT-6, CT, CT+6)
     { id: 'dustwater', name: 'Dustwater',   code: 'DSW', col: 0,   row: 0.5, seedAdd: 808,  style: 'rural',   theme: 'mesa',   size: 21600, wageMul: 0.6,  priceMul: 0.45, toll: 5 },
     { id: 'lakemont',  name: 'Lakemont',    code: 'LKM', col: 1,   row: 0.5, seedAdd: 909,  style: 'generic', theme: 'port',   size: 26400, wageMul: 1.05, priceMul: 1.0,  toll: 15 },
     { id: 'amberfield', name: 'Amberfield', code: 'AMB', col: 2,   row: 0.5, seedAdd: 1010, style: 'rural',   theme: 'sun',    size: 22800, wageMul: 0.65, priceMul: 0.5,  toll: 5 },
     { id: 'palmhaven', name: 'Palmhaven',   code: 'PLH', col: 3,   row: 0.5, seedAdd: 1111, style: 'generic', theme: 'tropic', size: 25200, wageMul: 1.1,  priceMul: 1.05, toll: 15 },
-    { id: 'junction',  name: 'Junction Falls', code: 'JNF', col: 0.5, row: 0.5, seedAdd: 1212, tz: -3, style: 'generic', theme: 'pine', size: 20400, wageMul: 0.9, priceMul: 0.8, toll: 10 },
-    { id: 'meridian',  name: 'Meridian Crossing', code: 'MRX', col: 1.5, row: 0.5, seedAdd: 1313, tz: 3, style: 'generic', theme: 'hill', size: 23400, wageMul: 1.0, priceMul: 0.95, toll: 10 },
-    { id: 'saffron',   name: 'Saffron Vale', code: 'SFV', col: 2.5, row: 0.5, seedAdd: 1414, tz: 9, style: 'oldtown', theme: 'old', size: 21600, wageMul: 1.0, priceMul: 1.1, toll: 10 }
+    { id: 'junction',  name: 'Junction Falls', code: 'JNF', col: 0.5, row: 0.5, seedAdd: 1212, style: 'generic', theme: 'pine', size: 20400, wageMul: 0.9, priceMul: 0.8, toll: 10 },
+    { id: 'meridian',  name: 'Meridian Crossing', code: 'MRX', col: 1.5, row: 0.5, seedAdd: 1313, style: 'generic', theme: 'hill', size: 23400, wageMul: 1.0, priceMul: 0.95, toll: 10 },
+    { id: 'saffron',   name: 'Saffron Vale', code: 'SFV', col: 2.5, row: 0.5, seedAdd: 1414, style: 'oldtown', theme: 'old', size: 21600, wageMul: 1.0, priceMul: 1.1, toll: 10 }
 ];
 // Centres snap to the shared 600-unit road grid (relative to Central City), so every town's roads line up with the highways.
 for (const c of W_CITIES) {
     c.cx = W_CX + Math.round((c.col - 1) * W_GAP / W_S) * W_S; c.cy = W_CY + Math.round(c.row * W_GAP / W_S) * W_S;
-    if (c.tz === undefined) c.tz = (c.col - 1) * 6;
+    if (c.tz === undefined) c.tz = (c.col - 1.5) * 6;       // Redmesa/Cedar Hollow CT-9, Central/Highmoor CT-3, Meridian CT, Port Aldren/Solana CT+3, Kaimana/Hanami CT+9
     c.border = c.size * 1.4; c.bp = null;
     c.culture = W_CULTURE_COL(c.col);
 }
@@ -6609,8 +6801,8 @@ const PLANE_CRUISE = 3 * WORLD_CARS.find(c => c.id === 'sport').speed * 2;
 const WORLD_DAY_MS = 12 * 60 * 1000;                     // same shared day as the client's day/night cycle
 const WORLD_HEAD_LABEL = { east: 'Eastbound ➜', west: '⬅ Westbound', north: '⬆ Northbound', south: '⬇ Southbound' };
 function worldTzLabel(tz) { return tz === 0 ? 'CT' : 'CT' + (tz > 0 ? '+' : '') + tz; }
-function worldLocalClockAt(A, t) { const c = W_CITIES.find(q => q.id === (A.city || A)), h = ((6 + (t % WORLD_DAY_MS) / WORLD_DAY_MS * 24 + (c ? c.tz : 0)) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
-function worldLocalClock(tz) { const h = ((6 + (Date.now() % WORLD_DAY_MS) / WORLD_DAY_MS * 24 + tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
+function worldLocalClockAt(A, t) { const c = W_CITIES.find(q => q.id === (A.city || A)), h = ((W_CLOCK_BASE + (t % WORLD_DAY_MS) / WORLD_DAY_MS * 24 + (c ? c.tz : 0)) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
+function worldLocalClock(tz) { const h = ((W_CLOCK_BASE + (Date.now() % WORLD_DAY_MS) / WORLD_DAY_MS * 24 + tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
 // ---- airlines -------------------------------------------------------------------------------------------------------
 // Four flag carriers fly from their region's hub to the other hubs (wide-bodies on the long trunks) and out to every town
 // in their region (turboprops to the small ones). Prairie Link flies turboprops between small towns and their nearest
@@ -7473,7 +7665,7 @@ function worldFarmHarvest(owner, e) {
 function worldItemPrice(it, city) { return Math.max(1, Math.round(it.price * (city ? city.priceMul : 1))); }
 const WORLD_PU_NAMES = { fov: '🔭 wider view', forceField: '🛡 shield', reload: '⚡ faster reload', damage: '💥 +50% damage', healthRegen: '❤ health regen', bulletSpeed: '🎯 faster shots', movementSpeed: '+50% speed' };
 const W_FOOD_SHOPS = new Set(['cafe', 'bakery', 'noodle', 'grocery', 'general', 'sushi', 'pizza', 'burger', 'tacos', 'bubbletea', 'icecream', 'donut', 'deli', 'candy', 'food', 'farm']);
-function worldLocalHour(tz) { return ((6 + (Date.now() % WORLD_DAY_MS) / WORLD_DAY_MS * 24 + tz) % 24 + 24) % 24; }
+function worldLocalHour(tz) { return ((W_CLOCK_BASE + (Date.now() % WORLD_DAY_MS) / WORLD_DAY_MS * 24 + tz) % 24 + 24) % 24; }
 // Opening hours follow the local culture: Central never sleeps, the Sunward Coast closes for siesta, farm towns shut early.
 function worldShopClosed(city, where) {
     const cu = city && W_CULTURES[city.culture]; if (!cu || where === 'airport' || where === 'casino') return null;
@@ -9063,6 +9255,7 @@ function checkHeapLimit() {
 async function serverStart() {
     const t0 = Date.now();
     checkHeapLimit();
+    await waitForHub();
     await DB.op('seedAchievements', ACHIEVEMENTS);
     await loadGameConfig();
     await loadIcons();
@@ -9073,8 +9266,22 @@ async function serverStart() {
     console.log(`[Startup] Database and world ready in ${Date.now() - t0} ms.`);
     if (DEPLOY.discordBot) discordLogin(); else console.log('[Discord] bot not started (local mode – set LOCAL_DISCORD_BOT=true to run it here too)');
     server.listen(DEPLOY.port, DEPLOY.host, () => {
-        console.log(`server is live – ${DEPLOY.target} mode on ${DEPLOY.host}:${DEPLOY.port} (${DEPLOY.baseUrl})`);
+        console.log(`server is live – ${DEPLOY.target} mode on ${DEPLOY.host}:${DEPLOY.port} (${REGION.isHub ? DEPLOY.baseUrl : REGION.publicUrl}) – region ${REGION.name}${REGION.isHub ? ' [hub]' : ''}`);
+        regionHeartbeat();
     });
+    // Shared data that other regions can change: IP bans, and the accounts of players who are online here (coins
+    // earned or spent in another region, an admin's edit). Local changes made while the read was on its way are kept.
+    setInterval(async () => {
+        try { const rows = await DB.all('SELECT ip_hash FROM banned_ips_v2'); bannedIps.clear(); for (const r of rows) bannedIps.add(r.ip_hash); } catch (e) { }
+        const ids = [...Users.map.keys()]; if (!ids.length) return;
+        const before = new Map(ids.map(id => [id, (Users.map.get(id) || {}).coins || 0]));
+        try {
+            for (let i = 0; i < ids.length; i += 200) {
+                const part = ids.slice(i, i + 200), rows = await DB.all(`SELECT * FROM users WHERE id IN (${part.map(() => '?').join(',')})`, ...part);
+                for (const row of rows) { const r = Users.map.get(row.id); if (!r) continue; const localDelta = (r.coins || 0) - before.get(row.id); Object.assign(r, row); r.coins = (row.coins || 0) + localDelta; }
+            }
+        } catch (e) { }
+    }, REGION.isHub ? 60000 : 20000);
 }
 serverStart().catch(err => { console.error('[Startup] failed:', err); process.exit(1); });
 
@@ -9082,7 +9289,7 @@ serverStart().catch(err => { console.error('[Startup] failed:', err); process.ex
 // pending write before exiting.
 async function serverShutdown(sig) {
     if (shuttingDown) return; shuttingDown = true;
-    console.log(`[Shutdown] ${sig}: saving and flushing the database…`);
+    console.log(`[Shutdown] ${sig}: saving and flushing the database${REGION.isHub ? '' : ' (to the hub)'}…`);
     try { for (const c of [...worldClients]) { try { worldSave(c); } catch (e) { } } await Promise.race([DB.barrier(), new Promise(r => setTimeout(r, 8000))]); }
     catch (err) { console.error('[Shutdown]', err.message); }
     process.exit(0);
