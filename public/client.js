@@ -1631,22 +1631,43 @@ function populateModes() {
 
 }
 
-// The visible mode picker: one SVG button per mode. The hidden <select> stays the source of truth (every other piece of
-// code reads it), a click just sets it and fires its normal "change" event.
+// The visible mode picker: a dropdown whose options carry the SVG mode icons (a native <select> can't show images).
+// The hidden <select> stays the source of truth (every other piece of code reads it); picking an option just sets it
+// and fires its normal "change" event.
 function renderModePick() {
     const sel = document.getElementById('gameModeInput'), box = document.getElementById('mode-pick'); if (!sel || !box) return;
     const opts = [...sel.options].filter(o => !o.disabled), key = opts.map(o => o.value).join(',');
+    const label = v => MODE_LABELS[v] || (opts.find(o => o.value === v) || {}).textContent || v;
+    const item = v => ico(MODE_ICONS[v] || 'mode_ffa') + '<span></span>';
     if (box.dataset.key !== key) {
         box.dataset.key = key; box.innerHTML = '';
+        const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mdd-btn';
+        btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-label', 'Game mode');
+        const list = document.createElement('div'); list.className = 'mdd-list'; list.setAttribute('role', 'listbox');
         for (const o of opts) {
-            const b = document.createElement('button'); b.type = 'button'; b.dataset.mode = o.value; b.setAttribute('role', 'radio');
-            b.innerHTML = ico(MODE_ICONS[o.value] || 'mode_ffa') + '<span></span>'; b.querySelector('span').textContent = MODE_LABELS[o.value] || o.textContent;
-            b.onclick = () => { if (sel.value === o.value) return; sel.value = o.value; sel.dispatchEvent(new Event('change')); renderModePick(); };
-            box.appendChild(b);
+            const b = document.createElement('button'); b.type = 'button'; b.className = 'mdd-opt'; b.dataset.mode = o.value; b.setAttribute('role', 'option');
+            b.innerHTML = item(o.value); b.querySelector('span').textContent = label(o.value);
+            b.onclick = () => { modePickOpen(false); if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event('change')); } renderModePick(); btn.focus(); };
+            list.appendChild(b);
         }
+        btn.onclick = () => modePickOpen(!box.classList.contains('open'));
+        btn.onkeydown = e => {                                   // arrow keys step through the modes, like a real <select>
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; e.preventDefault();
+            const i = opts.findIndex(o => o.value === sel.value), n = opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length];
+            if (n) { sel.value = n.value; sel.dispatchEvent(new Event('change')); renderModePick(); }
+        };
+        box.append(btn, list);
     }
-    for (const b of box.children) { const on = b.dataset.mode === sel.value; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+    const btn = box.querySelector('.mdd-btn'), v = sel.value;
+    if (btn.dataset.v !== v) { btn.dataset.v = v; btn.innerHTML = item(v); btn.querySelector('span').textContent = label(v); }
+    for (const b of box.querySelectorAll('.mdd-opt')) { const on = b.dataset.mode === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
 }
+function modePickOpen(open) {
+    const box = document.getElementById('mode-pick'); if (!box) return;
+    box.classList.toggle('open', open); const btn = box.querySelector('.mdd-btn'); if (btn) btn.setAttribute('aria-expanded', open);
+}
+document.addEventListener('mousedown', e => { const box = document.getElementById('mode-pick'); if (box && box.classList.contains('open') && !box.contains(e.target)) modePickOpen(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') modePickOpen(false); });
 
 
 
