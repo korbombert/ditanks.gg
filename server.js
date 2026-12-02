@@ -28,6 +28,7 @@ function runDbWorker(cfg) {
             CREATE TABLE IF NOT EXISTS changelogs (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, description TEXT, markdown TEXT, date INTEGER, sort_order INTEGER);
             CREATE TABLE IF NOT EXISTS achievements_v2 (id TEXT PRIMARY KEY, name TEXT, description TEXT, badge TEXT);
             CREATE TABLE IF NOT EXISTS lobby_configs (room_id TEXT PRIMARY KEY, config TEXT);
+            CREATE TABLE IF NOT EXISTS ui_icons (name TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER, updated_by TEXT);
             CREATE TABLE IF NOT EXISTS user_achievements_v2 (user_id TEXT, achievement_id TEXT, unlocked_at INTEGER, PRIMARY KEY (user_id, achievement_id));
             CREATE TABLE IF NOT EXISTS leaderboard_scores (id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL, score INTEGER NOT NULL, tank TEXT, pos_x REAL, pos_y REAL,
                 scorer_name TEXT, scorer_is_bot INTEGER DEFAULT 0, scorer_account_id TEXT, scorer_account_name TEXT,
@@ -200,17 +201,49 @@ const { Client, GatewayIntentBits, EmbedBuilder } = require('discord.js');
 // ===================== SERVER CONFIG =====================
 const ServerState = { "gateway": true, "game": true };
 const { game: isGame, gateway: isGateway } = ServerState;
-const PORT = process.env.PORT || 8080;
-const PUBLIC_URL = process.env.RAILWAY_STATIC_URL || `localhost:${PORT}`;
+// ===================== DEPLOY TARGET: local or Railway =====================
+// The one switch for running the same code on your own machine or on Railway. Set DEPLOY_TARGET in .env (or in
+// Railway's Variables) to 'local' or 'railway', or change DEPLOY_TARGET_DEFAULT below. 'auto' picks Railway when
+// Railway's own variables are present (RAILWAY_ENVIRONMENT / RAILWAY_PROJECT_ID), otherwise local.
+const DEPLOY_TARGET_DEFAULT = 'auto';
+const DEPLOY_TARGET = (() => {
+    const v = String(process.env.DEPLOY_TARGET || DEPLOY_TARGET_DEFAULT).toLowerCase().trim();
+    if (v === 'local' || v === 'railway') return v;
+    return (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_PROJECT_ID) ? 'railway' : 'local';
+})();
+const IS_RAILWAY = DEPLOY_TARGET === 'railway';
+const DEPLOY = {
+    target: DEPLOY_TARGET,
+    // Port: GAME_PORT always wins. On Railway the app listens on the PORT Railway gives it (falling back to 8000, which
+    // is what the game always used – if your Railway domain points at port 8000, either keep GAME_PORT=8000 or let the
+    // domain follow PORT). Locally it's 8000 unless GAME_PORT says otherwise.
+    port: Number(process.env.GAME_PORT) || (IS_RAILWAY ? Number(process.env.PORT) || 8000 : 8000),
+    host: process.env.GAME_HOST || '0.0.0.0',
+    // The public address, used for OAuth redirects. Railway: BASE_URL, else https://<RAILWAY_PUBLIC_DOMAIN>, else the
+    // old hard-coded domain. Local: LOCAL_BASE_URL, else http://localhost:<port>.
+    get baseUrl() {
+        if (IS_RAILWAY) return (process.env.BASE_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'https://ditanks.up.railway.app')).replace(/\/+$/, '');
+        return (process.env.LOCAL_BASE_URL || `http://localhost:${this.port}`).replace(/\/+$/, '');
+    },
+    // Railway sits behind its proxy, so the player's IP is the first X-Forwarded-For entry. Locally that header could be
+    // made up by anyone (ban dodging), so the socket address is used.
+    trustProxy: IS_RAILWAY,
+    // Where game.db lives: next to server.js (as before), or DB_DIR – e.g. a Railway volume's mount path.
+    dbDir: process.env.DB_DIR || __dirname,
+    // The Discord bot (slash commands, leaderboard post, 12-hour backups) runs on Railway only by default, so a local
+    // copy using the same token doesn't answer every command twice. LOCAL_DISCORD_BOT=true turns it on locally.
+    // Staff roles are read over Discord's REST API with the bot token either way, so they work locally too.
+    discordBot: IS_RAILWAY ? process.env.DISCORD_BOT !== 'false' : process.env.LOCAL_DISCORD_BOT === 'true'
+};
+const PORT = DEPLOY.port;
+const PUBLIC_URL = DEPLOY.baseUrl.replace(/^https?:\/\//, '');
 // ===================== DATABASE =====================
 // All SQLite work runs on one worker thread (runDbWorker, top of this file), which owns the only connection, so the
 // game loop never waits on the disk. The game thread sends queries and gets promises back (DB.get / all / run / tx / op)
 // or posts writes it doesn't need to wait for (DB.w / DB.wop). The worker handles messages strictly in order, so a read
 // always sees every write sent before it. What the game needs synchronously – accounts of connected players, IP bans,
 // house ownership, company levels – lives in memory and is written through.
-const dbPath = process.env.RAILWAY_VOLUME_MOUNT_PATH 
-    ? path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH, 'game.db') 
-    : 'game.db';
+const dbPath = path.join(DEPLOY.dbDir, 'game.db');
 console.log(`[Database] Mounted at: ${dbPath} (worker thread)`);
 let dbWorker = null, dbSeq = 0, shuttingDown = false;
 const dbWait = new Map();
@@ -302,8 +335,44 @@ const TANK_FOV = { 'Sniper': 1.15, 'Overseer': 1.15, 'Overlord': 1.15, 'Manager'
 const SCOPE_DIST = 540;
 // ---- spawn shield (FFA) ----
 // Bots: frozen (no steering, no shooting) and unhurtable for 5 s – they can still be pushed around.
-// Players: unhurtable for 15 s, or until they press a movement key, shoot or aim (whichever comes first).
+// Players: unhurtable for 15 s, or until they move or shoot (aiming and upgrading don't count).
 const BOT_SPAWN_SHIELD_MS = 5000, PLAYER_SPAWN_SHIELD_MS = 15000;
+// ---- bot upgrades ----
+// From the moment they spawn (also while frozen), bots make one upgrade every 0.7–1.5 s: the next tank in the tree if
+// their level allows one, otherwise one stat point following the build for their tank class (33 points, diep-style).
+// Stat order: regen, max health, body damage, bullet speed, bullet penetration, bullet damage, reload, movement speed.
+const BOT_BUILDS = {
+    bullet:    [0, 2, 3, 7, 7, 7, 7, 0],   // Twin / Machine Gun / Flank lines
+    sniper:    [0, 0, 0, 7, 7, 7, 7, 5],   // Sniper, Assassin, Ranger, Hunter, Predator
+    drone:     [0, 3, 0, 7, 7, 7, 2, 7],   // Overseer and its drone tanks
+    destroyer: [2, 5, 0, 4, 7, 7, 7, 1],   // Destroyer, Hybrid, Annihilator
+    rammer:    [5, 7, 7, 0, 0, 0, 7, 7]    // Tri-angle, Booster, Fighter
+};
+const BOT_BUILD_OF = {
+    'Sniper': 'sniper', 'Assassin': 'sniper', 'Ranger': 'sniper', 'Hunter': 'sniper', 'Predator': 'sniper',
+    'Overseer': 'drone', 'Overlord': 'drone', 'Necromancer': 'drone', 'Manager': 'drone',
+    'Destroyer': 'destroyer', 'Hybrid': 'destroyer', 'Annihilator': 'destroyer',
+    'Tri-angle': 'rammer', 'Booster': 'rammer', 'Fighter': 'rammer'
+};
+const botUpgradeGap = () => 700 + Math.random() * 800;
+function botUpgradeStep(bot) {
+    const opts = (UPGRADE_TREE[bot.tankType] || []).filter(t => bot.level >= TANK_LEVEL[t]);
+    if (opts.length) {
+        bot.tankType = opts[Math.floor(Math.random() * opts.length)];
+        bot.barrelTimers = [];
+        if (bot.room) bot.room.drones = bot.room.drones.filter(d => d.owner !== bot);
+        bot.activeDrones = 0;
+        return true;
+    }
+    if (bot.statPoints > 0 && statsSpent(bot) < MAX_STAT_POINTS) {
+        const goal = BOT_BUILDS[BOT_BUILD_OF[bot.tankType] || 'bullet'];
+        let best = -1, gap = 0;
+        for (let i = 0; i < 8; i++) { const d = goal[i] - bot.stats[i]; if (d > gap && bot.stats[i] < 7) { gap = d; best = i; } }
+        if (best < 0) { const free = []; for (let i = 0; i < 8; i++) if (bot.stats[i] < 7) free.push(i); if (free.length) best = free[Math.floor(Math.random() * free.length)]; }
+        if (best >= 0) { bot.stats[best]++; bot.statPoints--; return true; }
+    }
+    return false;
+}
 function isShielded(e) { return !!(e && e.shieldUntil && e.shieldUntil > Date.now()); }
 function dropShield(e) { if (e && e.shieldUntil) { e.shieldUntil = 0; e.shieldAim = null; } }
 // For the first SHIELD_GRACE_MS after spawning, input can't drop the shield: packets sent just before the client
@@ -639,29 +708,307 @@ async function loadLobbyConfig(roomId) {
 // ===================== EXPRESS SETUP =====================
 
 const app = express();
+if (DEPLOY.trustProxy) app.set('trust proxy', true);          // Railway sits behind a proxy: req.ip / req.protocol come from X-Forwarded-*
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
 
 // ===================== MIDDLEWARE ========================
 
-const requireAdmin = ah(async (req, res, next) => {
+// ===================== STAFF ROLES (Discord) ========================
+// Staff titles come from the player's roles in the Discord server. Role IDs can be overridden with env vars.
+// NOTE: developer and tester were given the same ID – set ROLE_TESTER_ID once the real tester role exists.
+const STAFF_ROLE_IDS = {
+    owner: process.env.ROLE_OWNER_ID || '1469399275258511600',
+    developer: process.env.ROLE_DEVELOPER_ID || '1469400287956435110',
+    tester: process.env.ROLE_TESTER_ID || '1469400287956435110',
+};
+const STAFF_ORDER = ['owner', 'developer', 'tester'];          // highest first – a member gets the highest title they hold
+const STAFF_PERMS = {
+    owner: ['*'],
+    developer: ['view', 'players.test', 'players.mod', 'economy', 'accounts.view', 'accounts.edit', 'world.edit', 'servers', 'announce', 'icons'],
+    tester: ['view', 'players.test', 'accounts.view'],
+};
+// what every permission unlocks (sent to the admin panel so it can explain greyed-out tools)
+const PERM_INFO = {
+    'view': 'See the dashboard, live players, world, rooms and activity log',
+    'players.test': 'Heal, teleport, set level/score, give session cash & world tanks',
+    'players.mod': 'Kick, ban, unban and rename players',
+    'economy': 'Give or take real bank coins',
+    'accounts.view': 'Browse and inspect accounts',
+    'accounts.edit': 'Edit account names, colours and world data',
+    'accounts.danger': 'Reset, delete and log out accounts',
+    'world.edit': 'Regenerate the world, edit companies',
+    'servers': 'Create, restart and configure rooms',
+    'announce': 'Broadcasts and changelogs',
+    'icons': 'Upload and replace game icons',
+    'settings': 'Game config, maintenance, kick-all, downtime',
+};
+const staffCan = (role, perm) => !!role && !!STAFF_PERMS[role] && (STAFF_PERMS[role].includes('*') || STAFF_PERMS[role].includes(perm));
+const staffPermList = role => !role ? [] : STAFF_PERMS[role].includes('*') ? Object.keys(PERM_INFO) : STAFF_PERMS[role].slice();
+
+const staffCache = new Map();           // dbId -> { role, at }
+const STAFF_TTL = 5 * 60 * 1000, STAFF_ERR_TTL = 60 * 1000;
+let staffGuildId = process.env.DISCORD_GUILD_ID || null, staffGuildLookup = null;
+async function discordApi(p) {
+    const r = await fetch('https://discord.com/api/v10' + p, { headers: { Authorization: 'Bot ' + process.env.DISCORD_BOT_TOKEN } });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('discord ' + r.status);
+    return r.json();
+}
+async function staffGuild() {
+    if (staffGuildId) return staffGuildId;
+    if (!staffGuildLookup) staffGuildLookup = discordApi('/channels/' + BACKUP_CHANNEL_ID)
+        .then(ch => (staffGuildId = ch && ch.guild_id) || null).finally(() => { staffGuildLookup = null; });
+    return staffGuildLookup;
+}
+// Manual titles, e.g. for localhost without the Discord bot: STAFF_OVERRIDES="discord_123=developer,SomeName=tester"
+const STAFF_OVERRIDES = new Map(String(process.env.STAFF_OVERRIDES || '').split(',').map(x => x.split('=').map(y => y.trim())).filter(([k, v]) => k && STAFF_PERMS[v]));
+// sync: whatever is known right now (used in hot paths like the maintenance gate)
+function staffRoleCached(dbId, username) {
+    if (process.env.ADMIN_USERNAME && username === process.env.ADMIN_USERNAME) return 'owner';
+    const o = STAFF_OVERRIDES.get(dbId) || STAFF_OVERRIDES.get(username); if (o) return o;
+    const e = dbId && staffCache.get(dbId);
+    return e ? e.role : null;
+}
+// async: refreshes from Discord when the cached value is stale
+async function staffRole(dbId, username, force) {
+    if (process.env.ADMIN_USERNAME && username === process.env.ADMIN_USERNAME) return 'owner';
+    const o = STAFF_OVERRIDES.get(dbId) || STAFF_OVERRIDES.get(username); if (o) return o;
+    if (!dbId) return null;
+    const e = staffCache.get(dbId);
+    if (e && !force && Date.now() - e.at < (e.err ? STAFF_ERR_TTL : STAFF_TTL)) return e.role;
+    if (!String(dbId).startsWith('discord_') || !process.env.DISCORD_BOT_TOKEN) return e ? e.role : null;
+    try {
+        const g = await staffGuild();
+        if (!g) throw new Error('no guild');
+        const m = await discordApi(`/guilds/${g}/members/${String(dbId).slice(8)}`);
+        const roles = new Set((m && m.roles) || []);
+        const role = STAFF_ORDER.find(r => roles.has(STAFF_ROLE_IDS[r])) || null;
+        staffCache.set(dbId, { role, at: Date.now() });
+        return role;
+    } catch (err) {
+        const role = e ? e.role : null;                 // keep the last known title on a Discord hiccup
+        staffCache.set(dbId, { role, at: Date.now(), err: true });
+        return role;
+    }
+}
+
+function tokenFrom(req) {
     let token = req.headers.authorization?.split(' ')[1] || req.query.token;
-    if (!token && req.headers.cookie) {
-        const match = req.headers.cookie.match(/sessionToken=([^;]+)/);
-        if (match) token = match[1];
-    }
-    
-    if (!token) {
-        return res.status(401).sendFile(path.join(__dirname, 'public', '401.html'));
-    }
-    
-    const user = await DB.get("SELECT username FROM users WHERE session_token = ?", token);
-    if (!user || user.username !== process.env.ADMIN_USERNAME) {
-        return res.status(403).sendFile(path.join(__dirname, 'public', '403.html'));
-    }
-    req.adminName = user.username;
+    if (!token && req.headers.cookie) { const m = req.headers.cookie.match(/sessionToken=([^;]+)/); if (m) token = m[1]; }
+    return token;
+}
+const requirePerm = (perm, json = true) => ah(async (req, res, next) => {
+    const token = tokenFrom(req);
+    const deny = (code, msg) => json ? res.status(code).json({ error: msg }) : res.status(code).sendFile(path.join(__dirname, 'public', code + '.html'));
+    if (!token) return deny(401, 'Not logged in.');
+    const user = await DB.get("SELECT id, username FROM users WHERE session_token = ?", token);
+    if (!user) return deny(401, 'Session expired.');
+    const role = await staffRole(user.id, user.username);
+    if (!role) return deny(403, 'Staff only.');
+    if (perm && !staffCan(role, perm)) return deny(403, `Your role (${role}) can't do that.`);
+    req.adminName = user.username; req.staffRole = role; req.staffId = user.id;
     next();
 });
+const requireAdmin = requirePerm('view');
+
+// ===================== GAME ICONS ========================
+// Every icon in the menus and HUD is a built-in SVG. Developers can replace any of them from the admin panel;
+// replacements live in the ui_icons table (so they ride along in the Discord DB backups and survive a redeploy).
+// Format: name: [group, label, svg body (24×24 viewBox) | '=other' to reuse another icon's default]
+const ICON_STROKE = 'stroke="#2a2a2a" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"';
+const DEFAULT_ICONS = {
+    // ---- general UI
+    coin: ['UI', 'Coins', '<circle cx="12" cy="12" r="9" fill="#f5c542"/><circle cx="12" cy="12" r="5.5" fill="#f9d86b" stroke="#c99a2e"/><path d="M12 9.2v5.6" stroke="#c99a2e" stroke-width="2"/>'],
+    cash: ['UI', 'Cash', '<rect x="2.5" y="6" width="19" height="12" rx="2" fill="#5fbf6a"/><circle cx="12" cy="12" r="3" fill="#3d8f47" stroke="none"/><path d="M5.5 9v6M18.5 9v6" stroke="#3d8f47"/>'],
+    score: ['UI', 'Score', '<path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z" fill="#ffd23d"/>'],
+    job: ['UI', 'Job', '<path d="M9 8V6a1.2 1.2 0 0 1 1.2-1.2h3.6A1.2 1.2 0 0 1 15 6v2" fill="none"/><rect x="3" y="8" width="18" height="12" rx="2" fill="#b77b45"/><path d="M3 13h18" /><rect x="10.5" y="11.5" width="3" height="3" rx=".6" fill="#f5c542"/>'],
+    car: ['UI', 'Car', '<path d="M3 15.5v-3.2l2-4.6A2 2 0 0 1 6.8 6.5h10.4a2 2 0 0 1 1.8 1.2l2 4.6v3.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="#e74c3c"/><path d="M6.6 11.5l1.2-3h8.4l1.2 3z" fill="#bfe3ff"/><circle cx="7.5" cy="16.8" r="2.1" fill="#333"/><circle cx="16.5" cy="16.8" r="2.1" fill="#333"/>'],
+    taxi: ['UI', 'Taxi', '<rect x="9.5" y="2.8" width="5" height="3" rx=".8" fill="#2a2a2a"/><path d="M3 15.5v-3.2l2-4.6A2 2 0 0 1 6.8 6.5h10.4a2 2 0 0 1 1.8 1.2l2 4.6v3.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="#f2c014"/><path d="M6.6 11.5l1.2-3h8.4l1.2 3z" fill="#bfe3ff"/><path d="M5 13.6h14" stroke-dasharray="1.6 1.6"/><circle cx="7.5" cy="16.8" r="2.1" fill="#333"/><circle cx="16.5" cy="16.8" r="2.1" fill="#333"/>'],
+    gift: ['UI', 'Souvenirs', '<rect x="4" y="10.5" width="16" height="10" rx="1" fill="#e74c8c"/><rect x="3" y="7" width="18" height="4" rx="1" fill="#ff6fa8"/><path d="M12 7v13.5" stroke="#ffd23d" stroke-width="2.4"/><path d="M12 7c-1.5-3-5-3.4-5-1.4S10 7 12 7c2 0 5 .6 5-1.4S13.5 4 12 7z" fill="#ffd23d"/>'],
+    hotel: ['UI', 'Hotel', '<rect x="5" y="3" width="14" height="18" rx="1" fill="#8e6cd8"/><g fill="#ffe9a8" stroke="none"><rect x="7.5" y="5.5" width="2.5" height="2.5"/><rect x="14" y="5.5" width="2.5" height="2.5"/><rect x="7.5" y="10" width="2.5" height="2.5"/><rect x="14" y="10" width="2.5" height="2.5"/></g><rect x="10" y="15" width="4" height="6" fill="#5b3fa6"/>'],
+    map: ['UI', 'Map', '<path d="M3 6.5l6-2.3 6 2.3 6-2.3v13.3l-6 2.3-6-2.3-6 2.3z" fill="#7ed6a5"/><path d="M9 4.2v13.3M15 6.5v13.3"/><path d="M5 11c2 1 3-1 5 0s3 2 6 0" stroke="#3a9b67" fill="none"/>'],
+    help: ['UI', 'Help', '<circle cx="12" cy="12" r="9.5" fill="#4aa3ff"/><path d="M9.3 9.4a2.8 2.8 0 1 1 4.3 2.4c-1 .6-1.6 1.2-1.6 2.4" stroke="#fff" stroke-width="2.2" fill="none"/><circle cx="12" cy="17.4" r="1.3" fill="#fff" stroke="none"/>'],
+    garage: ['UI', 'Garage', '<path d="M2.5 10.5L12 4l9.5 6.5V20.5h-19z" fill="#8d99a6"/><rect x="6" y="12" width="12" height="8.5" fill="#5b6670"/><path d="M6 14.8h12M6 17.6h12" stroke="#8d99a6"/>'],
+    phone: ['UI', 'Phone', '<rect x="6.5" y="2.5" width="11" height="19" rx="2.2" fill="#34495e"/><rect x="8.2" y="5" width="7.6" height="12.5" rx=".6" fill="#7fd3ff" stroke="none"/><circle cx="12" cy="19.3" r=".9" fill="#ddd" stroke="none"/>'],
+    home: ['UI', 'Home', '<path d="M5.5 10.5V20h13v-9.5" fill="#f0a04b"/><path d="M2.5 11.5L12 4l9.5 7.5" fill="none" stroke-width="2"/><rect x="10" y="14" width="4" height="6" fill="#a8622a"/>'],
+    atm: ['UI', 'ATM', '<rect x="4" y="3" width="16" height="18" rx="2" fill="#3f7fd9"/><rect x="6.5" y="5.5" width="11" height="6" rx="1" fill="#bfe3ff"/><path d="M8 15h8" stroke-width="2.2"/><path d="M9 18h6" stroke="#fff"/>'],
+    bank: ['UI', 'Bank', '<path d="M2.5 9L12 3.5 21.5 9z" fill="#d9c27a"/><rect x="3" y="18" width="18" height="3" fill="#d9c27a"/><g fill="#efe3b6"><rect x="5" y="10" width="2.6" height="7.5"/><rect x="9.2" y="10" width="2.6" height="7.5"/><rect x="13.4" y="10" width="2.6" height="7.5"/><rect x="17.6" y="10" width="2.6" height="7.5"/></g>'],
+    dealer: ['UI', 'Car dealer', '<path d="M3 15.5v-3.2l2-4.6A2 2 0 0 1 6.8 6.5h10.4a2 2 0 0 1 1.8 1.2l2 4.6v3.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="#3498db"/><path d="M6.6 11.5l1.2-3h8.4l1.2 3z" fill="#bfe3ff"/><circle cx="7.5" cy="16.8" r="2.1" fill="#333"/><circle cx="16.5" cy="16.8" r="2.1" fill="#333"/><path d="M15 2.5h5.5v4l-2 2-3.5-3.5z" fill="#ffd23d"/>'],
+    hall: ['UI', 'City hall', '<path d="M3 8.5L12 3l9 5.5z" fill="#c8ced6"/><rect x="3" y="18" width="18" height="3" fill="#c8ced6"/><g fill="#eef1f4"><rect x="5" y="9.5" width="2.4" height="8"/><rect x="10.8" y="9.5" width="2.4" height="8"/><rect x="16.6" y="9.5" width="2.4" height="8"/></g>'],
+    mall: ['UI', 'Mall', '<path d="M5 8h14l-1 13H6z" fill="#ff7eb3"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10" fill="none"/>'],
+    shop: ['UI', 'Grocery', '<path d="M2.5 4h3l2.2 11h11l2-8H6.6" fill="none" stroke-width="1.8"/><path d="M7 7h13.5l-2 8H8.6z" fill="#7ed6a5" stroke="none"/><circle cx="9" cy="19" r="1.7" fill="#333"/><circle cx="17" cy="19" r="1.7" fill="#333"/>'],
+    school: ['UI', 'School', '<path d="M2 9l10-5 10 5-10 5z" fill="#4aa3ff"/><path d="M6 11v5c2 2.4 10 2.4 12 0v-5" fill="#7fc0ff"/><path d="M21 9.5V15" fill="none"/>'],
+    fuel: ['UI', 'Fuel', '<rect x="4" y="3.5" width="10" height="17" rx="1.5" fill="#2ecc71"/><rect x="6" y="6" width="6" height="4.5" rx=".6" fill="#d8ffe6"/><path d="M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 0 3 0V8l-2.5-2.5" fill="none"/><path d="M3 20.5h12"/>'],
+    attraction: ['UI', 'Attraction', '<rect x="3" y="4" width="18" height="16" rx="1.5" fill="#f3e2c0"/><path d="M5.5 17l4.5-6 3.5 4.5 2.5-3 3 4.5z" fill="#4aa37a"/><circle cx="16.5" cy="8" r="1.8" fill="#ffb020"/>'],
+    airport: ['UI', 'Airport', '<path d="M21 15.5v-2l-8-5V3.8a1.5 1.5 0 0 0-3 0v4.7l-8 5v2l8-2.5v5l-2 1.5v1.5l3.5-1 3.5 1V19.5l-2-1.5v-5z" fill="#dfe6ee"/>'],
+    pin: ['UI', 'Pin', '<path d="M12 21.5s-6.5-6.4-6.5-11.3a6.5 6.5 0 1 1 13 0c0 4.9-6.5 11.3-6.5 11.3z" fill="#e74c3c"/><circle cx="12" cy="10" r="2.3" fill="#fff"/>'],
+    globe: ['UI', 'Globe', '<circle cx="12" cy="12" r="9.5" fill="#4aa3ff"/><path d="M6 7.5c2 .3 3 1.8 2.4 3.4-.5 1.4 1 2.4.6 4.2-.3 1.4-1.4 2.4-1 4M14 3.2c-.6 1.6.6 2.6 2 2.8 1.8.3 1.6 2.4 3.4 3M13.5 14c1.2-.6 3 .2 3.4 1.6.3 1.2-.6 2.6.3 3.6" fill="none" stroke="#5ecb7a" stroke-width="2"/><circle cx="12" cy="12" r="9.5" fill="none"/>'],
+    navigate: ['UI', 'Navigate', '<circle cx="12" cy="12" r="9.5" fill="#fff"/><path d="M12 4.5l2.6 7.5H9.4z" fill="#e74c3c"/><path d="M12 19.5L9.4 12h5.2z" fill="#4aa3ff"/>'],
+    ticket: ['UI', 'Tickets', '<path d="M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4z" fill="#ff9f43"/><path d="M15 6.5v11" stroke-dasharray="1.6 1.6"/>'],
+    shield: ['UI', 'Shield', '<path d="M12 2.5l8 3v6c0 5-3.5 8.8-8 10-4.5-1.2-8-5-8-10v-6z" fill="#4aa3ff"/><path d="M8.5 12l2.5 2.5 4.8-5" stroke="#fff" stroke-width="2.2" fill="none"/>'],
+    lock: ['UI', 'Locked', '<path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" fill="none" stroke-width="2"/><rect x="5" y="10.5" width="14" height="10" rx="2" fill="#f5c542"/><circle cx="12" cy="15" r="1.5" fill="#2a2a2a" stroke="none"/>'],
+    server: ['UI', 'Server', '<rect x="4" y="3.5" width="16" height="7" rx="1.5" fill="#6c7a89"/><rect x="4" y="13.5" width="16" height="7" rx="1.5" fill="#6c7a89"/><g fill="#5fe08a" stroke="none"><circle cx="7.5" cy="7" r="1.2"/><circle cx="7.5" cy="17" r="1.2"/></g><path d="M11 7h6M11 17h6" stroke="#c8ced6"/>'],
+    check: ['UI', 'Done', '<circle cx="12" cy="12" r="9.5" fill="#2ecc71"/><path d="M7.5 12.3l3 3 6-6.3" stroke="#fff" stroke-width="2.4" fill="none"/>'],
+    warning: ['UI', 'Warning', '<path d="M12 3L2.5 20h19z" fill="#ffb020"/><path d="M12 9.5v5" stroke-width="2.2"/><circle cx="12" cy="17.2" r="1.1" fill="#2a2a2a" stroke="none"/>'],
+    info: ['UI', 'Info', '<circle cx="12" cy="12" r="9.5" fill="#4aa3ff"/><path d="M12 11v6" stroke="#fff" stroke-width="2.4"/><circle cx="12" cy="7.6" r="1.4" fill="#fff" stroke="none"/>'],
+    wrench: ['UI', 'Maintenance', '<path d="M14.5 3.5a5 5 0 0 0-4.6 6.9l-6.4 6.4a1.9 1.9 0 0 0 2.7 2.7l6.4-6.4A5 5 0 0 0 20 8.5l-2.8 2.8-3-.6-.6-3L16.4 5a5 5 0 0 0-1.9-1.5z" fill="#9aa4ad"/>'],
+    megaphone: ['UI', 'Announcement', '<path d="M3 10v4h3l9 5V5L6 10z" fill="#ff6b6b"/><path d="M7 14.5l1.4 5h2.6L9.8 15" fill="#ff9b9b"/><path d="M18 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke-width="1.8"/>'],
+    chat: ['UI', 'Message', '<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="#7fc0ff"/><g fill="#2a2a2a" stroke="none"><circle cx="8" cy="11" r="1.2"/><circle cx="12" cy="11" r="1.2"/><circle cx="16" cy="11" r="1.2"/></g>'],
+    party: ['UI', 'Event', '<path d="M3 21l5-13 8 8z" fill="#ffb020"/><path d="M8 8l8 8" /><g stroke="none"><circle cx="15" cy="5" r="1.4" fill="#ff6fa8"/><circle cx="19.5" cy="9" r="1.4" fill="#4aa3ff"/><circle cx="18" cy="4" r="1" fill="#5ecb7a"/></g><path d="M12 7c.5-2 2-3 3.5-3M17 12c1.5-.6 3-.2 4 1" fill="none"/>'],
+    trophy: ['UI', 'Trophy', '<path d="M7 4h10v5a5 5 0 0 1-10 0z" fill="#f5c542"/><path d="M7 5.5H4.5v1.5A3 3 0 0 0 7.5 10M17 5.5h2.5v1.5a3 3 0 0 1-3 3" fill="none"/><path d="M12 14v3.5"/><rect x="8" y="17.5" width="8" height="3" rx=".8" fill="#c99a2e"/>'],
+    settings: ['UI', 'Settings', '<path d="M12 2.8l1.6 2.3 2.7-.7.4 2.8 2.6 1.1-1.1 2.6 1.9 2-2.2 1.7.4 2.8-2.8.2-1.1 2.6-2.4-1.4-2.4 1.4-1.1-2.6-2.8-.2.4-2.8-2.2-1.7 1.9-2L4.7 8.3l2.6-1.1.4-2.8 2.7.7z" fill="#9aa4ad"/><circle cx="12" cy="12" r="3" fill="#5b6670"/>'],
+    palette: ['UI', 'Colours', '<path d="M12 3a9 9 0 0 0 0 18c1.4 0 1.8-1.2 1.2-2.2-.8-1.3 0-2.8 1.6-2.8H17a4 4 0 0 0 4-4c0-5-4-9-9-9z" fill="#f3e2c0"/><g stroke="none"><circle cx="7.5" cy="11" r="1.6" fill="#e74c3c"/><circle cx="10" cy="7" r="1.6" fill="#f5c542"/><circle cx="14.5" cy="7" r="1.6" fill="#2ecc71"/><circle cx="17" cy="11" r="1.6" fill="#4aa3ff"/></g>'],
+    clock: ['UI', 'Clock', '<circle cx="12" cy="12" r="9.5" fill="#fff"/><path d="M12 6.5V12l3.5 2.5" fill="none" stroke-width="2"/>'],
+    flight: ['UI', 'Flights', '=airport'],
+    music: ['UI', 'Music', '<path d="M9 17.5V6l11-2.5v11.5" fill="none" stroke-width="2"/><ellipse cx="6.8" cy="17.5" rx="2.6" ry="2.1" fill="#c56cf0"/><ellipse cx="17.8" cy="15" rx="2.6" ry="2.1" fill="#c56cf0"/>'],
+    movie: ['UI', 'Movies', '<rect x="3" y="7" width="18" height="13" rx="1.5" fill="#34495e"/><path d="M3 7l2.5-3.5h15L18 7" fill="#f5f5f5"/><path d="M8 4l-2.5 3M13 4l-2.5 3M18 4l-2.5 3"/><path d="M10 11v6l5-3z" fill="#fff" stroke="none"/>'],
+    gamepad: ['UI', 'Games', '<path d="M7 7h10a5 5 0 0 1 4.8 6.3l-.8 3a2.5 2.5 0 0 1-4.4.8L14.5 15h-5l-2.1 2.1a2.5 2.5 0 0 1-4.4-.8l-.8-3A5 5 0 0 1 7 7z" fill="#8e6cd8"/><path d="M7.5 10v3.5M5.8 11.8h3.4" stroke="#fff" stroke-width="1.8"/><g fill="#fff" stroke="none"><circle cx="15.5" cy="10.5" r="1.1"/><circle cx="17.8" cy="12.8" r="1.1"/></g>'],
+    dining: ['UI', 'Dining', '<circle cx="12" cy="13" r="7" fill="#fff"/><circle cx="12" cy="13" r="4.2" fill="#f3e2c0"/><path d="M3 3.5v6M1.8 3.5v3.5a1.2 1.2 0 0 0 2.4 0V3.5M3 10v10M21 3.5c-1.5 1-2 3-2 5.5h2v11" fill="none"/>'],
+    home2: ['UI', 'Home (screen)', '=home'],
+    play: ['UI', 'Play', '<circle cx="12" cy="12" r="9.5" fill="#2ecc71"/><path d="M10 8v8l6-4z" fill="#fff" stroke="none"/>'],
+    package: ['UI', 'Courier', '<path d="M3 7.5L12 3l9 4.5v9L12 21l-9-4.5z" fill="#c9965c"/><path d="M3 7.5l9 4.5 9-4.5M12 12v9"/><path d="M7.5 5.2l9 4.6" stroke="#f3e2c0" stroke-width="2"/>'],
+    finish: ['UI', 'Arrive', '<path d="M5 21V3.5" stroke-width="2"/><path d="M5 4h14v9H5z" fill="#fff"/><g fill="#2a2a2a" stroke="none"><rect x="5" y="4" width="3.5" height="3"/><rect x="12" y="4" width="3.5" height="3"/><rect x="8.5" y="7" width="3.5" height="3"/><rect x="15.5" y="7" width="3.5" height="3"/><rect x="5" y="10" width="3.5" height="3"/><rect x="12" y="10" width="3.5" height="3"/></g>'],
+    arrow_left: ['UI', 'Turn left', '<g fill="none"><path d="M20 15v-3a3 3 0 0 0-3-3H6M9.5 4.5L4.5 9l5 4.5" stroke-width="4.6"/><path d="M20 15v-3a3 3 0 0 0-3-3H6M9.5 4.5L4.5 9l5 4.5" stroke="#fff" stroke-width="2.4"/></g>'],
+    arrow_right: ['UI', 'Turn right', '<g fill="none"><path d="M4 15v-3a3 3 0 0 1 3-3h11M14.5 4.5l5 4.5-5 4.5" stroke-width="4.6"/><path d="M4 15v-3a3 3 0 0 1 3-3h11M14.5 4.5l5 4.5-5 4.5" stroke="#fff" stroke-width="2.4"/></g>'],
+    arrow_up: ['UI', 'Straight on', '<g fill="none"><path d="M12 20V5M6.5 10L12 4.5l5.5 5.5" stroke-width="4.6"/><path d="M12 20V5M6.5 10L12 4.5l5.5 5.5" stroke="#fff" stroke-width="2.4"/></g>'],
+    uturn: ['UI', 'U-turn', '<g fill="none"><path d="M17 20V9a4.5 4.5 0 0 0-9 0v6M4 11.5l4 4 4-4" stroke-width="4.6"/><path d="M17 20V9a4.5 4.5 0 0 0-9 0v6M4 11.5l4 4 4-4" stroke="#fff" stroke-width="2.4"/></g>'],
+    tank: ['UI', 'Tank', '<rect x="12" y="9.5" width="10" height="5" fill="#999"/><circle cx="10" cy="12" r="7" fill="#00b2e1"/>'],
+    level: ['UI', 'Level up', '<circle cx="12" cy="12" r="9.5" fill="#5ecb7a"/><path d="M12 17V7.5M7.5 11.5L12 7l4.5 4.5" stroke="#fff" stroke-width="2.4" fill="none"/>'],
+    copy: ['UI', 'Copy link', '<rect x="8" y="3" width="12" height="14" rx="2" fill="#dfe6ee"/><rect x="4" y="7" width="12" height="14" rx="2" fill="#fff"/><path d="M7 12h6M7 15.5h6" stroke="#9aa4ad"/>'],
+    graphics: ['UI', 'Graphics', '<rect x="2.5" y="4" width="19" height="13" rx="1.8" fill="#34495e"/><path d="M4.5 15l4.5-5.5 3.5 4 2.5-2.5 4.5 4z" fill="#5ecb7a" stroke="none"/><circle cx="16.5" cy="8" r="1.6" fill="#ffd23d" stroke="none"/><path d="M8 20.5h8M12 17v3.5"/>'],
+    keyboard: ['UI', 'Controls', '<rect x="1.5" y="6" width="21" height="12.5" rx="2" fill="#dfe6ee"/><g fill="#5b6670" stroke="none"><rect x="4" y="8.5" width="2.2" height="2.2"/><rect x="7.6" y="8.5" width="2.2" height="2.2"/><rect x="11.2" y="8.5" width="2.2" height="2.2"/><rect x="14.8" y="8.5" width="2.2" height="2.2"/><rect x="18" y="8.5" width="2.2" height="2.2"/><rect x="5.5" y="12" width="2.2" height="2.2"/><rect x="16.3" y="12" width="2.2" height="2.2"/><rect x="7" y="15.3" width="10" height="1.8"/></g>'],
+    user: ['UI', 'Player', '<circle cx="12" cy="8" r="4" fill="#7fc0ff"/><path d="M4 20.5a8 8 0 0 1 16 0z" fill="#7fc0ff"/>'],
+    // ---- game modes
+    mode_ffa: ['Modes', 'Free For All', '<g stroke-width="3.8"><path d="M4 4l11 11M20 4L9 15M12.5 17.5l5-5M6.5 12.5l5 5M16 16l4 4M8 16l-4 4"/></g><g stroke="#dfe6ee" stroke-width="1.8"><path d="M4 4l11 11M20 4L9 15"/></g><g stroke="#f5c542" stroke-width="1.8"><path d="M12.5 17.5l5-5M6.5 12.5l5 5"/></g><g stroke="#8a5a2b" stroke-width="1.8"><path d="M16 16l4 4M8 16l-4 4"/></g>'],
+    mode_2tdm: ['Modes', '2 Teams', '<circle cx="7.5" cy="12" r="5" fill="#00b2e1"/><circle cx="16.5" cy="12" r="5" fill="#f14e54"/>'],
+    mode_4tdm: ['Modes', '4 Teams', '<circle cx="7.5" cy="7.5" r="4" fill="#00b2e1"/><circle cx="16.5" cy="7.5" r="4" fill="#f14e54"/><circle cx="7.5" cy="16.5" r="4" fill="#00e16e"/><circle cx="16.5" cy="16.5" r="4" fill="#bf7ff5"/>'],
+    mode_maze: ['Modes', 'Maze', '<rect x="3" y="3" width="18" height="18" rx="1.5" fill="#cdcdcd"/><path d="M3 8h10M8 8v5M11 13h10M13 13v8M6 17h4" stroke-width="2"/><circle cx="17" cy="6" r="1.6" fill="#00b2e1"/>'],
+    mode_sandbox: ['Modes', 'Sandbox', '<path d="M3 15.5L12 11l9 4.5-9 4.5z" fill="#f2d08a"/><path d="M3 15.5V18l9 4.5 9-4.5v-2.5" fill="#d9b25f"/><path d="M15 3.5l4 4-6 6-4-4z" fill="#9aa4ad"/>'],
+    mode_world: ['Modes', 'World Mode', '=globe'],
+    mode_private: ['Modes', 'Private room', '=lock'],
+    // ---- staff titles
+    role_owner: ['Roles', 'Owner', '<path d="M3 8l4.5 4L12 4.5l4.5 7.5L21 8l-2 11H5z" fill="#ffcf3d"/><g fill="#e74c3c" stroke="none"><circle cx="12" cy="14.5" r="1.6"/></g>'],
+    role_developer: ['Roles', 'Developer', '<rect x="2.5" y="3.5" width="19" height="17" rx="3" fill="#5865f2"/><path d="M9 8.5L5.5 12 9 15.5M15 8.5l3.5 3.5-3.5 3.5M13 7.5l-2 9" stroke="#fff" stroke-width="1.8" fill="none"/>'],
+    role_tester: ['Roles', 'Tester', '<path d="M9 3h6M10 3v6l-5.5 9.5A1.6 1.6 0 0 0 5.9 21h12.2a1.6 1.6 0 0 0 1.4-2.5L14 9V3" fill="#e8fff4"/><path d="M7 15h10l2.4 4a1.2 1.2 0 0 1-1 1.8H5.6a1.2 1.2 0 0 1-1-1.8z" fill="#3ddc97" stroke="none"/>'],
+    // ---- tank perks (garage)
+    perk_none: ['Tank perks', 'Starter', '=tank'],
+    perk_pay: ['Tank perks', 'Job pay', '=cash'],
+    perk_score: ['Tank perks', 'Score bonus', '=score'],
+    perk_vision: ['Tank perks', 'View distance', '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="#fff"/><circle cx="12" cy="12" r="3.8" fill="#4aa3ff"/><circle cx="12" cy="12" r="1.6" fill="#2a2a2a" stroke="none"/>'],
+    perk_work: ['Tank perks', 'Work speed', '<path d="M13.5 2L4.5 13.5h6.5l-1 8.5 9-11.5h-6.5z" fill="#ffd23d"/>'],
+    perk_armor: ['Tank perks', 'Max health', '<path d="M12 2.5l8 3v6c0 5-3.5 8.8-8 10-4.5-1.2-8-5-8-10v-6z" fill="#8d99a6"/><path d="M12 6.5v11M7.5 10h9" stroke="#fff" stroke-width="2"/>'],
+    perk_discount: ['Tank perks', 'Discount', '<path d="M3 12.2V4a1 1 0 0 1 1-1h8.2l9 9a1.4 1.4 0 0 1 0 2l-7.2 7.2a1.4 1.4 0 0 1-2 0z" fill="#ff9f43"/><circle cx="7.5" cy="7.5" r="1.7" fill="#fff"/>'],
+    perk_speed: ['Tank perks', 'Foot speed', '<path d="M3 6.5l6 5.5-6 5.5M11 6.5l6 5.5-6 5.5" fill="none" stroke="#4fd1c5" stroke-width="3"/><path d="M3 6.5l6 5.5-6 5.5M11 6.5l6 5.5-6 5.5" fill="none" stroke-width="1"/>'],
+    perk_regen: ['Tank perks', 'Regeneration', '<path d="M12 20.5S3 15 3 9a4.5 4.5 0 0 1 9-1 4.5 4.5 0 0 1 9 1c0 6-9 11.5-9 11.5z" fill="#ff5d73"/><path d="M12 9.5v6M9 12.5h6" stroke="#fff" stroke-width="2.2"/>'],
+    perk_damage: ['Tank perks', 'Damage', '<circle cx="12" cy="12" r="8" fill="#fff"/><circle cx="12" cy="12" r="4.5" fill="#ff6b6b"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5" stroke-width="2"/>'],
+    perk_car: ['Tank perks', 'Car speed', '<path d="M2.5 15v-2.5l3-4.5h8l4 4 3 .8V15a1 1 0 0 1-1 1h-16a1 1 0 0 1-1-1z" fill="#e74c3c"/><circle cx="7" cy="16.5" r="2" fill="#333"/><circle cx="17" cy="16.5" r="2" fill="#333"/><path d="M1 6h5M2.5 9h3" fill="none"/>'],
+    perk_fuel: ['Tank perks', 'Fuel saver', '=fuel'],
+    perk_combo: ['Tank perks', 'Combo', '<path d="M10 2.5l1.8 5.2L17 9.5l-5.2 1.8L10 16.5l-1.8-5.2L3 9.5l5.2-1.8z" fill="#c56cf0"/><path d="M18 13l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" fill="#ffd23d"/>'],
+    perk_insurance: ['Tank perks', 'Insurance', '<path d="M12 3a9 9 0 0 1 9 8.5H3A9 9 0 0 1 12 3z" fill="#4aa3ff"/><path d="M12 11.5v7a2 2 0 0 1-4 0" fill="none" stroke-width="1.8"/>'],
+    // ---- broadcasts
+    bc_announcement: ['Broadcasts', 'Announcement', '=megaphone'],
+    bc_warning: ['Broadcasts', 'Warning', '=warning'],
+    bc_maintenance: ['Broadcasts', 'Maintenance', '=wrench'],
+    bc_motd: ['Broadcasts', 'Message of the day', '=chat'],
+    bc_admin: ['Broadcasts', 'Admin message', '=shield'],
+    bc_event: ['Broadcasts', 'Event', '=party'],
+    // ---- shop items (World Mode)
+    item_food: ['Items', 'Food', '<path d="M3.5 11a8.5 6 0 0 1 17 0z" fill="#e9a23b"/><rect x="3" y="12" width="18" height="2.6" rx="1.2" fill="#5ecb7a"/><path d="M3.5 15.5h17v1A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" fill="#e9a23b"/><path d="M3.5 14.6h17" stroke="#8a4b2a" stroke-width="1.6"/>'],
+    item_drink: ['Items', 'Drink', '<path d="M6 7h12l-1.5 14h-9z" fill="#ff6b6b"/><path d="M5 7h14" stroke-width="2"/><path d="M13 7l2-5h3" fill="none" stroke-width="1.6"/>'],
+    item_sweet: ['Items', 'Dessert', '<circle cx="12" cy="8.5" r="5" fill="#ffb3d1"/><path d="M7.5 10.5L12 21.5l4.5-11z" fill="#e9a23b"/>'],
+    item_med: ['Items', 'Medical', '<rect x="3" y="6.5" width="18" height="13" rx="2" fill="#fff"/><path d="M9 6.5V4.5h6v2"/><path d="M12 9.5v7M8.5 13h7" stroke="#e74c3c" stroke-width="2.6"/>'],
+    item_pill: ['Items', 'Vitamins', '<g transform="rotate(-40 12 12)"><rect x="3" y="8.5" width="18" height="7" rx="3.5" fill="#fff"/><path d="M12 8.5h5.5a3.5 3.5 0 0 1 0 7H12z" fill="#ff9f43"/></g>'],
+    item_gadget: ['Items', 'Gadget', '=phone'],
+    item_wear: ['Items', 'Clothing', '<path d="M8 3l4 2.5L16 3l5 4-2.5 3.5-2-1V21h-9V9.5l-2 1L3 7z" fill="#8d6e63"/>'],
+    item_glasses: ['Items', 'Sunglasses', '<path d="M2 9h20" stroke-width="1.8"/><path d="M3 9h7v3a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM14 9h7v3a3 3 0 0 1-3 3h-1a3 3 0 0 1-3-3z" fill="#2a2a2a"/>'],
+    item_audio: ['Items', 'Headphones', '<path d="M4 15v-3a8 8 0 0 1 16 0v3" fill="none" stroke-width="2"/><rect x="2.5" y="13" width="5" height="7.5" rx="1.8" fill="#4aa3ff"/><rect x="16.5" y="13" width="5" height="7.5" rx="1.8" fill="#4aa3ff"/>'],
+    item_drone: ['Items', 'Drone', '<rect x="8" y="10" width="8" height="5" rx="1.5" fill="#6c7a89"/><path d="M8 11L4 8M16 11l4-3M8 14l-4 3M16 14l4 3"/><g fill="#c8ced6"><ellipse cx="4" cy="7.5" rx="3" ry="1"/><ellipse cx="20" cy="7.5" rx="3" ry="1"/><ellipse cx="4" cy="17.5" rx="3" ry="1"/><ellipse cx="20" cy="17.5" rx="3" ry="1"/></g><circle cx="12" cy="12.5" r="1.3" fill="#4aa3ff" stroke="none"/>'],
+};
+const ICON_MAX_BYTES = 64 * 1024;
+const ICON_MIMES = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
+const iconOverrides = new Map();          // name -> { mime, data (base64), at, by }
+let iconBundle = null;                    // { body, etag } – rebuilt lazily after any change
+const iconWrap = body => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g ${ICON_STROKE}>${body}</g></svg>`;
+// an override wins; otherwise follow '=alias' links (so replacing "globe" also replaces "mode_world" unless that has its own)
+function iconSource(name, depth = 0) {
+    const o = iconOverrides.get(name); if (o) return o;
+    const d = DEFAULT_ICONS[name]; if (!d || depth > 4) return null;
+    if (d[2][0] === '=') return iconSource(d[2].slice(1), depth + 1);
+    return { mime: 'image/svg+xml', svg: iconWrap(d[2]) };
+}
+function iconDataUri(name) {
+    const s = iconSource(name); if (!s) return null;
+    return `data:${s.mime};base64,` + (s.data || Buffer.from(s.svg).toString('base64'));
+}
+function getIconBundle() {
+    if (iconBundle) return iconBundle;
+    const all = {}; for (const n of Object.keys(DEFAULT_ICONS)) all[n] = iconDataUri(n);
+    const json = JSON.stringify(all), etag = 'W/"ic-' + crypto.createHash('md5').update(json).digest('hex').slice(0, 16) + '"';
+    return (iconBundle = { body: `window.GAME_ICONS=${json};window.GAME_ICONS_V=${JSON.stringify(etag.slice(6, 16))};`, etag });
+}
+async function loadIcons() {
+    iconOverrides.clear();
+    try { for (const r of await DB.all('SELECT name, mime, data, updated_at, updated_by FROM ui_icons'))
+        if (DEFAULT_ICONS[r.name] && ICON_MIMES[r.mime]) iconOverrides.set(r.name, { mime: r.mime, data: r.data, at: r.updated_at, by: r.updated_by }); }
+    catch (e) { console.error('[Icons] load failed', e.message); }
+    iconBundle = null;
+    if (iconOverrides.size) console.log(`[Icons] ${iconOverrides.size} custom icon(s) loaded.`);
+}
+// returns an error string, or null when the upload is a safe image
+function iconValidate(mime, buf) {
+    if (!ICON_MIMES[mime]) return 'Use SVG, PNG, WebP, JPEG or GIF.';
+    if (!buf.length) return 'The file is empty.';
+    if (buf.length > ICON_MAX_BYTES) return `Icons can be at most ${ICON_MAX_BYTES / 1024} KB (this one is ${Math.ceil(buf.length / 1024)} KB).`;
+    const magic = { 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/jpeg': [0xff, 0xd8, 0xff], 'image/gif': [0x47, 0x49, 0x46], 'image/webp': [0x52, 0x49, 0x46, 0x46] }[mime];
+    if (magic && !magic.every((b, i) => buf[i] === b)) return "The file content doesn't match its type.";
+    if (mime === 'image/svg+xml') {
+        const t = buf.toString('utf8');
+        if (!/<svg[\s>]/i.test(t)) return 'That is not an SVG file.';
+        if (/<script|<foreignObject|\son\w+\s*=|javascript:|<iframe|<embed|<object|(?:xlink:)?href\s*=\s*["']\s*(?:https?:|\/\/|data:text)/i.test(t)) return 'SVGs may not contain scripts, event handlers or external links.';
+    }
+    return null;
+}
+app.get('/icons.js', (req, res) => {
+    const b = getIconBundle();
+    res.set({ 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-cache', ETag: b.etag });
+    if (req.headers['if-none-match'] === b.etag) return res.status(304).end();
+    res.send(b.body);
+});
+app.get('/icons/:name', (req, res) => {
+    const name = String(req.params.name).replace(/\.(svg|png|webp|jpg|gif)$/, ''), s = iconSource(name);
+    if (!s) return res.status(404).end();
+    res.set({ 'Content-Type': s.mime, 'Cache-Control': 'no-cache', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:", 'X-Content-Type-Options': 'nosniff' });
+    res.send(s.data ? Buffer.from(s.data, 'base64') : s.svg);
+});
+app.get('/api/admin/icons', requireAdmin, (req, res) => {
+    res.json(Object.entries(DEFAULT_ICONS).map(([name, [group, label, body]]) => {
+        const o = iconOverrides.get(name);
+        return { name, group, label, alias: body[0] === '=' ? body.slice(1) : null, custom: !!o, by: o ? o.by : null, at: o ? o.at : null, src: iconDataUri(name) };
+    }));
+});
+app.post('/api/admin/icons/:name', requirePerm('icons'), ah(async (req, res) => {
+    const name = String(req.params.name);
+    if (!DEFAULT_ICONS[name]) return res.status(404).json({ error: 'Unknown icon.' });
+    const m = /^data:([\w/+.-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(String((req.body && req.body.data) || ''));
+    if (!m) return res.status(400).json({ error: 'Send the image as a data URL.' });
+    const mime = m[1].toLowerCase(), buf = Buffer.from(m[2], 'base64'), err = iconValidate(mime, buf);
+    if (err) return res.status(400).json({ error: err });
+    const at = Date.now();
+    await DB.run('INSERT OR REPLACE INTO ui_icons (name, mime, data, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)', name, mime, buf.toString('base64'), at, req.adminName);
+    iconOverrides.set(name, { mime, data: buf.toString('base64'), at, by: req.adminName }); iconBundle = null;
+    audit(req, 'icon:replace', `${name} (${ICON_MIMES[mime]}, ${Math.ceil(buf.length / 1024)} KB)`);
+    res.json({ ok: true, src: iconDataUri(name) });
+}));
+app.delete('/api/admin/icons/:name', requirePerm('icons'), ah(async (req, res) => {
+    const name = String(req.params.name);
+    if (!DEFAULT_ICONS[name]) return res.status(404).json({ error: 'Unknown icon.' });
+    await DB.run('DELETE FROM ui_icons WHERE name = ?', name);
+    iconOverrides.delete(name); iconBundle = null;
+    audit(req, 'icon:reset', name);
+    res.json({ ok: true, src: iconDataUri(name) });
+}));
+
 
 // ===================== ROUTING =====================
 
@@ -679,7 +1026,7 @@ async function handleUserLogin(res, providerId, username, pfp, provider) {
 }
 
 app.get('/auth/google', (req, res) => {
-    const redirectUri = `${process.env.BASE_URL}/auth/google/callback`;
+    const redirectUri = `${DEPLOY.baseUrl}/auth/google/callback`;
     const params = new URLSearchParams({
         client_id: process.env.GOOGLE_CLIENT_ID,
         redirect_uri: redirectUri,
@@ -703,7 +1050,7 @@ app.get('/auth/google/callback', async (req, res) => {
                 client_secret: process.env.GOOGLE_CLIENT_SECRET, 
                 code: code,
                 grant_type: 'authorization_code',
-                redirect_uri: `${process.env.BASE_URL}/auth/google/callback`,
+                redirect_uri: `${DEPLOY.baseUrl}/auth/google/callback`,
             })
         });
         const tokenData = await tokenRes.json();
@@ -724,7 +1071,7 @@ app.get('/auth/google/callback', async (req, res) => {
 });
 
 app.get('/auth/discord', (req, res) => {
-    const url = `https://discord.com/oauth2/authorize?client_id=1487399148566089828&response_type=code&redirect_uri=https%3A%2F%2Fditanks.up.railway.app%2Fauth%2Fdiscord%2Fcallback&scope=identify`;
+    const url = `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(process.env.DISCORD_CLIENT_ID || '1487399148566089828')}&response_type=code&redirect_uri=${encodeURIComponent(DEPLOY.baseUrl + '/auth/discord/callback')}&scope=identify`;
     res.redirect(url);
 });
 
@@ -741,7 +1088,7 @@ app.get('/auth/discord/callback', async (req, res) => {
                 client_secret: process.env.DISCORD_CLIENT_SECRET,
                 code: code,
                 grant_type: 'authorization_code',
-                redirect_uri: `https://ditanks.up.railway.app/auth/discord/callback`
+                redirect_uri: `${DEPLOY.baseUrl}/auth/discord/callback`
             })
         });
 
@@ -773,16 +1120,21 @@ app.get('/auth/discord/callback', async (req, res) => {
 app.get('/api/me', ah(async (req, res) => {
     let token = req.headers.authorization?.split(' ')[1];
     if (!token) return res.status(401).json({ error: "No token" });
-    const user = await DB.get("SELECT username, pfp, coins FROM users WHERE session_token = ?", token);
-    if (user) res.json({ ...user, is_admin: !!process.env.ADMIN_USERNAME && user.username === process.env.ADMIN_USERNAME });
-    else res.status(404).json({ error: "User not found" });
+    const user = await DB.get("SELECT id, username, pfp, coins FROM users WHERE session_token = ?", token);
+    if (!user) return res.status(404).json({ error: "User not found" });
+    const role = await staffRole(user.id, user.username);
+    res.json({ username: user.username, pfp: user.pfp, coins: user.coins, is_admin: !!role, staff: role, perms: staffPermList(role) });
 }));
+app.get('/api/admin/me', requireAdmin, (req, res) => {
+    res.json({ username: req.adminName, role: req.staffRole, perms: staffPermList(req.staffRole), permInfo: PERM_INFO,
+        roles: STAFF_ORDER.map(r => ({ role: r, id: STAFF_ROLE_IDS[r], perms: staffPermList(r) })) });
+});
 
-app.get('/app', requireAdmin, (req, res) => {
+app.get('/app', requirePerm('view', false), (req, res) => {
     res.sendFile(path.join(__dirname, 'admin.html'));
 });
 
-app.get('/app/build/tank', requireAdmin, (req, res) => {
+app.get('/app/build/tank', requirePerm('view', false), (req, res) => {
     res.sendFile(path.join(__dirname, 'tankbuilder.html'));
 });
 
@@ -835,7 +1187,7 @@ app.get('/api/admin/rooms/:roomId', requireAdmin, (req, res) => {
     res.json({ mode: room.mode, players });
 });
 
-app.post('/api/admin/action', requireAdmin, (req, res) => {
+app.post('/api/admin/action', requirePerm('players.mod'), (req, res) => {
     const { action, roomId, playerId, ipHash, reason, newName } = req.body;
     const room = rooms[roomId];
     if (!room) return res.status(404).json({ error: "Room not found" });
@@ -867,7 +1219,7 @@ app.get('/api/admin/bans', requireAdmin, ah(async (req, res) => {
     res.json(await DB.all("SELECT * FROM banned_ips_v2 ORDER BY timestamp DESC"));
 }));
 
-app.post('/api/admin/unban', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/unban', requirePerm('players.mod'), ah(async (req, res) => {
     const { ipHash } = req.body;
     bannedIps.delete(ipHash); audit(req, 'unban', ipHash);
     await DB.run("DELETE FROM banned_ips_v2 WHERE ip_hash = ?", ipHash);
@@ -884,7 +1236,7 @@ app.get('/api/admin/server_instances', requireAdmin, (req, res) => {
     res.json(instances);
 });
 
-app.post('/api/admin/server_instances/create', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/server_instances/create', requirePerm('servers'), ah(async (req, res) => {
     const { id, mode } = req.body;
     if (!id || !mode) return res.status(400).json({ error: "Invalid parameters" });
     if (rooms[id]) return res.status(400).json({ error: "Server already exists" });
@@ -895,7 +1247,7 @@ app.post('/api/admin/server_instances/create', requireAdmin, ah(async (req, res)
     res.json({ success: true });
 }));
 
-app.post('/api/admin/server_instances/action', requireAdmin, (req, res) => {
+app.post('/api/admin/server_instances/action', requirePerm('servers'), (req, res) => {
     const { action, serverIds } = req.body;
     if (!serverIds || !Array.isArray(serverIds)) return res.status(400).json({ error: "Invalid payload" });
     if (serverIds.includes('WORLD')) return res.status(400).json({ error: "The WORLD room is the persistent world – it cannot be stopped, restarted or deleted from here." });
@@ -924,7 +1276,7 @@ app.get('/api/admin/lobbies/:roomId/config', requireAdmin, (req, res) => {
 
     res.json(room.config);
 });
-app.post('/api/admin/lobbies/:roomId/config', requireAdmin, (req, res) => {
+app.post('/api/admin/lobbies/:roomId/config', requirePerm('servers'), (req, res) => {
     const room = rooms[req.params.roomId];
 
     if (!room) {
@@ -976,14 +1328,14 @@ app.get('/api/changelogs', ah(async (req, res) => {
     res.json(await DB.all("SELECT * FROM changelogs ORDER BY sort_order DESC, date DESC"));
 }));
 
-app.post('/api/admin/changelogs', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/changelogs', requirePerm('announce'), ah(async (req, res) => {
     const { title, description, markdown, sort_order } = req.body;
     await DB.run("INSERT INTO changelogs (title, description, markdown, date, sort_order) VALUES (?, ?, ?, ?, ?)", title, description, markdown, Date.now(), sort_order || 0);
     audit(req, 'changelog:post', title);
     res.json({ success: true });
 }));
 
-app.delete('/api/admin/changelogs/:id', requireAdmin, ah(async (req, res) => {
+app.delete('/api/admin/changelogs/:id', requirePerm('announce'), ah(async (req, res) => {
     await DB.run("DELETE FROM changelogs WHERE id = ?", req.params.id);
     audit(req, 'changelog:delete', req.params.id);
     res.json({ success: true });
@@ -1069,7 +1421,7 @@ function audit(req, action, detail) {
 }
 // Every open connection (menu, arena, sandbox, World Mode, interiors) – the old room lists missed menus and interiors.
 const allClients = new Set(); let clientSeq = 0;
-function isAdminClient(c) { const u = c && c.dbId ? Users.get(c.dbId) : null; return !!(u && process.env.ADMIN_USERNAME && u.username === process.env.ADMIN_USERNAME); }
+function isAdminClient(c) { const u = c && c.dbId ? Users.get(c.dbId) : null; return !!(u && staffRoleCached(c.dbId, u.username)); }   // any staff member (maintenance bypass etc.)
 function adminWhere(c) { return c.world ? 'world' : c.room && c.room.isSandbox ? 'sandbox' : c.room ? 'arena' : 'menu'; }
 function adminClientInfo(c) {
     const u = c.dbId ? Users.get(c.dbId) : null, p = c.player && !c.player.markedForDeletion ? c.player : null, w = c.world;
@@ -1128,9 +1480,14 @@ app.get('/api/admin/tanks', requireAdmin, (req, res) => res.json(WORLD_TANKS));
 app.get('/api/admin/players', requireAdmin, (req, res) => {
     res.json([...allClients].filter(c => c.ws.readyState === WebSocket.OPEN).map(adminClientInfo).sort((a, b) => (b.alive - a.alive) || (b.score - a.score)));
 });
+const PLAYER_ACTION_PERM = { kick: 'players.mod', ban: 'players.mod', rename: 'players.mod', message: 'players.test', heal: 'players.test',
+    give_score: 'players.test', set_level: 'players.test', give_cash: 'players.test', give_bank: 'economy', give_tank: 'players.test',
+    set_tank: 'players.test', tp_spawn: 'players.test', tp_home: 'players.test', tutorial: 'players.test' };
 app.post('/api/admin/players/:cid/action', requireAdmin, (req, res) => {
     const c = findClient(req.params.cid); if (!c) return res.status(404).json({ error: 'That player is no longer connected.' });
     const { action } = req.body, value = req.body.value, p = c.player && !c.player.markedForDeletion ? c.player : null, w = c.world;
+    const need = PLAYER_ACTION_PERM[action] || 'players.mod';
+    if (!staffCan(req.staffRole, need)) return res.status(403).json({ error: `Your role (${req.staffRole}) can't use "${action}".` });
     const label = (p && p.name) || (Users.get(c.dbId) || {}).username || ('#' + c.cid);
     const needP = () => { if (!p) { res.status(400).json({ error: 'The player has no tank right now.' }); return false; } return true; };
     const needW = () => { if (!w || !p) { res.status(400).json({ error: 'The player is not in World Mode.' }); return false; } return true; };
@@ -1190,12 +1547,12 @@ app.get('/api/admin/world', requireAdmin, (req, res) => {
         tanks: WORLD_TANKS
     });
 });
-app.post('/api/admin/world/regenerate', requireAdmin, (req, res) => {
+app.post('/api/admin/world/regenerate', requirePerm('world.edit'), (req, res) => {
     if (req.body.confirm !== 'REGENERATE') return res.status(400).json({ error: 'Type REGENERATE to confirm.' });
     if (!WL) return res.status(400).json({ error: 'The world is still loading.' });
     worldRegenerate(); audit(req, 'world:regenerate', 'seed ' + WSEED); res.json({ success: true, seed: WSEED });
 });
-app.post('/api/admin/world/company', requireAdmin, (req, res) => {
+app.post('/api/admin/world/company', requirePerm('world.edit'), (req, res) => {
     const co = W_COMPANIES.find(c => c.id === req.body.id); if (!co || !WL) return res.status(404).json({ error: 'Unknown company.' });
     const lvl = clamp(asInt(req.body.level, 1), 1, COMPANY_LEVEL_XP.length), st = companyState.get(co.id);
     st.xp = COMPANY_LEVEL_XP[lvl - 1]; st.level = lvl;
@@ -1206,7 +1563,7 @@ app.post('/api/admin/world/company', requireAdmin, (req, res) => {
 
 // ---- accounts ----
 function parseUpgrades(s) { try { const u = JSON.parse(s || '{}'); return u && typeof u === 'object' ? u : {}; } catch { return {}; } }
-app.get('/api/admin/accounts', requireAdmin, ah(async (req, res) => {
+app.get('/api/admin/accounts', requirePerm('accounts.view'), ah(async (req, res) => {
     const rows = await DB.all(`SELECT u.id, u.username, u.pfp, u.provider, u.coins, u.unlocked_colors, u.selected_color, u.session_token, u.high_score, u.kills,
         w.score AS w_score, w.level AS w_level, w.tank_type AS w_tank, w.session_coins AS w_cash, w.upgrades AS w_up, w.last_seen AS w_seen, w.job AS w_job
         FROM users u LEFT JOIN world_players w ON w.user_id = u.id ORDER BY u.username COLLATE NOCASE`);
@@ -1221,7 +1578,7 @@ app.get('/api/admin/accounts', requireAdmin, ah(async (req, res) => {
         };
     }));
 }));
-app.get('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
+app.get('/api/admin/accounts/:id', requirePerm('accounts.view'), ah(async (req, res) => {
     const id = req.params.id, u = await DB.get('SELECT id, username, pfp, provider, coins, unlocked_colors, selected_color, high_score, kills, session_token FROM users WHERE id = ?', id);
     if (!u) return res.status(404).json({ error: 'No such account.' });
     const wrow = await DB.get('SELECT * FROM world_players WHERE user_id = ?', id), ach = await DB.all('SELECT a.name, a.badge, ua.unlocked_at FROM user_achievements_v2 ua JOIN achievements_v2 a ON a.id = ua.achievement_id WHERE ua.user_id = ? ORDER BY ua.unlocked_at DESC', id);
@@ -1236,7 +1593,7 @@ app.get('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
     res.json({ ...u, session_token: undefined, has_session: !!u.session_token, coins: live ? live.coins : u.coins, unlocked_colors: colors, online: !!Users.refs.get(id), inWorld: !!wc, world, houses, achievements: ach });
 }));
 // Account edits go through Users so a player who is online sees them at once (and the copy stays in step).
-app.patch('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
+app.patch('/api/admin/accounts/:id', requirePerm('economy'), ah(async (req, res) => {
     const coins = parseInt(req.body.coins);
     if (isNaN(coins) || coins < 0) return res.status(400).json({ error: "Invalid coins value" });
     await Users.load(req.params.id); Users.set(req.params.id, { coins }); await DB.barrier();
@@ -1244,7 +1601,7 @@ app.patch('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
     audit(req, 'account:set-coins', `${req.params.id} → ${coins}`);
     res.json({ success: true });
 }));
-app.post('/api/admin/accounts/:id/coins', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/accounts/:id/coins', requirePerm('economy'), ah(async (req, res) => {
     const d = asInt(req.body.delta); if (!d) return res.status(400).json({ error: 'Enter an amount.' });
     const u = await Users.load(req.params.id); if (!u) return res.status(404).json({ error: 'No such account.' });
     Users.addCoins(req.params.id, Math.max(d, -(u.coins || 0))); await DB.barrier();
@@ -1253,7 +1610,7 @@ app.post('/api/admin/accounts/:id/coins', requireAdmin, ah(async (req, res) => {
     res.json({ success: true, coins: Users.get(req.params.id)?.coins });
 }));
 // World progress: reset, or set score / level / owned tanks. Applied live when the player is in the world, else saved.
-app.post('/api/admin/accounts/:id/world', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/accounts/:id/world', requirePerm('accounts.edit'), ah(async (req, res) => {
     const id = req.params.id, { action } = req.body, wc = worldClientOf(id);
     const row = await DB.get('SELECT * FROM world_players WHERE user_id = ?', id);
     if (!row && !wc) return res.status(404).json({ error: 'This account has never played World Mode.' });
@@ -1288,24 +1645,24 @@ app.post('/api/admin/accounts/:id/world', requireAdmin, ah(async (req, res) => {
     audit(req, 'account:world-' + action, `${id}${action === 'set' ? ` score=${req.body.score ?? '-'} level=${req.body.level ?? '-'} tanks=${tanks ? tanks.length : '-'}` : ''}`);
     res.json({ success: true, live: !!wc });
 }));
-app.post('/api/admin/accounts/:id/reset', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/accounts/:id/reset', requirePerm('accounts.danger'), ah(async (req, res) => {
     Users.set(req.params.id, { coins: 0, unlocked_colors: JSON.stringify(['#ffffff']), selected_color: '#ffffff' }); await DB.barrier();
     audit(req, 'account:reset-cosmetics', req.params.id);
     res.json({ success: true });
 }));
-app.delete('/api/admin/accounts/:id', requireAdmin, ah(async (req, res) => {
+app.delete('/api/admin/accounts/:id', requirePerm('accounts.danger'), ah(async (req, res) => {
     for (const c of [...allClients]) if (c.dbId === req.params.id) { try { c.ws.close(4000, 'Account deleted'); } catch (e) { } }
     Users.forget(req.params.id);
     await DB.run("DELETE FROM users WHERE id = ?", req.params.id);
     audit(req, 'account:delete', req.params.id);
     res.json({ success: true });
 }));
-app.post('/api/admin/accounts/:id/expire', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/accounts/:id/expire', requirePerm('accounts.danger'), ah(async (req, res) => {
     Users.set(req.params.id, { session_token: null }); await DB.barrier();
     audit(req, 'account:expire-session', req.params.id);
     res.json({ success: true });
 }));
-app.post('/api/admin/expire-all-sessions', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/expire-all-sessions', requirePerm('accounts.danger'), ah(async (req, res) => {
     for (const r of Users.map.values()) r.session_token = null;
     await DB.run("UPDATE users SET session_token = NULL");
     audit(req, 'account:expire-all-sessions');
@@ -1313,7 +1670,7 @@ app.post('/api/admin/expire-all-sessions', requireAdmin, ah(async (req, res) => 
 }));
 
 // ---- bans (manual) ----
-app.post('/api/admin/bans', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/bans', requirePerm('players.mod'), ah(async (req, res) => {
     const ip = String(req.body.ip || '').trim(); if (!ip) return res.status(400).json({ error: 'Enter an IP.' });
     bannedIps.add(ip); await DB.run("INSERT OR REPLACE INTO banned_ips_v2 (ip_hash, timestamp, reason) VALUES (?, ?, ?)", ip, Date.now(), String(req.body.reason || 'Manual ban').slice(0, 200));
     let kicked = 0; for (const c of [...allClients]) if (c.ipHash === ip) { kicked++; try { c.ws.close(4000, 'Banned'); } catch (e) { } if (c.player) c.player.markedForDeletion = true; }
@@ -1330,7 +1687,7 @@ async function loadGameConfig() {
 app.get('/api/admin/game-config', requireAdmin, (req, res) => {
     res.json({ maintenance_mode: GameConfig.maintenance, motd: GameConfig.motd, coin_multiplier: GameConfig.coinMul, world_score_multiplier: GameConfig.scoreMul, sandbox_mode: sandboxMode });
 });
-app.post('/api/admin/game-config', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/game-config', requirePerm('settings'), ah(async (req, res) => {
     const list = [], changed = [];
     for (const k of CONFIG_KEYS) if (req.body[k] !== undefined) { const v = String(req.body[k]); list.push(["INSERT OR REPLACE INTO bot_config (key, value) VALUES (?, ?)", [k, v]]); applyGameConfigRow(k, v); changed.push(k + '=' + v.slice(0, 40)); }
     if (list.length) await DB.tx(list);
@@ -1342,7 +1699,7 @@ app.post('/api/admin/game-config', requireAdmin, ah(async (req, res) => {
 }));
 
 // ---- broadcast / kick all / downtime ----
-app.post('/api/admin/broadcast', requireAdmin, (req, res) => {
+app.post('/api/admin/broadcast', requirePerm('announce'), (req, res) => {
     const { message, type } = req.body, target = req.body.target || 'all';
     if (!message) return res.status(400).json({ error: "Message is required" });
     let sent = 0;
@@ -1353,13 +1710,13 @@ app.post('/api/admin/broadcast', requireAdmin, (req, res) => {
     audit(req, 'broadcast', `[${target}/${type || 'announcement'}] ${message}`);
     res.json({ sent });
 });
-app.post('/api/admin/kick-all', requireAdmin, (req, res) => {
+app.post('/api/admin/kick-all', requirePerm('settings'), (req, res) => {
     let n = 0;
     for (const c of [...allClients]) { if (req.body && req.body.keepAdmin && isAdminClient(c)) continue; try { c.ws.close(4000, "Kicked by admin"); n++; } catch (e) { } if (c.player) c.player.markedForDeletion = true; }
     audit(req, 'kick-all', n + ' connection(s)');
     res.json({ success: true, kicked: n });
 });
-app.post('/api/admin/downtime', requireAdmin, ah(async (req, res) => {
+app.post('/api/admin/downtime', requirePerm('settings'), ah(async (req, res) => {
     const { title, message, severity, estimated_end } = req.body;
     if (!title || !message) return res.status(400).json({ error: "Title and message are required" });
     // First line of markdown encodes severity so the changelog renderer can extract it
@@ -2699,14 +3056,6 @@ if (tooDeep) {
 
             if (mz && navX !== null) isShooting = this.mazeSteer(preVx, preVy, navX, navY, moveSpeed, isShooting);
             
-            if (this.thinkTimer === 0) {
-                // bots climb the same tree as players: one tier at a time, once their level allows it
-                const opts = (UPGRADE_TREE[this.tankType] || []).filter(t => this.level >= TANK_LEVEL[t]);
-                if (opts.length && Math.random() > 0.2) {
-                    this.tankType = opts[Math.floor(Math.random() * opts.length)];
-                    this.barrelTimers = [];
-                }
-            }
         }
 
         // ── Manager invisibility ──────────────────────────────────────────────
@@ -2746,18 +3095,10 @@ if (tooDeep) {
         else if (specs.maxDrones && !specs.isDroneSpawner && !(this.frozenUntil > Date.now()) && !this.vehicle && !this.flight && !this.taxiRide && !(this.room && this.room.noCombat)) shoot(this, true);   // Hybrid drones
         this.wasShooting = isShooting;
         
-        if(this.type === 'ai' && this.statPoints > 0){
-            const bulletStats = [3,4,5,6];
-            const otherStats = [0,1,2,7]; 
-            let pool = [];
-            bulletStats.forEach(s=>{ if(this.stats[s] < 7) for(let i=0;i<3;i++) pool.push(s); });
-            otherStats.forEach(s=>{ if(this.stats[s] < 7) pool.push(s); });
-
-            if(pool.length){
-                let choice = pool[Math.floor(Math.random()*pool.length)];
-                this.stats[choice]++;
-                this.statPoints--;
-            }
+        if (this.type === 'ai') {                     // upgrades on a 0.7–1.5 s rhythm from spawn (also while frozen)
+            const now = Date.now();
+            if (!this.nextUpgradeAt) this.nextUpgradeAt = now + botUpgradeGap();
+            else if (now >= this.nextUpgradeAt) { botUpgradeStep(this); this.nextUpgradeAt = now + botUpgradeGap(); }
         }
     }
 }
@@ -3621,8 +3962,20 @@ function updateRoom(room) {
 
 // ===================== GAME TICK =====================
 
+// Rooms nobody is watching (no connections for EMPTY_ROOM_GRACE) are simulated at a quarter of the rate: the bots keep
+// living, but an idle server uses a fraction of the CPU. The first player to connect brings the room back to full speed.
+const EMPTY_ROOM_GRACE = 30000, EMPTY_ROOM_EVERY = 4;
+let gameTickN = 0;
 setInterval(() => { 
-    allRooms().forEach(updateRoom); 
+    gameTickN++;
+    const now = Date.now();
+    for (const room of allRooms()) {
+        if (room.tickSalt === undefined) room.tickSalt = Math.floor(Math.random() * EMPTY_ROOM_EVERY);   // spread the idle rooms over different ticks
+        if (room.clients.length) room.emptySince = 0;
+        else if (!room.emptySince) room.emptySince = now;
+        if (room.emptySince && now - room.emptySince > EMPTY_ROOM_GRACE && (gameTickN + (room.tickSalt || 0)) % EMPTY_ROOM_EVERY) continue;
+        updateRoom(room);
+    }
 }, 1000 / (TICK_RATE * GAME_SPEED));
 
 // <<WORLD_LAYOUT_BEGIN>>
@@ -4731,8 +5084,27 @@ function indexLayout(L) {
     L.junctions.forEach(o => put('junctions', o, 0, 0));
     (L.xjunctions || []).forEach(o => put('junctions', o, 0, 0));
     L.chunkJson = new Map();
+    // Memory: ~1 million static props (trees, lamps, benches, rocks...) are only ever sent to clients. Each chunk keeps
+    // them as one ready-made JSON string; only the few props the server itself looks at (stalls, ATMs, fuel pumps) stay
+    // objects. Saves ~70 MB of heap and a million objects every full garbage collection had to walk.
+    L.atms = L.props.filter(p => p.k === 'atm');
+    for (const c of L.chunks.values()) {
+        if (!c.props.length) continue;
+        c.propsJ = JSON.stringify(c.props);
+        c.props = c.props.filter(p => p.k === 'stall' || p.k === 'atm' || p.k === 'pump');
+    }
+    L.props = [];
+    L.chunkBin = new LruMap(CHUNK_CACHE_MAX);
     return L;
 }
+// A Map that forgets its least recently used entries past a size limit (the encoded-chunk cache used to grow for ever
+// as players explored the world).
+class LruMap extends Map {
+    constructor(max) { super(); this.max = max; }
+    get(k) { const v = super.get(k); if (v !== undefined) { super.delete(k); super.set(k, v); } return v; }
+    set(k, v) { if (super.has(k)) super.delete(k); super.set(k, v); if (this.size > this.max) super.delete(this.keys().next().value); return this; }
+}
+const CHUNK_CACHE_MAX = 3000;
 // City-limit outline: on each ray, just past the last developed block (or airport), then smoothed.
 function cityBorderOutline(C, city) {
     const N = W_BORDER_N, raw = [];
@@ -5102,7 +5474,7 @@ function flightStep(f) {
 }
 // Chunks are encoded once (binary, as a complete world_chunk message) and the same bytes are sent to every client.
 function layoutChunkBin(L, cx, cy) {
-    const key = cx + cy * W_NCH; L.chunkBin = L.chunkBin || new Map();
+    const key = cx + cy * W_NCH; L.chunkBin = L.chunkBin || new LruMap(CHUNK_CACHE_MAX);
     let b = L.chunkBin.get(key); if (b) return b;
     b = DTB.encode({ type: 'world_chunk', c: JSON.parse(layoutChunkJson(L, cx, cy)) }); L.chunkJson.delete(key);
     L.chunkBin.set(key, b); return b;
@@ -5113,7 +5485,9 @@ function layoutChunkJson(L, cx, cy) {
     if (s) return s;
     const c = L.chunks.get(key) || { blocks: [], buildings: [], props: [], lots: [], fields: [], pcars: [], junctions: [] };
     const slim = b => { const o = Object.assign({}, b); delete o.price; return o; };
-    s = JSON.stringify({ cx, cy, blocks: c.blocks, buildings: c.buildings.map(slim), props: c.props, lots: c.lots, fields: c.fields, pcars: c.pcars, junctions: c.junctions });
+    const props = c.propsJ || JSON.stringify(c.props);
+    const J = JSON.stringify;
+    s = `{"cx":${cx},"cy":${cy},"blocks":${J(c.blocks)},"buildings":${J(c.buildings.map(slim))},"props":${props},"lots":${J(c.lots)},"fields":${J(c.fields)},"pcars":${J(c.pcars)},"junctions":${J(c.junctions)}}`;
     L.chunkJson.set(key, s);
     return s;
 }
@@ -7582,7 +7956,7 @@ function worldMapPlaces() {
         if (b.work) P.push(['w', b.door.x, b.door.y, b.sign, b.col]);
         else if (names[b.k]) P.push([b.k, b.door.x, b.door.y, names[b.k]]);
     }
-    for (const p of WL.props) if (p.k === 'atm') P.push(['a', p.x + 13, p.y + 7, 'ATM']);
+    for (const p of WL.atms || []) P.push(['a', p.x + 13, p.y + 7, 'ATM']);
     for (const a of WL.airports) P.push(['airport', a.door.x, a.door.y, a.name]);
     for (const [id, co] of WL.branch || []) { const b = WL.buildingById.get(id), c = W_COMPANIES.find(q => q.id === co); if (b && c) P.push(['w', b.door.x, b.door.y, c.name + ' (branch)', c.color]); }
     for (const b of WL.buildings) {
@@ -7822,9 +8196,11 @@ setInterval(() => {
     if (!WL) return;
     worldTickN++;
     const now = Date.now();
-    worldTrafficStep();
-    worldTaxiStep();
-    if (worldTickN % 2 === 0) worldBroadcastDyn();
+    // nobody in the world: traffic only needs to keep drifting, at 2 Hz instead of 20 Hz
+    const worldIdle = !worldClients.size;
+    if (!worldIdle || worldTickN % 10 === 0) worldTrafficStep();
+    if (!worldIdle) worldTaxiStep();
+    if (!worldIdle && worldTickN % 2 === 0) worldBroadcastDyn();
     if (worldTickN % 20 === 0) { worldFarmTick(); }
     if (worldTickN % 200 === 1) {                                         // stand allocations for the next 40 minutes, sent as they are made
         airAlloc(now + 40 * 60000);
@@ -7873,7 +8249,7 @@ setInterval(() => {
 // ===================== WEBSOCKET CONNECTION HANDLER =====================
 
 wss.on('connection', (ws, req) => {
-    const rawIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const rawIp = ((DEPLOY.trustProxy && req.headers['x-forwarded-for']) || req.socket.remoteAddress || '').split(',')[0].trim().replace(/^::ffff:/, '');
     const ipHash = rawIp
 
     if (bannedIps.has(ipHash)) {
@@ -8029,10 +8405,10 @@ wss.on('connection', (ws, req) => {
         }
         else if (data.type === 'input' && client.player && !client.player.markedForDeletion) {
             const p = client.player;
-            // the spawn shield drops on the first key, shot or aim (the client reports real mouse movement / key presses
-            // as `acted` – the camera settling onto a new tank changes the aim angle by itself, so that can't be used)
+            // the spawn shield drops when the player moves or fires (drones pushed with repel count as firing). Aiming,
+            // scoping and upgrading (tank or stats) keep it.
             if (p.shieldBreakOnInput && p.shieldUntil > Date.now() && Date.now() - (p.shieldFrom || 0) > SHIELD_GRACE_MS &&
-                (data.acted || data.up || data.down || data.left || data.right || data.shooting || data.repel || data.scope)) dropShield(p);
+                (data.up || data.down || data.left || data.right || data.shooting || data.repel)) dropShield(p);
             p.inputs = data;
         }
         else if (data.type === 'upgradeStat' && client.player && !client.player.markedForDeletion) {
@@ -8062,6 +8438,7 @@ wss.on('connection', (ws, req) => {
                 if (!user || client.closed) return;
                 if (client.dbId !== user.id) { Users.unref(client.dbId); Users.ref(user.id); }
                 client.dbId = user.id;
+                staffRole(user.id, user.username).catch(() => {});      // warms the staff cache (maintenance bypass)
                 if (client.player) client.player.nameColor = user.selected_color;
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: user }));
             }).catch(err => console.error('[Auth]', err.message)).finally(() => { if (client.authP === p) client.authPending = false; });
@@ -8667,6 +9044,8 @@ async function reloadAfterRestore() {
     for (const h of await DB.all('SELECT h.id, h.owner_id, h.purchased_at, u.username FROM world_houses h LEFT JOIN users u ON u.id = h.owner_id WHERE h.owner_id IS NOT NULL'))
         houseOwner.set(h.id, { owner_id: h.owner_id, name: h.username || 'Resident', purchased_at: h.purchased_at || 0 });
     await worldLoadCompanies();
+    await loadIcons();
+    staffCache.clear();
 }
 // World Mode keeps ~300 MB of map data in memory for good. If Node's heap limit is not far above that, V8 has to run a
 // full garbage collection every few seconds, and every one of them freezes the game loop - the "interrupts every 4-5
@@ -8681,14 +9060,15 @@ async function serverStart() {
     checkHeapLimit();
     await DB.op('seedAchievements', ACHIEVEMENTS);
     await loadGameConfig();
+    await loadIcons();
     for (const r of await DB.all('SELECT ip_hash FROM banned_ips_v2')) bannedIps.add(r.ip_hash);
     for (const [id, mode] of DEFAULT_ROOMS) rooms[id] = new Room(id, mode, { ...(ROOM_DEFAULTS[mode] || {}), ...((await loadLobbyConfig(id)) || {}) });
 
     await ensureWorld();
     console.log(`[Startup] Database and world ready in ${Date.now() - t0} ms.`);
-    discordLogin();
-    server.listen(8000, '0.0.0.0', () => {
-        console.log(`server is live`);
+    if (DEPLOY.discordBot) discordLogin(); else console.log('[Discord] bot not started (local mode – set LOCAL_DISCORD_BOT=true to run it here too)');
+    server.listen(DEPLOY.port, DEPLOY.host, () => {
+        console.log(`server is live – ${DEPLOY.target} mode on ${DEPLOY.host}:${DEPLOY.port} (${DEPLOY.baseUrl})`);
     });
 }
 serverStart().catch(err => { console.error('[Startup] failed:', err); process.exit(1); });
