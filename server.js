@@ -294,8 +294,8 @@ const MAX_STAT_POINTS = 33;
 function levelGivesStatPoint(l) { return (l >= 2 && l <= 27) || l === 29 || l === 30 || (l > 30 && l % 3 === 0); }
 function statPointsBetween(from, to) { let n = 0; for (let l = from + 1; l <= to; l++) if (levelGivesStatPoint(l)) n++; return n; }
 function statsSpent(e) { let n = 0; for (const v of e.stats || []) n += v; return n; }
-// Every tank reloads at 0.75× the old interval.
-const RELOAD_SCALE = 0.75;
+// Reload interval multiplier for every tank: 0.75 (earlier change) × 1.25 (fire rate −20%) = 0.9375.
+const RELOAD_SCALE = 0.75 * 1.25;
 // Field of view per tank (arenas): the server sends a wider area and the client zooms out by the same factor.
 const TANK_FOV = { 'Sniper': 1.15, 'Overseer': 1.15, 'Overlord': 1.15, 'Manager': 1.15, 'Hunter': 1.22, 'Predator': 1.26, 'Necromancer': 1.26, 'Assassin': 1.32, 'Ranger': 1.45 };
 // How far a scoping Predator's camera is pushed ahead (world units, before the FOV factor).
@@ -306,7 +306,10 @@ const SCOPE_DIST = 540;
 const BOT_SPAWN_SHIELD_MS = 5000, PLAYER_SPAWN_SHIELD_MS = 15000;
 function isShielded(e) { return !!(e && e.shieldUntil && e.shieldUntil > Date.now()); }
 function dropShield(e) { if (e && e.shieldUntil) { e.shieldUntil = 0; e.shieldAim = null; } }
-function giveSpawnShield(e, ms, breakOnInput) { e.shieldUntil = Date.now() + ms; e.shieldBreakOnInput = !!breakOnInput; e.shieldAim = null; if (!breakOnInput) e.frozenUntil = e.shieldUntil; }
+// For the first SHIELD_GRACE_MS after spawning, input can't drop the shield: packets sent just before the client
+// learned it had respawned still carry the last life's "moved / shooting" state (that dropped it on every respawn).
+const SHIELD_GRACE_MS = 600;
+function giveSpawnShield(e, ms, breakOnInput) { e.shieldFrom = Date.now(); e.shieldUntil = Date.now() + ms; e.shieldBreakOnInput = !!breakOnInput; e.shieldAim = null; if (!breakOnInput) e.frozenUntil = e.shieldUntil; }
 const TICK_RATE = 60; 
 const SERVER_LOCATION = process.env.SERVER_LOCATION;
 const LEVEL_REQUIREMENTS = [ 0, 0, 22, 100, 210, 355, 470, 600, 775, 930, 1100, 1300, 1525, 1650, 1780, 1900, 2500, 3200, 4100, 5000, 6100, 7000, 8000, 9000, 10000, 11100, 12200, 13300, 14400, 15600, 16800,
@@ -1845,7 +1848,7 @@ this.entities.push(shape);
         } else if (startScore > 0) {
             bot.addXP(startScore);
         }
-        if (this.mode === 'FFA') giveSpawnShield(bot, BOT_SPAWN_SHIELD_MS, false);
+        if (this.mode !== 'WORLD' && !this.isSandbox) giveSpawnShield(bot, BOT_SPAWN_SHIELD_MS, false);
         this.entities.push(bot);
     }
 }
@@ -2178,6 +2181,7 @@ getPowerupBulletSpeedMultiplier() {
 
             if (isTank) {
                 if (isSameTeam) return;
+                if (isShielded(e)) return;                       // just spawned: left alone
                 if (isInProtectedBase(this.room, e, this.team)) return;
                 if (e.tankType === 'Manager' && e.opacity < 0.15) return;
                 let detectionDist = 300 + (Math.min(e.score, 17000) / 17000) * 700;
@@ -2420,6 +2424,7 @@ if (this.hp < effectiveMaxHp) {
                     let distSq = (this.x - e.x)**2 + (this.y - e.y)**2;
 
                     if (!isShape && !isPowerup && !isSameTeam && isTank) {
+                        if (isShielded(e)) return;               // just spawned: left alone
                         if (isInProtectedBase(this.room, e, this.team)) return;
                         // Invisible Manager tanks are undetectable by AI
                         if (e.tankType === 'Manager' && e.opacity < 0.15) return;
@@ -2807,10 +2812,10 @@ class Drone {
         if (owner.tankType === 'Necromancer') {
             this.hp = (15 + (owner.stats[4] * 5)) * 2;
             this.dmg = 12 + (owner.stats[5] * 3); 
-            this.radius = 15;
+            this.radius = 12;                     // 20% smaller
             this.isNecroSquare = true;
         } else {
-            this.radius = 18;                     // bigger, diep-sized drones (drawn as an equilateral triangle)
+            this.radius = 14.4;                   // drawn as an equilateral triangle (20% smaller than 18)
             this.hp = (20 + (owner.stats[4] * 5)) * 2.5;
             this.dmg = 15 + (owner.stats[5] * 5);
         }
@@ -2839,7 +2844,7 @@ class Drone {
         } else {
             let target = null;
             
-            if (this.owner.aiTarget && !this.owner.aiTarget.markedForDeletion) {
+            if (this.owner.aiTarget && !this.owner.aiTarget.markedForDeletion && !isShielded(this.owner.aiTarget)) {   // never a freshly spawned tank
                 let distSq = (this.owner.x - this.owner.aiTarget.x)**2 + (this.owner.y - this.owner.aiTarget.y)**2;
                 
                 if (this.owner.isFleeing) {
@@ -2882,7 +2887,7 @@ class Drone {
                     // Non-overlord: only search within leash radius of OWNER, not drone
                     let nearby = this.room.grid.getNearby(this.owner.x, this.owner.y, leashRadius, 1); 
                     nearby.entities.forEach(e => {
-                        if(e === this.owner || e.markedForDeletion) return;
+                        if(e === this.owner || e.markedForDeletion || isShielded(e)) return;
                         if(this.room.mode.includes("TDM") && e.team === this.owner.team && ['ai','tank'].includes(e.type)) return;
                         
                         let distSq = (this.owner.x - e.x)**2 + (this.owner.y - e.y)**2;
@@ -3054,7 +3059,7 @@ let baseDmg =
             who.vx -= Math.cos(finalAngle) * recoilForce * 0.25;
             who.vy -= Math.sin(finalAngle) * recoilForce * 0.25;
 
-            let bulletSize = (8 + (who.stats[5]*0.5)) * (b.size || 1);
+            let bulletSize = (8 + (who.stats[5]*0.5)) * (b.size || 1) * 1.1;     // bullets are 10% bigger
 
             const powerupEffects = [];
 
@@ -8007,7 +8012,7 @@ wss.on('connection', (ws, req) => {
             }
             
             client.player = new Entity(room, px, py, 'tank', data.name || "Unnamed", team, true, ws);
-            if (room.mode === 'FFA') giveSpawnShield(client.player, PLAYER_SPAWN_SHIELD_MS, true);
+            if (room.mode !== 'WORLD' && !room.isSandbox) giveSpawnShield(client.player, PLAYER_SPAWN_SHIELD_MS, true);   // every public arena
             if (sandboxMode && !room.isSandbox) {            // a private sandbox always starts you at level 1
                 client.player.addXP(SANDBOX_SPAWN_SCORE);
             }
@@ -8026,7 +8031,7 @@ wss.on('connection', (ws, req) => {
             const p = client.player;
             // the spawn shield drops on the first key, shot or aim (the client reports real mouse movement / key presses
             // as `acted` – the camera settling onto a new tank changes the aim angle by itself, so that can't be used)
-            if (p.shieldBreakOnInput && p.shieldUntil > Date.now() &&
+            if (p.shieldBreakOnInput && p.shieldUntil > Date.now() && Date.now() - (p.shieldFrom || 0) > SHIELD_GRACE_MS &&
                 (data.acted || data.up || data.down || data.left || data.right || data.shooting || data.repel || data.scope)) dropShield(p);
             p.inputs = data;
         }
