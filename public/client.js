@@ -1561,24 +1561,108 @@ let serverData = {};
 
 
 
+// ===================== REGIONS =====================
+// The hub (this website) lists every region: its own arenas and those of the other region servers. Accounts are
+// shared; each region has its own arenas and World Mode, so picking a region connects the game to that server.
+let REGIONS = [], gameRegion = null;
+const regionPing = new Map();                     // region id -> round-trip ms
+function regionWsUrl() {
+    const r = gameRegion, proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    if (!r || !r.url || r.url === location.origin || r.hub) return proto + location.host;
+    return r.url.replace(/^http/, 'ws');
+}
+async function measurePings(timeout = 1500) {
+    await Promise.all(REGIONS.filter(r => r.online && r.url).map(async r => {
+        let best = Infinity;
+        for (let i = 0; i < 2; i++) {
+            const t0 = performance.now();
+            try { const res = await fetch(r.url + '/api/ping', { cache: 'no-store', mode: 'cors', signal: AbortSignal.timeout(timeout) }); if (res.ok) best = Math.min(best, performance.now() - t0); } catch (e) { break; }
+        }
+        if (best < Infinity) regionPing.set(r.id, Math.round(best));
+    }));
+}
+async function loadRegions() {
+    const res = await fetch('/api/regions', { cache: 'no-store' });
+    if (!res.ok) throw new Error('regions ' + res.status);
+    REGIONS = await res.json();
+}
+function pickStartRegion() {
+    const want = new URLSearchParams(location.search).get('region') || localStorage.getItem('gameRegion');
+    const ok = r => r && r.online;
+    let r = REGIONS.find(x => x.id === want);
+    if (!ok(r)) {                                                       // nothing saved: the closest online region
+        const live = REGIONS.filter(ok).sort((a, b) => (regionPing.get(a.id) ?? 9e9) - (regionPing.get(b.id) ?? 9e9));
+        r = live[0] || REGIONS.find(x => x.hub) || REGIONS[0];
+    }
+    return r;
+}
+function selectRegion(r, reconnect) {
+    if (!r) return;
+    gameRegion = r; serverData = r.servers || {};
+    try { localStorage.setItem('gameRegion', r.id); } catch (e) { }
+    renderRegionPick();
+    if (reconnect) populateModes();             // refills modes + servers and reconnects to the new region
+}
 async function fetchServersAndInit() {
 
     try {
 
-        const res = await fetch('/api/servers');
-
-        serverData = await res.json();
-
+        await loadRegions();
+        const saved = new URLSearchParams(location.search).get('region') || localStorage.getItem('gameRegion');
+        if (REGIONS.filter(r => r.online).length > 1 && !REGIONS.find(r => r.id === saved && r.online)) await measurePings();
+        selectRegion(pickStartRegion(), false);
         populateModes();
+        if (REGIONS.length > 1) { measurePings().then(renderRegionPick); setInterval(refreshRegions, 15000); }
 
     } catch (e) {
 
-        console.error("Failed to load servers", e);
-
-        document.getElementById('playBtn').innerText = "Servers Unreachable";
+        // an older hub without regions: just this server
+        try { const res = await fetch('/api/servers'); serverData = await res.json(); REGIONS = []; gameRegion = null; populateModes(); }
+        catch (e2) { console.error("Failed to load servers", e2); document.getElementById('playBtn').innerText = "Servers Unreachable"; }
 
     }
 
+}
+// keep player counts and region status fresh while the menu is open (without reconnecting)
+async function refreshRegions() {
+    const menu = document.getElementById('menu-overlay');
+    if (document.hidden || (menu && menu.style.display === 'none')) return;
+    try {
+        await loadRegions();
+        const cur = gameRegion && REGIONS.find(r => r.id === gameRegion.id);
+        if (cur) { gameRegion = cur; serverData = cur.servers || {}; }
+        renderRegionPick();
+        const sel = document.getElementById('regionInput'), mode = document.getElementById('gameModeInput').value, list = serverData[mode] || [];
+        if (mode !== 'SANDBOX' && [...sel.options].map(o => o.value).join() === list.map(s => s.id).join()) list.forEach((srv, i) => { sel.options[i].innerText = `${srv.name} (${srv.players} Players)`; });
+    } catch (e) { }
+}
+// The region dropdown (between mode and server). Hidden when there is only one region.
+function renderRegionPick() {
+    const box = document.getElementById('region-pick'); if (!box) return;
+    box.style.display = REGIONS.length > 1 ? '' : 'none';
+    if (REGIONS.length <= 1) return;
+    const meta = r => !r.online ? 'offline' : [regionPing.has(r.id) ? regionPing.get(r.id) + ' ms' : '', r.players ? `${r.players} playing` : ''].filter(Boolean).join(' · ');
+    const fill = (el, r) => { el.innerHTML = ico('globe') + '<span></span><span class="mdd-meta"></span>'; el.children[1].textContent = r.name; el.children[2].textContent = meta(r); el.title = `${r.name}${r.online ? '' : ' (offline)'} – ${r.players} playing${r.world ? `, ${r.world} in World Mode` : ''}`; };
+    let btn = box.querySelector('.mdd-btn'), list = box.querySelector('.mdd-list');
+    if (!btn) {
+        btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mdd-btn';
+        btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-label', 'Region');
+        btn.onclick = () => ddOpen(box, !box.classList.contains('open'));
+        list = document.createElement('div'); list.className = 'mdd-list'; list.setAttribute('role', 'listbox');
+        box.append(btn, list);
+    }
+    if (gameRegion) fill(btn, gameRegion);
+    list.innerHTML = '';
+    for (const r of REGIONS) {
+        const o = document.createElement('button'); o.type = 'button'; o.className = 'mdd-opt' + (gameRegion && r.id === gameRegion.id ? ' on' : '') + (r.online ? '' : ' off');
+        o.setAttribute('role', 'option'); fill(o, r); o.disabled = !r.online;
+        o.onclick = () => { ddOpen(box, false); if (!gameRegion || r.id !== gameRegion.id) selectRegion(r, true); btn.focus(); };
+        list.appendChild(o);
+    }
+}
+function ddOpen(box, open) {
+    document.querySelectorAll('.mdd.open').forEach(b => { if (b !== box) { b.classList.remove('open'); const x = b.querySelector('.mdd-btn'); if (x) x.setAttribute('aria-expanded', 'false'); } });
+    box.classList.toggle('open', open); const btn = box.querySelector('.mdd-btn'); if (btn) btn.setAttribute('aria-expanded', open);
 }
 
 
@@ -1662,12 +1746,9 @@ function renderModePick() {
     if (btn.dataset.v !== v) { btn.dataset.v = v; btn.innerHTML = item(v); btn.querySelector('span').textContent = label(v); }
     for (const b of box.querySelectorAll('.mdd-opt')) { const on = b.dataset.mode === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
 }
-function modePickOpen(open) {
-    const box = document.getElementById('mode-pick'); if (!box) return;
-    box.classList.toggle('open', open); const btn = box.querySelector('.mdd-btn'); if (btn) btn.setAttribute('aria-expanded', open);
-}
-document.addEventListener('mousedown', e => { const box = document.getElementById('mode-pick'); if (box && box.classList.contains('open') && !box.contains(e.target)) modePickOpen(false); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') modePickOpen(false); });
+function modePickOpen(open) { const box = document.getElementById('mode-pick'); if (box) ddOpen(box, open); }
+document.addEventListener('mousedown', e => { document.querySelectorAll('.mdd.open').forEach(b => { if (!b.contains(e.target)) ddOpen(b, false); }); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.mdd.open').forEach(b => ddOpen(b, false)); });
 
 
 
@@ -1703,6 +1784,8 @@ function populateRegions() {
         });
 
     }
+    // the server picker only shows when there is a choice to make
+    regionSelect.style.display = regionSelect.options.length > 1 ? '' : 'none';
 
     initConnection(); // Automatically connect to the selected room
 
@@ -1711,7 +1794,7 @@ function populateRegions() {
 
 
 // ===================== SANDBOX =====================
-function sandboxPartyUrl(code) { return `${location.origin}${location.pathname}?sandbox=${code}`; }
+function sandboxPartyUrl(code) { return `${location.origin}${location.pathname}?sandbox=${code}${REGIONS.length > 1 && gameRegion ? '&region=' + gameRegion.id : ''}`; }
 // keep ?sandbox=CODE in the address bar while in a sandbox, so a refresh rejoins the same room
 function setSandboxUrl(code) {
     try {
@@ -3643,6 +3726,15 @@ function wcDrawExterior() {
 }
 // Water beyond the shoreline (server keeps everything inside WC_SHORE) and a shared-clock day/night cycle.
 const WC_SHORE = 1800, WC_DAY_MS = 12 * 60 * 1000;
+// Time zones: 12 bars of 2 hours around the world, each a third of a city column wide. CT (offset 0) runs through
+// Meridian Crossing; the city columns sit mid-bar at CT-9, CT-3, CT+3 and CT+9 (see the server's W_TZ_BARS).
+const WC_CLOCK_BASE = 9, WC_TZ_BARS = 12;
+function wcTzBarOf(px) {                       // { i: bar index from Central City's bar, tz: its offset }
+    const i = Math.round(wcWrapD(px - WC.center) / (WC.gap || 450000) * 3);
+    let tz = 2 * i - 3; if (tz < -11) tz += 24; if (tz > 11) tz -= 24;
+    return { i, tz };
+}
+function wcTzBarX(i) { return WC.center + i * (WC.gap || 450000) / 3; }      // centre x of bar i
 function wcDrawWater(s, W, H) {
     const Ld = WC.land || { x0: WC_SHORE, x1: WC.extent - WC_SHORE, y0: WC_SHORE, y1: WC.extent - WC_SHORE }, wob = Math.sin(Date.now() / 900) * 6;
     const rect = (x0, y0, x1, y1, col) => {
@@ -3781,8 +3873,19 @@ function wcMapDraw() {
     g.lineWidth = 1;
     for (let m = 0; m < 24; m++) { const lo = m * Math.PI / 12, pts = []; for (let la = -88; la <= 88; la += 2) pts.push(wcVecLL(la * Math.PI / 180, lo)); g.strokeStyle = m === 0 ? 'rgba(255,90,90,.8)' : 'rgba(255,255,255,.1)'; g.setLineDash(m === 0 ? [6, 5] : []); poly(pts); g.stroke(); }
     g.setLineDash([]); for (let la = -75; la <= 75; la += 15) { const pts = []; for (let lo = 0; lo <= 360; lo += 3) pts.push(wcVecLL(la * Math.PI / 180, lo * Math.PI / 180)); g.strokeStyle = la === 0 ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.08)'; poly(pts); g.stroke(); }
-    // time-zone labels along the equator
-    if (WC.gap) { g.font = 'bold 12px Ubuntu, sans-serif'; g.textAlign = 'center'; for (let c = 0; c < Math.round(WC.circ / WC.gap); c++) { const x = c * WC.gap + WC.gap / 2, tz = Math.round(wcWrapD(x - WC.center) / WC.gap) * 6, p = pr(wcVecLL(0, x / WC.circ * Math.PI * 2)); if (p[2] > 0.1) { g.fillStyle = 'rgba(255,255,255,.55)'; g.fillText(wcTzLabel(tz <= -12 ? tz + 24 : tz), p[0], p[1] - 6); } } }
+    // the 12 time-zone bars: alternate bars lightly shaded, a label in the middle of each one along the equator
+    if (WC.gap) {
+        g.font = 'bold 12px Ubuntu, sans-serif'; g.textAlign = 'center';
+        for (let i = -6; i < 6; i++) {
+            const x0 = wcTzBarX(i - 0.5), x1 = wcTzBarX(i + 0.5), lo0 = x0 / WC.circ * Math.PI * 2, lo1 = x1 / WC.circ * Math.PI * 2;
+            if (i % 2 === 0) { const pts = []; for (let la = -88; la <= 88; la += 4) pts.push(wcVecLL(la * Math.PI / 180, lo0)); for (let la = 88; la >= -88; la -= 4) pts.push(wcVecLL(la * Math.PI / 180, lo1)); g.fillStyle = 'rgba(255,255,255,.045)'; poly(pts, true); g.fill(); }
+            const bl = []; for (let la = -88; la <= 88; la += 2) bl.push(wcVecLL(la * Math.PI / 180, lo0));
+            const idl = wcTzBarOf(x0 - 1).tz === 11 && wcTzBarOf(x0 + 1).tz === -11;
+            g.strokeStyle = idl ? 'rgba(255,90,90,.8)' : 'rgba(255,255,255,.22)'; g.setLineDash(idl ? [6, 5] : [3, 4]); poly(bl); g.stroke(); g.setLineDash([]);
+            const p = pr(wcVecLL(0, wcTzBarX(i) / WC.circ * Math.PI * 2));
+            if (p[2] > 0.1) { g.fillStyle = 'rgba(255,255,255,.7)'; g.fillText(wcTzLabel(wcTzBarOf(wcTzBarX(i)).tz), p[0], p[1] - 6); }
+        }
+    }
     const kc = k * 0.75;                                                // px per chart unit, roughly, on the land
     // cities: outlines and districts when close
     if (kc > 0.004) for (const q of WC.cities) {
@@ -3917,8 +4020,8 @@ function wcMapToggle(on, mode) {
 
 // Sunlight follows longitude continuously (one full day round the globe); clocks show zone time, 6 hours per column.
 function wcDayPhase(px) { return (((Date.now() % WC_DAY_MS) / WC_DAY_MS + wcWrapD(px - WC.center) / (WC.circ || 1800000)) % 1 + 1) % 1; }
-function wcTzAt(px, py) { const c = wcCityHere(px, py ?? camera.y + canvas.height * fov / 2); if (c) return c.tz; let tz = Math.round(wcWrapD(px - WC.center) / (WC.gap || 450000)) * 6; if (tz <= -12) tz += 24; return tz; }
-function wcClock(px) { const tz = wcTzAt(px), h = ((6 + (Date.now() % WC_DAY_MS) / WC_DAY_MS * 24 + tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0') + ' ' + wcTzLabel(tz); }
+function wcTzAt(px, py) { const c = wcCityHere(px, py ?? camera.y + canvas.height * fov / 2); if (c) return c.tz; return wcTzBarOf(px).tz; }
+function wcClock(px) { const tz = wcTzAt(px), h = ((WC_CLOCK_BASE + (Date.now() % WC_DAY_MS) / WC_DAY_MS * 24 + tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0') + ' ' + wcTzLabel(tz); }
 function wcCityHere(px, py) { return (WC.cities || []).find(q => wcInCity(q, px, py)) || null; }
 function wcNightLevel() { const t = wcDayPhase(wcCamC()[0]), sun = Math.sin(t * Math.PI * 2); return Math.max(0, Math.min(1, (0.2 - sun) / 0.7)); }
 function wcWeather(px, py) {                                             // 0..1 strength, fading in over 3 km outside the city limit
@@ -4273,7 +4376,7 @@ function wcIfeEnsure() {
 }
 function wcIfeGo(p) { const I = wcIfe; if (I.page === 'games' && p !== 'games') I.game = null; I.page = p; wcIfeRender(true); }
 function wcIfeSeat(f) { const h = wcFnv((f.fn || '') + (f.from || '') + (typeof myId !== 'undefined' ? myId : '')); return f.cls === 'J' ? `${1 + h % 4}${'ACDF'[(h >>> 4) % 4]}` : `${12 + h % 30}${'ABCDEF'[(h >>> 4) % 6]}`; }
-function wcIfeClock(tz) { const dms = WC.dayMs || WC_DAY_MS, h = ((6 + (wcServerNow() % dms) / dms * 24 + tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
+function wcIfeClock(tz) { const dms = WC.dayMs || WC_DAY_MS, h = ((WC_CLOCK_BASE + (wcServerNow() % dms) / dms * 24 + tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
 function wcIfeRender(force) {
     const I = wcIfeEnsure(), f = wcFlight, flying = isWorldMode && f;
     if (!flying) { I.el.style.display = 'none'; I.pill.style.display = 'none'; I.userClosed = false; I.autoDone = false; I.movie = null; I.game = null; wcIfeStopTrack(); I.al = null; return; }
@@ -5155,9 +5258,9 @@ function wcGlobeGraticule(G, W, H) {
         const lo = m * Math.PI / 12, idl = m === 0, pts = [];
         for (let i = 0; i <= 48; i++) pts.push(wcVecLL(sg * (lat0 + (lat1 - lat0) * i / 48), lo));
         ctx.strokeStyle = idl ? 'rgba(255,90,90,.75)' : m % 6 === 0 ? 'rgba(255,255,255,.45)' : 'rgba(255,255,255,.2)'; ctx.setLineDash(idl ? [14, 10] : []); line(pts);
-        if ((idl || m % 6 === 3) && WC.gap) {                            // the date line, and the meridian through the middle of each zone
+        if ((idl || m % 2 === 1) && WC.gap) {                            // the date line, and the meridian through the middle of each 2-hour bar
             const la = Math.min(89 * deg, al), q = wcVecLL(sg * la, lo); if (wcDot(q, G.qc) > Math.cos(0.05)) {
-                const p = wcGlobeProj(q), x = lo / (Math.PI * 2) * C, tz0 = Math.round(wcWrapD(x - WC.center) / WC.gap) * 6, t = idl ? 'DATE LINE' : wcTzLabel(tz0 <= -12 ? tz0 + 24 : tz0);
+                const p = wcGlobeProj(q), x = lo / (Math.PI * 2) * C, t = idl ? 'DATE LINE' : wcTzLabel(wcTzBarOf(x).tz);
                 ctx.setLineDash([]); ctx.fillStyle = 'rgba(20,40,60,.75)'; ctx.fillText(t, X(p[0]) + 1, Y(p[1]) + 1); ctx.fillStyle = idl ? '#ffb0b0' : '#fff'; ctx.fillText(t, X(p[0]), Y(p[1]));
             }
         }
@@ -5396,7 +5499,7 @@ function wcDepartures(D) {
     const city = WC.cities.find(c => c.id === A.city), dms = WC.dayMs || WC_DAY_MS, rows = [], board = WC.air.board || 150000;
     for (const l of WC.air.legs) if (l.from === A.city) for (let k = Math.ceil((now - 60000 - l.off) / l.per), j = 0; j < 2; j++, k++) rows.push([k * l.per + l.off, l, k]);
     rows.sort((p, q) => p[0] - q[0]);
-    const clock = t => { const h = ((6 + (t % dms) / dms * 24 + city.tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); };
+    const clock = t => { const h = ((WC_CLOCK_BASE + (t % dms) / dms * 24 + city.tz) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); };
     const out = rows.slice(0, 10).map(([t, l, k]) => { const B = wcAp(l.to), sl = WC.airSlots && WC.airSlots.get(l.fn + '@' + k), g = A.stands && A.stands.length ? A.stands[(sl ? sl[0] : wcFnv(l.fn + ':' + k)) % A.stands.length][3] : '-', left = t - now;
         const st = left < 0 ? 'DEPARTED' : left < 40000 ? 'FINAL CALL' : left < board ? 'BOARDING' : 'GATE ' + g;
         return `${clock(t)} ${l.fn.padEnd(6)} ${B.code} ${WC.cities.find(c => c.id === l.to).name.toUpperCase().slice(0, 14).padEnd(14)} G${String(g).padEnd(3)} ${st}`; });
@@ -5429,7 +5532,7 @@ function wcGlyphs(g, text, cx, cy, h, col) {
 }
 function wcFestival(city, now = Date.now()) {
     const cu = city && WC.cultures && WC.cultures[city.culture]; if (!cu) return null;
-    const dms = WC.dayMs || WC_DAY_MS, hrs = 6 + now / dms * 24 + city.tz, day = Math.floor(hrs / 24), h = ((hrs % 24) + 24) % 24;
+    const dms = WC.dayMs || WC_DAY_MS, hrs = WC_CLOCK_BASE + now / dms * 24 + city.tz, day = Math.floor(hrs / 24), h = ((hrs % 24) + 24) % 24;
     return (day + cu.idx) % 3 === 0 && (h >= 18 || h < 1) ? cu : null;
 }
 WC.fw = [];
@@ -5575,7 +5678,7 @@ function wcRenderCards(p) {
 }
 // Server time: messages carry the server's clock now and then; departures are server times.
 function wcServerNow() { return Date.now() + (WC.clockSkew || 0); }
-function wcClockAt(t, tz) { const dms = WC.dayMs || WC_DAY_MS, h = ((6 + (t % dms) / dms * 24 + (tz || 0)) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
+function wcClockAt(t, tz) { const dms = WC.dayMs || WC_DAY_MS, h = ((WC_CLOCK_BASE + (t % dms) / dms * 24 + (tz || 0)) % 24 + 24) % 24; return String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'); }
 function wcItinCardsHtml(actions, cls) {
     const head = { east: 'Eastbound →', west: '← Westbound', north: '↑ Northbound', south: '↓ Southbound' }, groups = new Map();
     for (const a of actions) (groups.get(a.city) || groups.set(a.city, []).get(a.city)).push(a);
@@ -5608,7 +5711,7 @@ function phEl() {
 function phToggle(on) { phEl(); PH.open = on === undefined ? !PH.open : on; PH.el.classList.toggle('open', PH.open); if (PH.open) { PH.unread = 0; phBadge(); phRender(); } }
 function phGo(app) { PH.app = app; PH.chat = null; if (app === 'flights') worldSend('world_phone', { act: 'flights', from: PH.from || undefined }); if (app === 'trips') worldSend('world_phone', { act: 'trip' }); if (app === 'hotels') worldSend('world_phone', { act: 'hotels' }); if (app === 'msgs') worldSend('world_phone', { act: 'players' }); if (app === 'maps') { phToggle(false); wcMapToggle(true); return; } phRender(); }
 function phBadge() { const b = document.getElementById('ph-badge'); if (b) { b.textContent = PH.unread ? PH.unread : ''; b.style.display = PH.unread ? 'flex' : 'none'; } }
-function phLocalTime(tz) { const dms = WC.dayMs || WC_DAY_MS, hrs = 6 + Date.now() / dms * 24 + tz, h = ((hrs % 24) + 24) % 24; return { hh: String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'), day: Math.floor(hrs / 24), h }; }
+function phLocalTime(tz) { const dms = WC.dayMs || WC_DAY_MS, hrs = WC_CLOCK_BASE + Date.now() / dms * 24 + tz, h = ((hrs % 24) + 24) % 24; return { hh: String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0'), day: Math.floor(hrs / 24), h }; }
 function phMyTz() { const p = wcMyWorldPos(); return isWorldMode && WC.circ ? wcTzAt(p ? p.x : WC.pos.x, p ? p.y : undefined) : 0; }
 function phStatus() { const t = document.getElementById('ph-time'), l = document.getElementById('ph-loc'); if (!t) return; t.textContent = phLocalTime(phMyTz()).hh; const me = gameState.entities.find(e => e.id === myId), c = me && WC.scene === 'ext' ? wcCityHere(me.x, me.y) : null; l.textContent = c ? c.code : WC.scene === 'ext' ? '' : '🏠'; }
 function phHead(title, back = 'home') { return `<div class="ph-head"><button class="ph-back" data-go="${back}">‹</button><b>${title}</b></div>`; }
@@ -5875,10 +5978,7 @@ function drawWorldMinimap() {
 }
 
 function connectWS(regionStr, modeStr) {
-
-    const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-
-    ws = new WebSocket(protocol + window.location.host);
+    ws = new WebSocket(regionWsUrl());           // the selected region's server (this site itself for the hub)
 
     ws.binaryType = 'arraybuffer'
 
