@@ -171,6 +171,7 @@ style.innerHTML = `
         transform: translateY(0);
 
     }
+    #stats-panel.peek .stat-bar { pointer-events: none; }
 
     #xp-bar {
 
@@ -374,7 +375,7 @@ function renderShopContent(category) {
 
             let canAfford = myProfile.coins >= item.cost;
 
-            btnHtml = `<button class="shop-btn btn-buy" ${!canAfford ? 'disabled' : ''} onclick="wsSendObj(({type:'buy_item', category:'${category}', itemId:'${item.id}'}))">Buy (🪙 ${item.cost})</button>`;
+            btnHtml = `<button class="shop-btn btn-buy" ${!canAfford ? 'disabled' : ''} onclick="wsSendObj(({type:'buy_item', category:'${category}', itemId:'${item.id}'}))">Buy (${ico('coin')} ${item.cost})</button>`;
 
         }
 
@@ -419,7 +420,40 @@ let sandboxHoldLevel = false;        // the on-screen "hold to level up" button 
 let pendingSandboxCode = (() => { try { const c = new URLSearchParams(location.search).get('sandbox'); return c ? c.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 6) : null; } catch (e) { return null; } })();
 // FFA rules (no teams): everyone not on your team is an enemy colour
 const isFfaLike = m => m === 'FFA' || m === 'MAZE' || m === 'SANDBOX';
-const MODE_LABELS = { FFA: '⚔️ Free For All', '2TDM': '🔵 2 Teams', '4TDM': '🟪 4 Teams', MAZE: '🧱 Maze', SANDBOX: '🛠️ Sandbox' };
+// ---- built-in SVG icons --------------------------------------------------------------------------------------------
+// /icons.js (loaded before this file) defines window.GAME_ICONS = { name: data-URL }. Every icon can be replaced by a
+// developer in the admin panel; the replacement is stored in the database, so it survives redeploys.
+const GI = window.GAME_ICONS || {};
+function ico(name, cls) { const s = GI[name]; return s ? `<img class="gi${cls ? ' ' + cls : ''}" src="${s}" alt="" draggable="false">` : ''; }
+window.ico = ico;
+const _icoImgs = new Map();
+function icoImg(name) {                 // the same icons for canvas drawing (map markers, labels)
+    let im = _icoImgs.get(name);
+    if (!im && GI[name]) { im = new Image(); im.src = GI[name]; _icoImgs.set(name, im); }
+    return im || null;
+}
+function drawIco(g, name, x, y, size) { const im = icoImg(name); if (im && im.complete && im.naturalWidth) { g.drawImage(im, x - size / 2, y - size / 2, size, size); return true; } return false; }
+// text that comes from the server (notices, shop labels) still carries emojis: swap the ones we have icons for
+const EMOJI_ICON = { '🪙': 'coin', '💵': 'cash', '💰': 'cash', '💸': 'cash', '⭐': 'score', '🌟': 'score', '💼': 'job', '🚗': 'car', '🏎': 'car', '🚕': 'taxi', '🚖': 'taxi',
+    '🎁': 'gift', '🏨': 'hotel', '🛏': 'hotel', '🗺': 'map', '❓': 'help', '🛡': 'shield', '📱': 'phone', '🏠': 'home', '🏡': 'home', '🏧': 'atm', '🏦': 'bank', '🚘': 'dealer',
+    '🏛': 'hall', '🛍': 'mall', '🛒': 'shop', '🏫': 'school', '⛽': 'fuel', '🖼': 'attraction', '✈': 'airport', '🛫': 'airport', '🛬': 'airport', '📍': 'pin', '🌍': 'globe',
+    '🌐': 'globe', '🧭': 'navigate', '🎫': 'ticket', '🎟': 'ticket', '🔒': 'lock', '✅': 'check', '✔': 'check', '⚠': 'warning', 'ℹ': 'info', '🛠': 'wrench', '🔧': 'wrench',
+    '📢': 'megaphone', '📣': 'megaphone', '💬': 'chat', '🎉': 'party', '🎊': 'party', '🏆': 'trophy', '⚙': 'settings', '🕐': 'clock', '⏰': 'clock', '🎵': 'music', '🎶': 'music',
+    '🎬': 'movie', '🎮': 'gamepad', '🍽': 'dining', '📦': 'package', '🏁': 'finish', '⬅': 'arrow_left', '➡': 'arrow_right', '⬆': 'arrow_up', '↩': 'uturn',
+    '🔰': 'tank', '👑': 'role_owner', '📋': 'copy', '⚡': 'perk_work', '❤': 'perk_regen', '➕': 'perk_regen', '🎯': 'perk_damage', '🔭': 'perk_vision', '🏷': 'perk_discount',
+    '👟': 'perk_speed', '🏃': 'perk_speed', '💎': 'perk_discount', '🧾': 'perk_insurance', '🚀': 'perk_car', '🩹': 'item_med', '⛑': 'item_med', '💊': 'item_pill',
+    '🍔': 'item_food', '🍕': 'item_food', '🍣': 'item_food', '🌮': 'item_food', '🍜': 'item_food', '🥐': 'item_food', '🥤': 'item_drink', '🧋': 'item_drink', '☕': 'item_drink',
+    '🍦': 'item_sweet', '🍨': 'item_sweet', '🍩': 'item_sweet', '🎧': 'item_audio', '🛸': 'item_drone', '🕶': 'item_glasses', '🧥': 'item_wear', '🏪': 'shop' };
+const EMOJI_RE = new RegExp('(?:' + Object.keys(EMOJI_ICON).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\uFE0F?', 'gu');
+function emojiIcons(html) { return String(html).replace(EMOJI_RE, m => { const k = EMOJI_ICON[m.replace(/\uFE0F/g, '')]; return k && GI[k] ? ico(k) : m; }); }
+function emojiStrip(txt) { return String(txt).replace(EMOJI_RE, '').replace(/^\s+/, ''); }     // for canvas text / plain labels
+window.emojiIcons = emojiIcons;
+(function iconsInit() {
+    for (const el of document.querySelectorAll('[data-ico]')) el.outerHTML = ico(el.dataset.ico);
+    if (GI.coin) document.documentElement.style.setProperty('--ico-coin', `url("${GI.coin}")`);
+})();
+const MODE_LABELS = { FFA: 'Free For All', '2TDM': '2 Teams', '4TDM': '4 Teams', MAZE: 'Maze', SANDBOX: 'Sandbox' };
+const MODE_ICONS = { FFA: 'mode_ffa', '2TDM': 'mode_2tdm', '4TDM': 'mode_4tdm', MAZE: 'mode_maze', SANDBOX: 'mode_sandbox', WORLD: 'mode_world' };
 const MODE_ORDER = ['FFA', '2TDM', '4TDM', 'MAZE', 'SANDBOX'];
 const MODE_TITLES = { FFA: 'FFA', '2TDM': '2 Teams', '4TDM': '4 Teams', MAZE: 'Maze', SANDBOX: 'Sandbox' };
 
@@ -609,7 +643,7 @@ function powerupColor(type) {
     return POWERUP_COLORS[type] || "#ffffff";
 }
 
-// Spawn shield flash: the tank's own colour blending towards a brighter version of it and back. The flashes speed up
+// Spawn shield flash: the tank's own colour snapping to a brighter version of it and back. The flashes speed up
 // as the shield runs out (sh = whole seconds left), so you can see it ending.
 const _flashCache = new Map();
 function shieldFlashColor(hex, sh) {
@@ -620,18 +654,21 @@ function shieldFlashColor(hex, sh) {
         if (rgb.some(isNaN)) rgb = [0, 178, 225];
         _flashCache.set(hex, rgb);
     }
+    // instant on/off flashing (no fade): the body snaps between its own colour and a brighter one
     const hz = sh <= 2 ? 4 : sh <= 5 ? 2.6 : 1.6;
-    const k = 0.55 * (0.5 - 0.5 * Math.cos(performance.now() / 1000 * hz * Math.PI * 2));   // 0 → 0.55 → 0
-    const c = v => Math.round(v + (255 - v) * k);
-    return '#' + rgb.map(v => c(v).toString(16).padStart(2, '0')).join('');
+    if (Math.floor(performance.now() / 1000 * hz * 2) % 2 === 0) return hex;
+    if (!rgb.bright) rgb.bright = '#' + rgb.map(v => Math.round(v + (255 - v) * 0.55).toString(16).padStart(2, '0')).join('');
+    return rgb.bright;
 }
 // Your own tank also gets a countdown under it while the spawn shield lasts.
 function drawSpawnShield(g, en, mine) {
     if (mine) {
         const y = scaleSize(en.radius) * 1.55 + scaleSize(22);
         g.font = `bold ${Math.max(11, scaleSize(13))}px Ubuntu, sans-serif`; g.textAlign = 'center'; g.lineJoin = 'round';
-        const txt = en.shb ? `🛡 Spawn shield ${en.sh}s · move, shoot or aim to drop it` : `🛡 Spawn shield ${en.sh}s`;
-        g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(txt, 0, y); g.fillStyle = '#bff0ff'; g.fillText(txt, 0, y);
+        const txt = en.shb ? `Spawn shield ${en.sh}s · move or shoot to drop it` : `Spawn shield ${en.sh}s`;
+        const fs = Math.max(11, scaleSize(13)), tw = g.measureText(txt).width, im = icoImg('shield');
+        g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(txt, fs * 0.6, y); g.fillStyle = '#bff0ff'; g.fillText(txt, fs * 0.6, y);
+        if (im && im.complete && im.naturalWidth) g.drawImage(im, -tw / 2 + fs * 0.6 - fs * 1.35, y - fs * 0.95, fs * 1.15, fs * 1.15);
     }
 }
 // Equilateral triangle with circumradius R, pointing along +x (drones).
@@ -1566,6 +1603,7 @@ function populateModes() {
         modeSelect.appendChild(opt);
 
     }
+    modeSelect.dataset.count = modes.length;
 
     // A party link wins; otherwise restore the saved mode if it still exists
     const savedMode = localStorage.getItem('preferredGameMode');
@@ -1589,7 +1627,25 @@ function populateModes() {
     }
 
     populateRegions();
+    renderModePick();
 
+}
+
+// The visible mode picker: one SVG button per mode. The hidden <select> stays the source of truth (every other piece of
+// code reads it), a click just sets it and fires its normal "change" event.
+function renderModePick() {
+    const sel = document.getElementById('gameModeInput'), box = document.getElementById('mode-pick'); if (!sel || !box) return;
+    const opts = [...sel.options].filter(o => !o.disabled), key = opts.map(o => o.value).join(',');
+    if (box.dataset.key !== key) {
+        box.dataset.key = key; box.innerHTML = '';
+        for (const o of opts) {
+            const b = document.createElement('button'); b.type = 'button'; b.dataset.mode = o.value; b.setAttribute('role', 'radio');
+            b.innerHTML = ico(MODE_ICONS[o.value] || 'mode_ffa') + '<span></span>'; b.querySelector('span').textContent = MODE_LABELS[o.value] || o.textContent;
+            b.onclick = () => { if (sel.value === o.value) return; sel.value = o.value; sel.dispatchEvent(new Event('change')); renderModePick(); };
+            box.appendChild(b);
+        }
+    }
+    for (const b of box.children) { const on = b.dataset.mode === sel.value; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
 }
 
 
@@ -1608,7 +1664,7 @@ function populateRegions() {
         const code = pendingSandboxCode || (sandboxInfo && sandboxInfo.code) || 'new';
         let opt = document.createElement('option');
         opt.value = code;
-        opt.innerText = code === 'new' ? '🔒 New private room' : `🔒 Private room ${code}`;
+        opt.innerText = code === 'new' ? 'New private room' : `Private room ${code}`;
         regionSelect.appendChild(opt);
 
     } else if (serverData[mode]) {
@@ -1619,7 +1675,7 @@ function populateRegions() {
 
             opt.value = srv.id;
 
-            opt.innerText = `🌐 ${srv.name} (${srv.players} Players)`;
+            opt.innerText = `${srv.name} (${srv.players} Players)`;
 
             regionSelect.appendChild(opt);
 
@@ -1646,7 +1702,7 @@ function setSandboxUrl(code) {
 function copyPartyLink(btn) {
     if (!sandboxInfo || !sandboxInfo.code) return;
     const url = sandboxPartyUrl(sandboxInfo.code);
-    const done = ok => { if (!btn) return; const t = btn.dataset.label || btn.innerText; btn.dataset.label = t; btn.innerText = ok ? '✅ Link copied!' : url; setTimeout(() => { btn.innerText = btn.dataset.label; }, ok ? 1500 : 6000); };
+    const done = ok => { if (!btn) return; const t = btn.dataset.html || btn.innerHTML; btn.dataset.html = t; if (ok) btn.innerHTML = ico('check') + ' Link copied!'; else btn.innerText = url; setTimeout(() => { btn.innerHTML = btn.dataset.html; }, ok ? 1500 : 6000); };
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(url).then(() => done(true), () => fallback());
     else fallback();
     function fallback() {
@@ -1669,8 +1725,8 @@ function renderSandboxUi() {
     if (panel) panel.style.display = inSbx ? 'block' : 'none';
     if (!inSbx) return;
     const who = sandboxInfo.players > 1 ? `${sandboxInfo.players} players` : 'just you';
-    document.getElementById('sandbox-menu-text').innerHTML = `🔒 Private sandbox <b>${sandboxInfo.code}</b> · ${who}<br><span style="font-size:12px">Share the party link to let friends join. Hold K in game to level up.</span>`;
-    document.getElementById('sbx-title').innerText = `🛠️ Sandbox ${sandboxInfo.code} · ${who}`;
+    document.getElementById('sandbox-menu-text').innerHTML = `${ico('lock')} Private sandbox <b>${sandboxInfo.code}</b> · ${who}<br><span style="font-size:12px">Share the party link to let friends join. Hold K in game to level up.</span>`;
+    document.getElementById('sbx-title').innerHTML = `${ico('mode_sandbox')} Sandbox ${escapeHTML(sandboxInfo.code)} · ${escapeHTML(who)}`;
     const ids = { 'sbx-shapes': sandboxInfo.shapeCount, 'sbx-size': sandboxInfo.size, 'sbx-bots': sandboxInfo.botCount };
     for (const id in ids) { const el = document.getElementById(id); if (document.activeElement !== el) el.value = ids[id]; el.disabled = !sandboxInfo.owner; }
     document.getElementById('sbx-apply').style.display = sandboxInfo.owner ? '' : 'none';
@@ -1691,7 +1747,7 @@ function applyArenaInfo(d) {
         sandboxInfo = d.sandbox; pendingSandboxCode = null;
         setSandboxUrl(sandboxInfo.code);
         const opt = document.querySelector('#regionInput option');           // a reconnect rejoins this room, not a new one
-        if (opt && document.getElementById('gameModeInput').value === 'SANDBOX') { opt.value = sandboxInfo.code; opt.innerText = `🔒 Private room ${sandboxInfo.code}`; }
+        if (opt && document.getElementById('gameModeInput').value === 'SANDBOX') { opt.value = sandboxInfo.code; opt.innerText = `Private room ${sandboxInfo.code}`; }
     } else sandboxInfo = null;
     if (!myId && !isWorldMode) { camera.x = arenaSize / 2 - (canvas.width * fov) / 2; camera.y = arenaSize / 2 - (canvas.height * fov) / 2; }
     renderSandboxUi();
@@ -2384,13 +2440,13 @@ function wcRenderChip() {
     html += `<div class="wc-row${nb ? ' wc-new' : ''}"><span class="wc-ico">⭐</span><span><small>SCORE · LEVEL ${myStats.level || 1}</small><b>${numberWithCommas(Math.floor(myStats.score || 0))}</b></span><button class="wc-btn" data-act="garage">🛡 Garage${nb ? ` <em class="wc-badge">${nb}</em>` : ''} <kbd>G</kbd></button></div>`;
     html += `<div class="wc-row"><button class="wc-btn" data-act="taxi">🚕 Taxi</button><button class="wc-btn" data-act="map">🗺 Map <kbd>M</kbd></button><button class="wc-btn" data-act="help">❓ <kbd>H</kbd></button></div>`;
     if (chip.dataset.h !== html) {
-        chip.dataset.h = html; chip.innerHTML = html;
+        chip.dataset.h = html; chip.innerHTML = emojiIcons(html);
         chip.querySelectorAll('.wc-btn').forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); const a = b.dataset.act; if (a === 'gig') wcGigKey(); else if (a === 'taxi') wcMapToggle(true, 'taxi'); else if (a === 'garage') wcGarageToggle(true); else if (a === 'help') wcTutorialOpen(0); else wcMapToggle(true); }));
     }
 }
 function wcToast(msg, level) {
     const box = document.getElementById('world-toast'); if (!box) return;
-    const el = document.createElement('div'); el.className = 'wt ' + (level || ''); el.textContent = msg; box.appendChild(el);
+    const el = document.createElement('div'); el.className = 'wt ' + (level || ''); el.innerHTML = emojiIcons(escapeHTML(msg)); box.appendChild(el);
     while (box.children.length > 3) box.removeChild(box.firstChild);
     setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 500); }, 4200);
 }
@@ -2411,7 +2467,7 @@ function wcRenderPrompt() {
         return `<button class="wp-btn" ${a.on === false ? 'disabled' : ''} data-a="${escapeHTML(a.a)}">${key}${escapeHTML(a.label)}</button>`;
     }).join('');
     el.className = p.mini ? 'mini' : p.pick ? 'wide' : '';
-    el.innerHTML = `<div class="wp-title">${escapeHTML(p.title || '')}</div>${(p.lines || []).map(l => `<div class="wp-line">${escapeHTML(l)}</div>`).join('')}${acts ? `<div class="wp-actions">${acts}</div>` : ''}`;
+    el.innerHTML = emojiIcons(`<div class="wp-title">${escapeHTML(p.title || '')}</div>${(p.lines || []).map(l => `<div class="wp-line">${escapeHTML(l)}</div>`).join('')}${acts ? `<div class="wp-actions">${acts}</div>` : ''}`);
     el.dataset.id = p.id; el.style.display = 'block';
     el.querySelectorAll('.wp-btn').forEach(b => b.addEventListener('click', (ev) => { ev.stopPropagation(); worldSend('world_interact', { id: p.id, a: b.dataset.a }); }));
 }
@@ -2843,7 +2899,7 @@ function wcRenderFlight() {
     const ph = f.ph === 'air' ? (f.alt >= 0.99 ? 'Cruising' : f.rem > f.total * 0.5 ? 'Climbing' : 'Descending') : PH[f.ph] || '';
     const prog = Math.max(0, Math.min(1, 1 - f.rem / (f.total || 1)));
     const eta = Math.max(0, f.eta), m = Math.floor(eta / 60), sec = String(eta % 60).padStart(2, '0');
-    wcFlightEl.innerHTML = `<div style="display:flex;justify-content:space-between;gap:14px;font-weight:700;font-size:15px"><span>✈ ${escapeHTML(f.fromCode)} → ${escapeHTML(f.toCode)} · ${{ east: 'Eastbound', west: 'Westbound', north: 'Northbound', south: 'Southbound' }[f.dir] || ''}</span><span style="color:#9fd8ff">${m}:${sec}</span></div>`
+    wcFlightEl.innerHTML = emojiIcons(`<div style="display:flex;justify-content:space-between;gap:14px;font-weight:700;font-size:15px"><span>✈ ${escapeHTML(f.fromCode)} → ${escapeHTML(f.toCode)} · ${{ east: 'Eastbound', west: 'Westbound', north: 'Northbound', south: 'Southbound' }[f.dir] || ''}</span><span style="color:#9fd8ff">${m}:${sec}</span></div>`)
         + `<div style="color:#9fd8ff;margin:3px 0 6px">${escapeHTML(ph)} · to ${escapeHTML(f.toName)} (${wcTzLabel(f.tz)}) · ${Math.round(f.alt * 11000).toLocaleString()} m · ${f.kmh.toLocaleString()} km/h</div>`
         + `<div style="height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden"><div style="height:100%;width:${(prog * 100).toFixed(1)}%;background:linear-gradient(90deg,#2fa8f0,#7fe0ff)"></div></div>`;
     wcFlightEl.style.display = 'block';
@@ -3093,7 +3149,7 @@ function pilMenu(m) {
         <div class="pm-sub">${escapeHTML(m.name)} · pay ${pilFmt(m.rate)} coins per 1000 km on a safe landing · a crash costs your life</div>
         <div class="pm-list">${m.list.map(r => `<button class="pm-row" data-to="${escapeHTML(r.to)}"><span class="pm-code">${escapeHTML(r.code)}</span><span class="pm-name">${escapeHTML(r.name)}<small>${escapeHTML(r.acName)} · ${pilFmt(r.km)} km</small></span><b>${pilFmt(r.pay)} 🪙</b></button>`).join('')}</div>
         <div class="pm-foot">Taxi to a runway · full thrust · rotate at Vr · gear up · autopilot (H) to cruise · descend about 172 ft per km to go · APP (L) for the approach · gear down, flaps FULL · touch down gently on the runway and stop.</div></div>`;
-    document.body.appendChild(el); PIL.menuEl = el;
+    el.innerHTML = emojiIcons(el.innerHTML); document.body.appendChild(el); PIL.menuEl = el;
     el.addEventListener('pointerdown', ev => ev.stopPropagation()); el.addEventListener('mousedown', ev => ev.stopPropagation());
     el.querySelector('.pm-x').addEventListener('click', ev => { ev.stopPropagation(); pilMenuClose(); });
     el.addEventListener('click', ev => { if (ev.target === el) pilMenuClose(); });
@@ -3281,7 +3337,7 @@ function wcRenderBanners() {
         const t = wcTaxi, ph = t.phase === 'coming' ? `On its way · ~${t.eta}s` : t.phase === 'waiting' ? `Waiting for you (${t.wait}s) – walk up and press F` : `Riding · ~${t.eta}s to go`;
         html += box('#f2c014', `<div style="display:flex;justify-content:space-between;gap:12px;font-weight:700"><span>🚕 Taxi to ${escapeHTML(t.label)}</span><span style="color:#ffe08a">${t.fare} coins</span></div><div style="color:#ffe9a8">${ph}</div>`);
     }
-    if (wcBannerEl.dataset.h !== html) { wcBannerEl.dataset.h = html; wcBannerEl.innerHTML = html; }
+    if (wcBannerEl.dataset.h !== html) { wcBannerEl.dataset.h = html; wcBannerEl.innerHTML = emojiIcons(html); }
     wcBannerEl.style.top = (wcFlight ? 130 : 54) + 'px';
 }
 setInterval(() => { if (isWorldMode) wcRenderBanners(); }, 250);
@@ -3618,13 +3674,14 @@ function wcDrawNav(s, W, H) {
     ctx.fill(); ctx.stroke(); ctx.restore();
     // turn-by-turn banner
     const fmt = d => { const m = Math.round(d / 10 / 10) * 10; return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : (m < 10 ? 'now' : m + ' m'); };
-    const ICON = { left: '⬅', right: '➡', uturn: '↩', arrive: '🏁' }, WORD = { left: 'Turn left', right: 'Turn right', uturn: 'Make a U-turn', arrive: 'Arrive at ' + n.label };
+    const ICON = { left: 'arrow_left', right: 'arrow_right', uturn: 'uturn', arrive: 'finish' }, WORD = { left: 'Turn left', right: 'Turn right', uturn: 'Make a U-turn', arrive: 'Arrive at ' + n.label };
     let line1, line2;
-    if (man) { line1 = `${ICON[man.turn]}  ${man.d < 120 ? '' : 'In ' + fmt(man.d) + ': '}${WORD[man.turn]}`; line2 = `${n.label} · ${fmt(r && r.len ? Math.hypot(n.x - cx, n.y - cy) : Math.hypot(n.x - cx, n.y - cy))} to go`; }
-    else { line1 = `⬆  Continue to ${n.label}`; line2 = fmt(Math.hypot(n.x - cx, n.y - cy)) + ' to go'; }
-    ctx.save(); ctx.textAlign = 'center'; ctx.font = 'bold 22px sans-serif'; const bw = Math.max(260, ctx.measureText(line1).width + 50);
+    let navIc = 'arrow_up';
+    if (man) { navIc = ICON[man.turn] || 'arrow_up'; line1 = `${man.d < 120 ? '' : 'In ' + fmt(man.d) + ': '}${WORD[man.turn]}`; line2 = `${n.label} · ${fmt(r && r.len ? Math.hypot(n.x - cx, n.y - cy) : Math.hypot(n.x - cx, n.y - cy))} to go`; }
+    else { line1 = `Continue to ${n.label}`; line2 = fmt(Math.hypot(n.x - cx, n.y - cy)) + ' to go'; }
+    ctx.save(); ctx.textAlign = 'center'; ctx.font = 'bold 22px sans-serif'; const tw1 = ctx.measureText(line1).width, bw = Math.max(260, tw1 + 90);
     ctx.fillStyle = 'rgba(10,22,40,.88)'; ctx.fillRect(W / 2 - bw / 2, 64, bw, 62); ctx.strokeStyle = '#2fa8f0'; ctx.lineWidth = 2; ctx.strokeRect(W / 2 - bw / 2, 64, bw, 62);
-    ctx.fillStyle = '#fff'; ctx.fillText(line1, W / 2, 94); ctx.font = '14px sans-serif'; ctx.fillStyle = '#9fd8ff'; ctx.fillText(line2 + '   (N: change)', W / 2, 115); ctx.restore();
+    ctx.fillStyle = '#fff'; ctx.fillText(line1, W / 2 + 18, 94); drawIco(ctx, navIc, W / 2 + 18 - tw1 / 2 - 22, 86, 30); ctx.font = '14px sans-serif'; ctx.fillStyle = '#9fd8ff'; ctx.fillText(line2 + '   (N: change)', W / 2, 115); ctx.restore();
 }
 // ---- city limit + toll gates (the server charges the toll; see W_BORDER / W_TOLL) ------------------------------
 const WC_BORDER = 19500, WC_TOLL = 20;
@@ -3733,9 +3790,9 @@ function wcMapDraw() {
         const p = prXY(q[1], q[2]); if (!onScr(p)) continue;
         if (q[0] === 'w') { if (kc < 0.012) continue; g.fillStyle = q[4] || '#c33'; g.fillRect(p[0] - 2.5, p[1] - 2.5, 5, 5); }
         else if (q[0] === 'a') { if (kc < 0.03) continue; g.fillStyle = '#1b7a3d'; g.fillRect(p[0] - 1.5, p[1] - 1.5, 3, 3); }
-        else if (q[0] !== 'airport') { g.font = '15px sans-serif'; g.fillText({ bank: '🏦', dealer: '🚘', hall: '🏛', mall: '🛍', megamall: '🛍', school: '🏫', hotel: '🏨', fuel: '⛽', attr: '🖼' }[q[0]] || '•', p[0], p[1] + 5); }
+        else if (q[0] !== 'airport') { const nm = { bank: 'bank', dealer: 'dealer', hall: 'hall', mall: 'mall', megamall: 'mall', school: 'school', hotel: 'hotel', fuel: 'fuel', attr: 'attraction' }[q[0]]; if (!nm || !drawIco(g, nm, p[0], p[1], 17)) { g.font = '15px sans-serif'; g.fillText('•', p[0], p[1] + 5); } }
     }
-    for (const a of WC.airports || []) { const p = prXY(a.door.x, a.door.y); if (!onScr(p)) continue; g.font = `${kc > 0.03 ? 20 : 14}px sans-serif`; g.fillText('✈', p[0], p[1] + 5); if (kc > 0.01) { g.font = 'bold 11px Ubuntu'; g.fillStyle = '#ffd23d'; g.fillText(a.code, p[0], p[1] + 18); } }
+    for (const a of WC.airports || []) { const p = prXY(a.door.x, a.door.y); if (!onScr(p)) continue; drawIco(g, 'airport', p[0], p[1], kc > 0.03 ? 22 : 16); if (kc > 0.01) { g.font = 'bold 11px Ubuntu'; g.fillStyle = '#ffd23d'; g.fillText(a.code, p[0], p[1] + 18); } }
     const placed = []; g.font = 'bold 13px Ubuntu, sans-serif';
     for (const q of WC.cities.slice().sort((a, b) => (b.size || 0) - (a.size || 0))) {
         const p = prXY(q.cx, q.cy); if (!onScr(p)) continue;
@@ -3748,7 +3805,7 @@ function wcMapDraw() {
     if (WC.air) for (const P of wcAiActive(now)) { const a = wcAiAt(P, now); if (!a || (a.alt <= 0 && kc < 0.03)) continue; const p = pr(a.q); if (!onScr(p)) continue; const p2 = pr(wcNorm([a.q[0] + a.h[0] * 1e-3, a.q[1] + a.h[1] * 1e-3, a.q[2] + a.h[2] * 1e-3])), ang = Math.atan2(p2[1] - p[1], p2[0] - p[0]);
         g.save(); g.translate(p[0], p[1]); g.rotate(ang); g.fillStyle = wcAirline(P.liv.split(':')[0]).c1 || '#fff'; g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.beginPath(); g.moveTo(8, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore(); }
     const pin = wcMapSel || (n && { x: n.x, y: n.y, label: n.label });
-    if (pin) { const p = prXY(pin.x, pin.y); if (p[2] > 0) { g.font = '22px sans-serif'; g.fillText('📍', p[0], p[1]); g.font = 'bold 13px sans-serif'; g.fillStyle = '#000'; g.fillText(pin.label || '', p[0] + 1, p[1] - 22); g.fillStyle = '#fff'; g.fillText(pin.label || '', p[0], p[1] - 23); } }
+    if (pin) { const p = prXY(pin.x, pin.y); if (p[2] > 0) { drawIco(g, 'pin', p[0], p[1] - 9, 24); g.font = 'bold 13px sans-serif'; g.fillStyle = '#000'; g.fillText(pin.label || '', p[0] + 1, p[1] - 22); g.fillStyle = '#fff'; g.fillText(pin.label || '', p[0], p[1] - 23); } }
     // you (inside a building: drawn at that building's entrance, not at the interior's own coordinates)
     const myPos = wcMyWorldPos(), mq = wcMyQ();
     if (mq) { const p = pr(mq); if (p[2] > 0) {
@@ -3765,13 +3822,13 @@ function wcMapAnimate() {                                               // eases
     wcMapDraw(); M.raf = requestAnimationFrame(wcMapAnimate);
 }
 function wcMapBuild() {
-    const btn = document.createElement('button'); btn.textContent = '🗺 Map';
+    const btn = document.createElement('button'); btn.innerHTML = ico('map') + ' Map';
     btn.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:60;padding:8px 20px;border:0;border-radius:20px;background:#1d6fa5;color:#fff;font:bold 15px sans-serif;cursor:pointer;display:none;box-shadow:0 2px 8px rgba(0,0,0,.45)';
     btn.onclick = () => wcMapToggle(true); document.body.appendChild(btn);
     const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;z-index:155;background:rgba(3,6,14,.86);display:none;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;font-family:sans-serif';
     ov.innerHTML = '<canvas id="wc-map-cv" style="border-radius:50%;cursor:grab;touch-action:none"></canvas><div id="wc-map-side" style="display:flex;flex-direction:column;gap:6px;width:250px;flex:0 0 250px;max-height:94vh;overflow-y:auto;padding-right:4px"></div>';
     document.body.appendChild(ov);
-    const side = ov.querySelector('#wc-map-side'), mk = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'padding:9px 12px;border:0;border-radius:8px;background:#26496b;color:#fff;font:bold 14px sans-serif;cursor:pointer;text-align:left'; b.onclick = f; side.appendChild(b); return b; };
+    const side = ov.querySelector('#wc-map-side'), mk = (t, f) => { const b = document.createElement('button'); b.innerHTML = emojiIcons(escapeHTML(t)); b.style.cssText = 'padding:9px 12px;border:0;border-radius:8px;background:#26496b;color:#fff;font:bold 14px sans-serif;cursor:pointer;text-align:left'; b.onclick = f; side.appendChild(b); return b; };
     side.innerHTML = '<div style="color:#fff;font:bold 18px sans-serif">World map</div><div style="color:#9fd8ff;font-size:13px">Drag to spin the globe, scroll to zoom, click to pick a destination.</div>';
     for (const [t, m] of [['🏠 Home', 'home'], ['🚗 My car', 'car'], ['💼 Nearest workplace', 'work'], ['🏧 Nearest ATM', 'atm'], ['🏦 Central Bank', 'bank'], ['🚘 Car Dealership', 'dealer'], ['✈ Nearest airport', 'airport'], ['⛽ Nearest fuel', 'fuel'], ['🏨 Hotel', 'hotel'], ['🛒 Grocery', 'shop'], ['🛍 Mall', 'mall']]) mk(t, () => { if (wcMapEl.taxi) { worldSend('world_taxi', { act: 'hail', t: m }); wcMapToggle(false); } else { wcSetNav(m); wcMapToggle(false); } });
     mk('🧭 Navigate to selected point', () => { if (wcMapSel) { wcSetNav('pin', wcMapSel); wcMapToggle(false); } else wcToast('Click the map first.'); }).style.background = '#1d8a4f';
@@ -3826,7 +3883,7 @@ function wcMapToggle(on, mode) {
     if (!wcMapEl) wcMapBuild();
     const M = wcMapEl; M.ov.style.display = on ? 'flex' : 'none'; M.taxi = mode === 'taxi';
     const pos = wcMyWorldPos();
-    const hint = M.ov.querySelector('#wc-map-side div:nth-child(2)'); if (hint) hint.textContent = (M.taxi ? '🚕 Taxi mode: pick a place below, or click the globe then “Taxi to selected point”.' : 'Drag to spin the globe, scroll to zoom, click to pick a destination.') + (pos && pos.inside ? ' You are inside a building – the map shows you at its entrance.' : '');
+    const hint = M.ov.querySelector('#wc-map-side div:nth-child(2)'); if (hint) hint.innerHTML = (M.taxi ? ico('taxi') + ' Taxi mode: pick a place below, or click the globe then “Taxi to selected point”.' : 'Drag to spin the globe, scroll to zoom, click to pick a destination.') + (pos && pos.inside ? ' You are inside a building – the map shows you at its entrance.' : '');
     if (on) {
         if (!WC.circ || !pos) { M.ov.style.display = 'none'; wcToast('The map is still loading – try again in a moment.', 'warn'); return; }
         const sz = Math.floor(Math.min(innerWidth > 640 ? innerWidth - 300 : innerWidth - 24, innerHeight - 40, 860)); M.cv.width = M.cv.height = Math.max(320, sz); M.cv.style.width = M.cv.style.height = M.cv.width + 'px'; M.vkey = null;
@@ -4140,7 +4197,7 @@ const WC_IFE_TH = {
     HP: { name: 'HOPSCREEN', tag: 'Hopper', nav: 'top', cls: 'ife-hp', bg1: '#1a1a1a', bg2: '#2a2a2a', route: '#ff6f00', welcome: 'Hi! You hopped on.', sub: 'Films are 3 coins. Snacks are cheap. Smiles are free.', ads: 1 },
     PL: { name: 'PRAIRIE LINK', tag: 'Prairie Link', nav: 'top', cls: 'ife-pl', bg1: '#123b26', bg2: '#1e5631', route: '#f1c40f', welcome: 'Welcome aboard', sub: 'A short hop – sit back and watch the fields go by.', lite: 1 }
 };
-const WC_IFE_PAGES = [['home', '⌂', 'Home'], ['map', '🌍', 'Flight map'], ['movies', '🎬', 'Movies'], ['music', '🎵', 'Music'], ['games', '🎮', 'Games'], ['dine', '🍽', 'Dining'], ['shop', '🛍', 'Duty free'], ['dest', '📍', 'Destination'], ['info', 'ℹ', 'Flight info']];
+const WC_IFE_PAGES = [['home', '🏠', 'Home'], ['map', '🌍', 'Flight map'], ['movies', '🎬', 'Movies'], ['music', '🎵', 'Music'], ['games', '🎮', 'Games'], ['dine', '🍽', 'Dining'], ['shop', '🛍', 'Duty free'], ['dest', '📍', 'Destination'], ['info', 'ℹ', 'Flight info']];
 const WC_MOVIES = [
     { t: 'The Last Lighthouse', g: 'Drama', m: 118, sc: 'ocean', c: ['#0b3954', '#f4d35e'] }, { t: 'Orbit of Glass', g: 'Sci-fi', m: 131, sc: 'space', c: ['#120136', '#00e5ff'] },
     { t: 'Neon Rain', g: 'Thriller', m: 104, sc: 'city', c: ['#1b1b2f', '#ff2bd6'] }, { t: 'Paper Planes', g: 'Family', m: 92, sc: 'toon', c: ['#ffb703', '#219ebc'] },
@@ -4204,7 +4261,7 @@ function wcIfeRender(force) {
         I.al = f.al || 'CA'; I.th = th; I.page = 'home'; I.el.className = th.cls + ' ife-nav-' + th.nav;
         I.el.querySelector('.ife-brand b').textContent = th.name; I.el.querySelector('.ife-brand small').textContent = th.tag;
         const pages = WC_IFE_PAGES.filter(([id]) => !th.lite || ['home', 'map', 'dine', 'dest', 'info'].includes(id));
-        I.el.querySelector('.ife-nav').innerHTML = pages.map(([id, ic, lab]) => `<button data-p="${id}"><span>${ic}</span><em>${lab}</em></button>`).join('');
+        I.el.querySelector('.ife-nav').innerHTML = emojiIcons(pages.map(([id, ic, lab]) => `<button data-p="${id}"><span>${ic}</span><em>${lab}</em></button>`).join(''));
         force = true;
     }
     if ((f.long || f.ph === 'board') && !I.autoDone && !I.userClosed) { I.open = true; I.autoDone = true; }
@@ -4220,7 +4277,7 @@ function wcIfeRender(force) {
     const canvasPage = I.page === 'map' || (I.page === 'movies' && I.movie) || (I.page === 'games' && I.game && I.game.kind === 'snake') || (I.page === 'music' && I.track);
     I.cv.style.display = canvasPage ? 'block' : 'none';
     const html = wcIfePageHtml(I, f, th);
-    if (force || I.html.dataset.h !== html) { I.html.dataset.h = html; I.html.innerHTML = html; }
+    if (force || I.html.dataset.h !== html) { I.html.dataset.h = html; I.html.innerHTML = emojiIcons(html); }
 }
 function wcIfePageHtml(I, f, th) {
     const dest = WC.cityById && WC.cityById.get(f.to), cu = dest && WC.cultures && WC.cultures[dest.culture], dz = ((f.tz - f.fromTz) % 24 + 36) % 24 - 12, items = Object.entries(WC.inflight || {});
@@ -4630,10 +4687,10 @@ function wcIsOuterWall(D, w) { const fl = D.floor; return w.x + w.w <= fl.x + 2 
 // ---- the casino games ----
 const CAS = { open: null, chip: 25, bets: new Map(), order: [], last: null, spinning: false, auto: 0 };
 const CAS_CHIPS = [1, 5, 25, 100, 500, 1000, 5000];
-function casEl(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+function casEl(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = emojiIcons(html); return e; }
 function casClose() { const o = document.getElementById('wc-casino'); if (o) o.remove(); CAS.open = null; CAS.spinning = false; CAS.auto = 0; if (CAS.raf) cancelAnimationFrame(CAS.raf); }
 function casSend(o) { if (CAS.open) worldSend('world_casino', { g: CAS.open.g, tid: CAS.open.tid, ...o }); }
-function casBal(d) { if (d && d.cash != null) { CAS.open.cash = d.cash; CAS.open.bank = d.bank; } const e = document.getElementById('cas-bal'); if (e) e.innerHTML = `💵 ${fmtWc(CAS.open.cash)} <span>cash</span> · 🏦 ${fmtWc(CAS.open.bank)} <span>bank</span>`; }
+function casBal(d) { if (d && d.cash != null) { CAS.open.cash = d.cash; CAS.open.bank = d.bank; } const e = document.getElementById('cas-bal'); if (e) e.innerHTML = emojiIcons(`💵 ${fmtWc(CAS.open.cash)} <span>cash</span> · 🏦 ${fmtWc(CAS.open.bank)} <span>bank</span>`); }
 function casStatus(t, cls) { const e = document.getElementById('cas-status'); if (e) { e.textContent = t; e.className = 'cas-status ' + (cls || ''); } }
 function casCoinRain(n) { const o = document.getElementById('wc-casino'); if (!o) return; for (let i = 0; i < n; i++) { const c = casEl('span', 'cas-coin', '🪙'); c.style.left = Math.random() * 100 + '%'; c.style.animationDuration = (1.2 + Math.random() * 1.4) + 's'; c.style.animationDelay = Math.random() * 0.6 + 's'; c.style.fontSize = (16 + Math.random() * 20) + 'px'; o.appendChild(c); setTimeout(() => c.remove(), 3200); } }
 function casChipRow(onPick, withCustom = true) {
@@ -4765,7 +4822,7 @@ function casBlackjack(body, d) {
     CAS.onErr = () => { CAS.bj.busy = false; };
     casBjBet(); casBjButtons(false, false);
 }
-function casBjBet() { const e = document.getElementById('bj-bet'); if (e) e.textContent = '🪙 ' + fmtWc(CAS.bj.bet); }
+function casBjBet() { const e = document.getElementById('bj-bet'); if (e) e.innerHTML = ico('coin') + ' ' + fmtWc(CAS.bj.bet); }
 function casBjButtons(play, dbl) { const set = (id, on) => { const b = document.getElementById(id); if (b) b.style.display = on ? '' : 'none'; }; set('bj-deal', !play); set('bj-hit', play); set('bj-stand', play); set('bj-double', play && dbl); }
 function casBjClear() { ['bj-d', 'bj-p'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = ''; }); CAS.bj.p = []; CAS.bj.d = []; const b = document.getElementById('bj-banner'); if (b) { b.className = 'cas-banner'; b.textContent = ''; } document.getElementById('bj-dt').textContent = ''; document.getElementById('bj-pt').textContent = ''; }
 function casBjRes(d) {
@@ -4782,7 +4839,7 @@ function casBjRes(d) {
     if (d.act === 'deal' && d.done) setTimeout(() => { if (B.d[1] && B.d[1].c < 0) { B.d[1].c = d.d[1]; casCardSet(B.d[1].e, d.d[1]); } }, delay + 200);
     setTimeout(() => {
         document.getElementById('bj-pt').textContent = d.pt + (d.psoft && d.pt < 21 ? ' (soft)' : ''); document.getElementById('bj-dt').textContent = d.dt;
-        B.bet = d.done ? B.bet : d.bet; const be = document.getElementById('bj-bet'); if (be) be.textContent = '🪙 ' + fmtWc(d.bet);
+        B.bet = d.done ? B.bet : d.bet; const be = document.getElementById('bj-bet'); if (be) be.innerHTML = ico('coin') + ' ' + fmtWc(d.bet);
         casBal(d);
         if (d.done) {
             const T = { bj: ['BLACKJACK!', 'good'], win: ['YOU WIN', 'good'], dbust: ['DEALER BUSTS', 'good'], push: ['PUSH', ''], lose: ['DEALER WINS', 'bad'], bust: ['BUST', 'bad'], dbj: ['DEALER BLACKJACK', 'bad'] }[d.res] || ['', ''];
@@ -4857,20 +4914,50 @@ function casSlotRes(d) {
 
 // ===================== round 5: a round world, airlines, cultures, the phone, and a faster renderer =====================
 // ---- rendering quality: blur glows are the most expensive thing to rasterise, so they're dropped when the frame rate sags ----
-let WC_HQ = true;
-WC.gfx = (() => { try { return localStorage.getItem('wcGfx') || 'auto'; } catch (e) { return 'auto'; } })();
-function wcBlurGuard(g) {                                   // on this context, shadowBlur obeys WC_HQ in the world
+// ---- graphics option (Appearance panel, and the phone's Settings app in the world) ----
+//   High:   every effect, uncapped frame rate
+//   Medium: no glow / blur effects, capped at 60 FPS
+//   Low:    no glows, no death animations, capped at 30 FPS (the biggest CPU / battery saving)
+//   Auto:   High, dropping to Medium while the frame rate sags (and back up once it recovers)
+let WC_HQ = true;                                            // "glows allowed" – read by every renderer
+const GFX = { q: 'auto', level: 'high', cap: 0, auto: 'high' };
+GFX.q = (() => { try { const v = localStorage.getItem('gfxQuality'); if (v) return v; const old = localStorage.getItem('wcGfx'); return old === 'fast' ? 'medium' : old === 'high' ? 'high' : 'auto'; } catch (e) { return 'auto'; } })();
+if (!['auto', 'high', 'medium', 'low'].includes(GFX.q)) GFX.q = 'auto';
+WC.gfx = GFX.q;
+const GFX_DESC = { auto: 'Full effects, switching glows off by itself when the frame rate drops.', high: 'Every effect, no frame-rate cap.',
+    medium: 'No glow effects, capped at 60 FPS. Smoother on most laptops.', low: 'No glows or death animations, capped at 30 FPS. Lowest CPU, GPU and battery use.' };
+function gfxApply() {
+    GFX.level = GFX.q === 'auto' ? GFX.auto : GFX.q;
+    WC_HQ = GFX.level === 'high';
+    GFX.cap = GFX.level === 'low' ? 30 : GFX.level === 'medium' ? 60 : 0;
+    const pick = document.getElementById('gfx-pick');
+    if (pick) for (const b of pick.querySelectorAll('[data-q]')) b.classList.toggle('on', b.dataset.q === GFX.q);
+    const d = document.getElementById('gfx-desc'); if (d) d.textContent = GFX_DESC[GFX.q] + (GFX.q === 'auto' ? ` (now: ${GFX.level === 'high' ? 'full effects' : 'glows off'})` : '');
+}
+function gfxSet(q) {
+    if (!GFX_DESC[q]) return; GFX.q = WC.gfx = q; GFX.auto = 'high';
+    try { localStorage.setItem('gfxQuality', q); localStorage.removeItem('wcGfx'); } catch (e) {}
+    gfxApply();
+}
+function wcBlurGuard(g) {                                   // on this context, shadowBlur obeys the graphics option (every mode)
     const d = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'shadowBlur');
-    try { Object.defineProperty(g, 'shadowBlur', { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, isWorldMode && !WC_HQ ? 0 : v); } }); } catch (e) {}
+    try { Object.defineProperty(g, 'shadowBlur', { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, !WC_HQ ? 0 : v); } }); } catch (e) {}
 }
 wcBlurGuard(ctx);
-(() => { let low = 0, high = 0;
+(() => {
+    const pick = document.getElementById('gfx-pick');
+    if (pick) pick.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) gfxSet(b.dataset.q); });
+    const fpsBox = document.getElementById('gfx-fps'), fpsEl = document.getElementById('fps-display');
+    let showFps = true; try { showFps = localStorage.getItem('showFps') !== '0'; } catch (e) {}
+    if (fpsBox) { fpsBox.checked = showFps; fpsBox.onchange = () => { try { localStorage.setItem('showFps', fpsBox.checked ? '1' : '0'); } catch (e) {} if (fpsEl) fpsEl.style.display = fpsBox.checked ? '' : 'none'; }; }
+    if (fpsEl && !showFps) fpsEl.style.display = 'none';
+    gfxApply();
+    let low = 0, high = 0;
     setInterval(() => {
-        if (WC.gfx !== 'auto') { WC_HQ = WC.gfx === 'high'; return; }
-        if (!isWorldMode) return;
+        if (GFX.q !== 'auto' || document.hidden || (myId == null && !isWorldMode)) { low = high = 0; return; }
         if (currentFps < 45) { low++; high = 0; } else if (currentFps >= 58) { high++; low = 0; } else { low = 0; high = 0; }
-        if (WC_HQ && low >= 3) { WC_HQ = false; WC._hqDrop = Date.now(); low = 0; }
-        if (!WC_HQ && high >= 20 && Date.now() - (WC._hqDrop || 0) > 120000) { WC_HQ = true; high = 0; }
+        if (GFX.auto === 'high' && low >= 3) { GFX.auto = 'medium'; GFX._drop = Date.now(); low = 0; gfxApply(); }
+        else if (GFX.auto === 'medium' && high >= 20 && Date.now() - (GFX._drop || 0) > 120000) { GFX.auto = 'high'; high = 0; gfxApply(); }
     }, 1000);
 })();
 function wcTexAvg(t) { try { const c = document.createElement('canvas'); c.width = c.height = 1; const g = c.getContext('2d'); g.drawImage(t.canvas, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]},${d[1]},${d[2]})`; } catch (e) { return '#6f8f55'; } }
@@ -5486,7 +5573,7 @@ const PH = { open: false, app: 'home', inbox: [], msgs: [], chat: null, flights:
 const PH_APPS = [['maps', '🗺', 'Maps'], ['flights', '✈', 'Flights'], ['trips', '🎫', 'Trips'], ['hotels', '🏨', 'Hotels'], ['taxi', '🚕', 'Taxi'], ['bank', '🏦', 'Wallet'], ['clock', '🕐', 'World clock'], ['msgs', '💬', 'Messages'], ['work', '💼', 'Work'], ['settings', '⚙', 'Settings']];
 function phEl() {
     if (PH.el) return PH.el;
-    const btn = document.createElement('button'); btn.id = 'wc-phone-btn'; btn.innerHTML = '📱<span id="ph-badge"></span>'; btn.title = 'Phone (P)'; btn.onclick = () => phToggle(); document.body.appendChild(btn);
+    const btn = document.createElement('button'); btn.id = 'wc-phone-btn'; btn.innerHTML = ico('phone') + '<span id="ph-badge"></span>'; btn.title = 'Phone (P)'; btn.onclick = () => phToggle(); document.body.appendChild(btn);
     const el = document.createElement('div'); el.id = 'wc-phone';
     el.innerHTML = '<div class="ph-frame"><div class="ph-notch"></div><div class="ph-status"><span id="ph-time"></span><span id="ph-loc"></span><span>5G ▮▮▮ 🔋</span></div><div class="ph-screen" id="ph-screen"></div><button class="ph-homebar" title="Home"></button></div>';
     document.body.appendChild(el);
@@ -5558,10 +5645,10 @@ function phRender() {
             break;
         }
         case 'settings':
-            h = phHead('Settings') + `<div class="ph-sub">Graphics</div><div class="ph-seg wide">${[['auto', 'Auto'], ['high', 'High'], ['fast', 'Fast']].map(([k, l]) => `<button data-gfx="${k}" class="${WC.gfx === k ? 'on' : ''}">${l}</button>`).join('')}</div><div class="ph-note">Auto drops the glow effects when the frame rate dips. Currently: ${WC_HQ ? 'full effects' : 'fast mode'} · ${currentFps} FPS</div><div class="ph-sub">Satnav</div><button class="ph-btn ghost" data-nav="off">Turn satnav off</button><div class="ph-note">P opens and closes the phone. Esc closes it.</div>`;
+            h = phHead('Settings') + `<div class="ph-sub">Graphics</div><div class="ph-seg wide">${[['auto', 'Auto'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']].map(([k, l]) => `<button data-gfx="${k}" class="${GFX.q === k ? 'on' : ''}">${l}</button>`).join('')}</div><div class="ph-note">${GFX_DESC[GFX.q]} Currently: ${WC_HQ ? 'full effects' : 'glows off'} · ${currentFps} FPS</div><div class="ph-sub">Satnav</div><button class="ph-btn ghost" data-nav="off">Turn satnav off</button><div class="ph-note">P opens and closes the phone. Esc closes it.</div>`;
             break;
     }
-    sc.innerHTML = h;
+    sc.innerHTML = emojiIcons(h);
     sc.querySelectorAll('[data-go]').forEach(b => b.onclick = () => phGo(b.dataset.go));
     sc.querySelectorAll('[data-cls]').forEach(b => b.onclick = () => { wcCardCls = b.dataset.cls; phRender(); });
     const fr = sc.querySelector('#ph-from'); if (fr) fr.onchange = () => { PH.from = fr.value; PH.flights = null; phRender(); worldSend('world_phone', { act: 'flights', from: fr.value }); };
@@ -5570,7 +5657,7 @@ function phRender() {
     sc.querySelectorAll('[data-pin]').forEach(b => b.onclick = () => { const [x, y, ...n] = b.dataset.pin.split(','); wcSetNav('pin', { x: +x, y: +y, label: n.join(',') }); });
     sc.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => wcSetNav(b.dataset.nav));
     sc.querySelectorAll('[data-taxi]').forEach(b => b.onclick = () => { if (b.dataset.taxi === 'cancel') worldSend('world_taxi', { act: 'cancel' }); else worldSend('world_taxi', { t: b.dataset.taxi }); phToggle(false); });
-    sc.querySelectorAll('[data-gfx]').forEach(b => b.onclick = () => { WC.gfx = b.dataset.gfx; try { localStorage.setItem('wcGfx', WC.gfx); } catch (e) {} WC_HQ = WC.gfx !== 'fast'; phRender(); });
+    sc.querySelectorAll('[data-gfx]').forEach(b => b.onclick = () => { gfxSet(b.dataset.gfx); phRender(); });
     sc.querySelectorAll('[data-chat]').forEach(b => b.onclick = () => { PH.chat = b.dataset.chat || null; phRender(); });
     const form = sc.querySelector('#ph-send'); if (form) { const inp = sc.querySelector('#ph-in'); setTimeout(() => inp.focus(), 30); form.onsubmit = e => { e.preventDefault(); if (inp.value.trim()) worldSend('world_phone', { act: 'dm', to: PH.chat, text: inp.value.trim() }); inp.value = ''; }; const cv = sc.querySelector('#ph-conv'); cv.scrollTop = cv.scrollHeight; }
 }
@@ -5626,7 +5713,7 @@ function wcGarageRender() {
         else if (noPath) btn = `<button class="wcg-b" disabled>🔒 Needs ${escapeHTML(from.join(' / '))}</button>`;
         else btn = `<button class="wcg-b buy" data-act="buy" data-tank="${n}"${short ? ' disabled' : ''}>Buy · ⭐ ${numberWithCommas(t.price)}</button>`;
         const need = own ? '' : locked ? `<div class="wcg-need">Reach level ${t.lvl} to unlock · ⭐ ${numberWithCommas(t.price)}</div>` : noPath ? `<div class="wcg-need">Own the ${escapeHTML(from.join(' or '))} first · ⭐ ${numberWithCommas(t.price)}</div>` : short ? `<div class="wcg-need">${numberWithCommas(t.price - sc)} more score needed</div>` : '';
-        return `<div class="wcg-card${eq ? ' eq' : own ? ' own' : locked || noPath ? ' locked' : ''}"><img src="${getCachedTankIcon(name, col)}" alt=""><div class="wcg-name">${n}</div>${path}<div class="wcg-perk">${t.ic} ${escapeHTML(t.perk)}</div><div class="wcg-desc">${escapeHTML(t.desc)}</div>${need}${btn}</div>`;
+        return `<div class="wcg-card${eq ? ' eq' : own ? ' own' : locked || noPath ? ' locked' : ''}"><img src="${getCachedTankIcon(name, col)}" alt=""><div class="wcg-name">${n}</div>${path}<div class="wcg-perk">${ico('perk_' + t.kind) || t.ic} ${escapeHTML(t.perk)}</div><div class="wcg-desc">${escapeHTML(t.desc)}</div>${need}${btn}</div>`;
     };
     const tier = (k, title) => { const list = Object.entries(T).filter(([, t]) => t.tier === k); return list.length ? `<h4>${title}</h4><div class="wcg-grid">${list.map(([n, t]) => card(n, t)).join('')}</div>` : ''; };
     const html = `<div class="wcg-box"><div class="wcg-head"><div><b>🛡 Tank Garage</b><span>⭐ ${numberWithCommas(sc)} score · Level ${lvl}</span></div><button class="wcg-x" data-close aria-label="Close">✕</button></div>
@@ -5634,21 +5721,21 @@ function wcGarageRender() {
         ${tier(0, 'Starter')}${tier(1, 'Tier 2 · unlocks at level 15')}${tier(2, 'Tier 3 · unlocks at level 30')}${tier(3, 'Tier 4 · unlocks at level 45')}</div>`;
     if (el.dataset.h === html) return;
     const box = el.querySelector('.wcg-box'), top = box ? box.scrollTop : 0;
-    el.dataset.h = html; el.innerHTML = html;
+    el.dataset.h = html; el.innerHTML = emojiIcons(html);
     const nb = el.querySelector('.wcg-box'); if (nb) nb.scrollTop = top;
 }
 
 // ---- first-time guide (also: H, or the ❓ button) ------------------------------------------------------------------
 let wcTut = null;
 function wcTutSteps() {
-    const T = WC.tanks || {}, ex = n => T[n] ? `<li><b>${escapeHTML(n)}</b> ${T[n].ic} ${escapeHTML(T[n].desc)}</li>` : '';
+    const T = WC.tanks || {}, ex = n => T[n] ? `<li><b>${escapeHTML(n)}</b> ${ico('perk_' + T[n].kind) || T[n].ic} ${escapeHTML(T[n].desc)}</li>` : '';
     return [
-        { ic: '🌍', title: 'Welcome to the World', html: `<p>This is a persistent world: your tank, score, money, house and car are saved between visits.</p><ul><li><b>WASD</b> to move, <b>mouse</b> to aim and shoot.</li><li>Walk up to doors, desks, shops, ATMs and cars and press <b>F</b> to use them.</li><li>Your money, job and score are in the panel at the top-left.</li></ul><p class="wct-tip">This guide takes about a minute. You can reopen it any time with <b>H</b>.</p>` },
-        { ic: '⭐', title: 'How to earn score', html: `<p>Score levels your tank up <i>and</i> buys new tanks. The main way to earn it is <b>working</b>: every finished piece of work pays coins <b>and</b> score.</p><ul><li><b>Get hired:</b> find a building with a company sign, press <b>F</b> to go in, and apply at <b>Reception</b>.</li><li><b>Office jobs:</b> stand at a work station and press <b>F</b>. Stay at the desk until the bar fills.</li><li><b>Couriers, taxi drivers and tour guides:</b> go outside and press <b>J</b> for the next job.</li><li><b>Farm hands</b> shoot the crops in farm fields; <b>Central Air pilots</b> fly real routes for big rewards.</li><li>Every 8 tasks you are <b>promoted</b>: +15% pay and +10% score.</li><li>Extras: galleries, museums and some attractions give a little score, and defeating another tank outdoors gives you its score.</li></ul><p class="wct-tip">Keep working regularly or you will be fired – the countdown is shown at the top-left.</p>` },
-        { ic: '🪙', title: 'Cash, the bank and dying', html: `<ul><li>Jobs pay <b>unbanked cash</b>. If your tank is destroyed you lose that cash <b>and your score</b>.</li><li>Deposit cash at any <b>ATM</b> or the <b>Central Bank</b> (press <b>F</b>) to keep it safe.</li><li>Coins buy cars, houses, food, fuel, plane tickets and hotel rooms. A house (or a booked hotel room) becomes your spawn point.</li></ul>` },
-        { ic: '🛡', title: 'The Tank Garage', html: `<p>In the world you don't upgrade for free: tanks <b>unlock for purchase at levels 15, 30 and 45</b> along the same tree as the arenas (Twin → Triple Shot → Pentashot, Sniper → Overseer → Overlord…), and you buy them with <b>score</b> in the garage (<b>G</b>, or the 🛡 button). Spending score never lowers your level.</p><p>Every tank gives a different kind of benefit, for example:</p><ul class="wct-tanks">${ex('Twin')}${ex('Sniper')}${ex('Machine Gun')}${ex('Flank Guard')}${ex('Quad Tank')}${ex('Overseer')}${ex('Manager')}${ex('Annihilator')}</ul><p class="wct-tip">Tanks you buy are yours for good – swap between them any time, even after you are destroyed.</p>` },
-        { ic: '🗺', title: 'The map and getting around', html: `<ul><li>Open the <b>map</b> with <b>M</b> (or the 🗺 button). Drag to spin the globe, scroll to zoom, click a place and choose <b>Navigate</b> for satnav, or call a <b>taxi</b> there.</li><li>Inside a building, the map shows you at that building's entrance.</li><li><b>N</b> switches the satnav between your workplace, home and car.</li><li>Buy a car at the <b>Car Dealership</b>. Watch your fuel, and note the toll gates between cities.</li><li><b>P</b> opens your phone: flights, hotels, your trip and messages.</li></ul>` },
-        { ic: '⌨', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>WASD</kbd> move</span><span><kbd>Mouse</kbd> aim · shoot</span><span><kbd>F</kbd> interact</span><span><kbd>J</kbd> next gig</span><span><kbd>M</kbd> map</span><span><kbd>G</kbd> garage</span><span><kbd>P</kbd> phone</span><span><kbd>N</kbd> satnav</span><span><kbd>H</kbd> this guide</span><span><kbd>Esc</kbd> close</span></div><p>Good luck – go find a job! 💼</p>` }
+        { ic: 'globe', title: 'Welcome to the World', html: `<p>This is a persistent world: your tank, score, money, house and car are saved between visits.</p><ul><li><b>WASD</b> to move, <b>mouse</b> to aim and shoot.</li><li>Walk up to doors, desks, shops, ATMs and cars and press <b>F</b> to use them.</li><li>Your money, job and score are in the panel at the top-left.</li></ul><p class="wct-tip">This guide takes about a minute. You can reopen it any time with <b>H</b>.</p>` },
+        { ic: 'score', title: 'How to earn score', html: `<p>Score levels your tank up <i>and</i> buys new tanks. The main way to earn it is <b>working</b>: every finished piece of work pays coins <b>and</b> score.</p><ul><li><b>Get hired:</b> find a building with a company sign, press <b>F</b> to go in, and apply at <b>Reception</b>.</li><li><b>Office jobs:</b> stand at a work station and press <b>F</b>. Stay at the desk until the bar fills.</li><li><b>Couriers, taxi drivers and tour guides:</b> go outside and press <b>J</b> for the next job.</li><li><b>Farm hands</b> shoot the crops in farm fields; <b>Central Air pilots</b> fly real routes for big rewards.</li><li>Every 8 tasks you are <b>promoted</b>: +15% pay and +10% score.</li><li>Extras: galleries, museums and some attractions give a little score, and defeating another tank outdoors gives you its score.</li></ul><p class="wct-tip">Keep working regularly or you will be fired – the countdown is shown at the top-left.</p>` },
+        { ic: 'coin', title: 'Cash, the bank and dying', html: `<ul><li>Jobs pay <b>unbanked cash</b>. If your tank is destroyed you lose that cash <b>and your score</b>.</li><li>Deposit cash at any <b>ATM</b> or the <b>Central Bank</b> (press <b>F</b>) to keep it safe.</li><li>Coins buy cars, houses, food, fuel, plane tickets and hotel rooms. A house (or a booked hotel room) becomes your spawn point.</li></ul>` },
+        { ic: 'garage', title: 'The Tank Garage', html: `<p>In the world you don't upgrade for free: tanks <b>unlock for purchase at levels 15, 30 and 45</b> along the same tree as the arenas (Twin → Triple Shot → Pentashot, Sniper → Overseer → Overlord…), and you buy them with <b>score</b> in the garage (<b>G</b>, or the 🛡 button). Spending score never lowers your level.</p><p>Every tank gives a different kind of benefit, for example:</p><ul class="wct-tanks">${ex('Twin')}${ex('Sniper')}${ex('Machine Gun')}${ex('Flank Guard')}${ex('Quad Tank')}${ex('Overseer')}${ex('Manager')}${ex('Annihilator')}</ul><p class="wct-tip">Tanks you buy are yours for good – swap between them any time, even after you are destroyed.</p>` },
+        { ic: 'map', title: 'The map and getting around', html: `<ul><li>Open the <b>map</b> with <b>M</b> (or the 🗺 button). Drag to spin the globe, scroll to zoom, click a place and choose <b>Navigate</b> for satnav, or call a <b>taxi</b> there.</li><li>Inside a building, the map shows you at that building's entrance.</li><li><b>N</b> switches the satnav between your workplace, home and car.</li><li>Buy a car at the <b>Car Dealership</b>. Watch your fuel, and note the toll gates between cities.</li><li><b>P</b> opens your phone: flights, hotels, your trip and messages.</li></ul>` },
+        { ic: 'keyboard', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>WASD</kbd> move</span><span><kbd>Mouse</kbd> aim · shoot</span><span><kbd>F</kbd> interact</span><span><kbd>J</kbd> next gig</span><span><kbd>M</kbd> map</span><span><kbd>G</kbd> garage</span><span><kbd>P</kbd> phone</span><span><kbd>N</kbd> satnav</span><span><kbd>H</kbd> this guide</span><span><kbd>Esc</kbd> close</span></div><p>Good luck – go find a job! 💼</p>` }
     ];
 }
 function wcTutorialOpen(i) {
@@ -5669,8 +5756,8 @@ function wcTutorialOpen(i) {
 }
 function wcTutorialShow(i) {
     const S = wcTutSteps(), s = S[i], last = i === S.length - 1; wcTut.i = i;
-    wcTut.el.innerHTML = `<div class="wct-box" role="dialog" aria-label="World Mode guide"><div class="wct-top"><span class="wct-ic">${s.ic}</span><div><small>WORLD GUIDE · ${i + 1} / ${S.length}</small><b>${s.title}</b></div><button class="wct-skip" data-t="skip">Skip ✕</button></div>
-        <div class="wct-body">${s.html}</div>
+    wcTut.el.innerHTML = `<div class="wct-box" role="dialog" aria-label="World Mode guide"><div class="wct-top"><span class="wct-ic">${ico(s.ic, 'lg')}</span><div><small>WORLD GUIDE · ${i + 1} / ${S.length}</small><b>${s.title}</b></div><button class="wct-skip" data-t="skip">Skip ✕</button></div>
+        <div class="wct-body">${emojiIcons(s.html)}</div>
         <div class="wct-foot"><div class="wct-dots">${S.map((_, k) => `<i data-t="dot" data-i="${k}" class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
         <div class="wct-btns">${i ? '<button data-t="back">◀ Back</button>' : ''}${last ? '<button class="go" data-t="done">Start playing ▶</button>' : '<button class="go" data-t="next">Next ▶</button>'}</div></div></div>`;
 }
@@ -5698,14 +5785,14 @@ function wcOverlayKey(e) {
 function wcCloseOverlays() { if (wcTut) { wcTut.el.remove(); wcTut = null; } if (wcGarageIsOpen()) wcGarageToggle(false); if (wcMapOpen()) wcMapToggle(false); }
 
 // ---- announcements from the admin panel (every mode, also the menu) ----------------------------------------------------
-const BC_META = { announcement: ['📢', 'Announcement'], warning: ['⚠️', 'Warning'], maintenance: ['🛠', 'Maintenance'], motd: ['💬', 'Message of the day'], admin: ['🛡', 'Message from an admin'], event: ['🎉', 'Event'] };
+const BC_META = { announcement: ['bc_announcement', 'Announcement'], warning: ['bc_warning', 'Warning'], maintenance: ['bc_maintenance', 'Maintenance'], motd: ['bc_motd', 'Message of the day'], admin: ['bc_admin', 'Message from an admin'], event: ['bc_event', 'Event'] };
 function showBroadcast(d) {
     if (!d || !d.message) return;
     let box = document.getElementById('bc-stack'); if (!box) { box = document.createElement('div'); box.id = 'bc-stack'; document.body.appendChild(box); }
     const t = BC_META[d.msgType] ? d.msgType : 'announcement', m = BC_META[t];
     if (t === 'motd' || t === 'maintenance') for (const old of box.querySelectorAll('.bc-' + t)) old.remove();   // never stack the same notice twice
     const el = document.createElement('div'); el.className = 'bc-item bc-' + t;
-    el.innerHTML = `<span class="bc-ic">${m[0]}</span><div class="bc-txt"><small>${m[1]}</small><div class="bc-msg"></div></div><button class="bc-x" aria-label="Dismiss">✕</button>`;
+    el.innerHTML = `<span class="bc-ic">${ico(m[0], 'lg')}</span><div class="bc-txt"><small>${m[1]}</small><div class="bc-msg"></div></div><button class="bc-x" aria-label="Dismiss">✕</button>`;
     el.querySelector('.bc-msg').textContent = d.message;
     const close = () => { el.classList.add('out'); setTimeout(() => el.remove(), 350); };
     el.querySelector('.bc-x').onclick = close;
@@ -6386,25 +6473,7 @@ function updateUI() {
 
     }
 
-    let panel = document.getElementById('stats-panel');
-
-    if (panel) {
-
-        if (myStats.statPoints > 0) {
-
-            panel.classList.add('show-panel');
-
-            let statPointsEl = document.getElementById('stat-points');
-
-            if(statPointsEl) statPointsEl.innerText = myStats.statPoints;
-
-        } else { 
-
-            panel.classList.remove('show-panel'); 
-
-        }
-
-    }
+    refreshStatsPanel();
 
 
 
@@ -6810,7 +6879,19 @@ function drawArenaExtras() {
     }
 }
 
+// Smoothing factors were tuned for 60 FPS; scale them by the real frame time so a capped (or 144 Hz) frame rate
+// moves things just as fast.
+let FK2 = 0.2, FK5 = 0.5, frameRatio = 1, prevFrameT = 0, capFrameT = 0;
+const fk = k => 1 - Math.pow(1 - k, frameRatio);
 function draw() {
+    const tNow = performance.now();
+    if (GFX.cap) {                                        // graphics option: frame-rate cap (Low 30, Medium 60)
+        const iv = 1000 / GFX.cap;
+        if (tNow - capFrameT < iv - 1) { requestAnimationFrame(draw); return; }
+        capFrameT = Math.max(capFrameT + iv, tNow - iv);
+    }
+    frameRatio = prevFrameT ? Math.min(4, Math.max(0.2, (tNow - prevFrameT) / 16.667)) : 1; prevFrameT = tNow;
+    FK2 = fk(0.2); FK5 = fk(0.5);
     drawCounter++;
 
     let now = performance.now();
@@ -6843,8 +6924,8 @@ function draw() {
 
     // Camera targeting logic stays exactly the same...
 
-    if (isWorldMode) { updateVisualFov(); fov += (fovTarget - fov) * 0.08; }
-    else if (myId != null) { fovEased = true; if (Math.abs(fovTarget - fov) > 1e-5) fov += (fovTarget - fov) * 0.1; }   // zoom out smoothly on upgrading / FOV powerup
+    if (isWorldMode) { updateVisualFov(); fov += (fovTarget - fov) * fk(0.08); }
+    else if (myId != null) { fovEased = true; if (Math.abs(fovTarget - fov) > 1e-5) fov += (fovTarget - fov) * fk(0.1); }   // zoom out smoothly on upgrading / FOV powerup
     else fovEased = false;
     const activeWorldExtent = isWorldMode ? wcExtent() : arenaSize;
     let targetCamX = activeWorldExtent/2 - (canvas.width * fov) / 2;
@@ -7178,9 +7259,9 @@ ctx.translate(-((camera.x / fov) % scaledGridSize), -((camera.y / fov) % scaledG
 
     lastBullets.forEach(b => {
 
-        b.renderX = lerp(b.renderX, b.x, 0.2);
+        b.renderX = lerp(b.renderX, b.x, FK2);
 
-        b.renderY = lerp(b.renderY, b.y, 0.2);
+        b.renderY = lerp(b.renderY, b.y, FK2);
 
         const bulletX = worldToScreenX(b.renderX);
         const bulletY = worldToScreenY(b.renderY);
@@ -7297,11 +7378,11 @@ const sy = worldToScreenY(d.renderY);
 
     lastDrones.forEach(d => {
 
-        d.renderX = lerp(d.renderX, d.x, 0.2);
+        d.renderX = lerp(d.renderX, d.x, FK2);
 
-        d.renderY = lerp(d.renderY, d.y, 0.2);
+        d.renderY = lerp(d.renderY, d.y, FK2);
 
-        d.renderAngle = lerpAngle(d.renderAngle !== undefined ? d.renderAngle : d.angle, d.angle, 0.2);
+        d.renderAngle = lerpAngle(d.renderAngle !== undefined ? d.renderAngle : d.angle, d.angle, FK2);
 
 
 
@@ -7371,6 +7452,7 @@ const sy = worldToScreenY(d.renderY);
 
     
 
+    if (GFX.level === 'low') dyingEntities.length = 0;             // Low graphics: no death animations
     dyingEntities = dyingEntities.filter(e => Date.now() - e.deathTime < 190);
 
     dyingEntities.forEach(e => {
@@ -7616,7 +7698,7 @@ if (e.square) {
 
         // Apply Lerping (adjusted to 0.2 to compensate for the slower server tick)
 
-        const lk = en.fl ? 0.5 : 0.2;                // planes move fast: follow the server more tightly
+        const lk = en.fl ? FK5 : FK2;                // planes move fast: follow the server more tightly
         rPos.renderX = lerp(rx, en.x, lk);
 
         rPos.renderY = lerp(ry, en.y, lk);
@@ -7646,7 +7728,7 @@ if (e.square) {
 
         } else {
 
-            rPos.renderAngle = lerpAngle(ra, en.angle, 0.2);
+            rPos.renderAngle = lerpAngle(ra, en.angle, FK2);
 
         }
 
@@ -7842,6 +7924,16 @@ if (e.square) {
 // Variables and State
 
 let holdingM = false;
+// The stat panel (bottom-left) shows when you have points to spend, and while M is held so you can see your build.
+function refreshStatsPanel() {
+    const panel = document.getElementById('stats-panel'); if (!panel) return;
+    const pts = myStats.statPoints || 0, peek = holdingM && !isWorldMode && myId != null && pts <= 0;
+    panel.classList.toggle('show-panel', pts > 0 || peek);
+    panel.classList.toggle('peek', peek);
+    const el = document.getElementById('stat-points'); if (el) el.innerText = pts;
+    const lab = document.getElementById('points-label');
+    if (lab) { const want = peek ? 'build' : 'points'; if (lab.dataset.m !== want) { lab.dataset.m = want; lab.firstChild.textContent = peek ? 'Build · Points: ' : 'Points: '; } }
+}
 
 
 
@@ -7897,6 +7989,7 @@ window.onkeydown = e => {
         const panel = document.getElementById('upgrades-panel');
 
         if (panel) panel.style.transform = 'translateX(0)'; 
+        refreshStatsPanel();                // holding M also shows your build (stat levels) bottom-left
 
     }
 
@@ -7967,6 +8060,7 @@ window.onkeyup = e => {
     if (key === 'm') { 
 
         holdingM = false; 
+        refreshStatsPanel();
 
     }
 
@@ -7974,15 +8068,9 @@ window.onkeyup = e => {
 
 
 
-// Spawn shield: set once the player really moves the mouse (a few pixels) or presses a key after spawning. Sent with every
-// input; the camera settling onto a new tank changes the aim angle by itself, so the server can't judge "aiming" alone.
+// Spawn shield: the old "acted" flag (mouse moved / key pressed) is kept in the packet for compatibility but never set.
+// Aiming and clicking upgrade buttons no longer count – only moving or shooting drops the shield (decided by the server).
 let spawnActed = false, spawnMouse = null;
-window.addEventListener('mousemove', e => {
-    if (myId == null || spawnActed) return;
-    if (!spawnMouse) { spawnMouse = { x: e.clientX, y: e.clientY }; return; }
-    if (Math.abs(e.clientX - spawnMouse.x) + Math.abs(e.clientY - spawnMouse.y) > 4) spawnActed = true;
-});
-window.addEventListener('keydown', e => { if (myId != null && !isTypingInField(e) && !e.repeat) spawnActed = true; });
 window.onmousemove = e => { 
 
     mouse.x = e.clientX; 
@@ -8001,7 +8089,10 @@ window.onmousemove = e => {
 
 window.onmousedown = (e) => {
 
-    if (e.button === 0) mouse.pressed = true;
+    // only clicks on the game itself shoot – clicking a stat / upgrade button (or any other menu) must not fire a shot,
+    // which would also drop the spawn shield
+    const onGame = e.target && (e.target.id === 'gameCanvas' || e.target === document.body || e.target === document.documentElement);
+    if (e.button === 0 && onGame) mouse.pressed = true;
 
     if (e.button === 2) mouse.rightDown = true;
     if (e.button === 2) {                             // right click: drone tanks push their drones away (like Shift) – not while driving (Shift is the handbrake there)
