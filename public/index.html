@@ -141,16 +141,35 @@
         img.gi.lg { width: 1.8em; height: 1.8em; vertical-align: middle; }
         /* game mode picker (the <select> stays as the source of truth but is hidden) */
         #gameModeInput { display: none; }
-        #mode-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; width: 85%; margin: 8px auto; }
-        #mode-pick button {
-            display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px 6px;
-            background: #fff; border: 3px solid #ccc; border-bottom-width: 5px; border-radius: 6px; cursor: pointer;
-            font: bold 12px 'Ubuntu', sans-serif; color: #555; transition: border-color .15s, transform .1s;
+        /* game mode dropdown with icons – looks like the region <select> below it */
+        .mdd { position: relative; width: 85%; margin: 8px auto; text-align: left; }
+        .mdd .mdd-btn {
+            display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box;
+            background: #fff url('data:image/svg+xml;utf8,<svg fill="%23555" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/><path d="M0 0h24v24H0z" fill="none"/></svg>') no-repeat right 10px center / 24px;
+            padding: 9px 35px 9px 10px; border: 3px solid #ccc; border-bottom: 5px solid #bbb; border-radius: 6px;
+            font: bold 16px 'Ubuntu', sans-serif; color: #444; cursor: pointer; transition: border-color .2s, border-bottom-color .2s;
         }
-        #mode-pick button img.gi { width: 30px; height: 30px; }
-        #mode-pick button:hover { border-color: #00b2e1; border-bottom-color: #0085a8; }
-        #mode-pick button.on { border-color: #00b2e1; border-bottom-color: #0085a8; background: #e6f8fd; color: #0a6f8c; }
-        #mode-pick button:active { transform: translateY(2px); }
+        .mdd .mdd-btn:hover, .mdd.open .mdd-btn, .mdd .mdd-btn:focus-visible { border-color: #00b2e1; border-bottom-color: #0085a8; outline: none; }
+        .mdd img.gi { width: 24px; height: 24px; flex: 0 0 24px; }
+        .mdd .mdd-list {
+            display: none; position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 50; padding: 4px;
+            background: #fff; border: 3px solid #00b2e1; border-radius: 6px; box-shadow: 0 8px 22px rgba(0,0,0,.25);
+        }
+        .mdd.open .mdd-list { display: block; }
+        .mdd .mdd-opt {
+            display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 4px;
+            background: none; font: bold 15px 'Ubuntu', sans-serif; color: #444; cursor: pointer; text-align: left;
+        }
+        .mdd .mdd-opt:hover, .mdd .mdd-opt.hi { background: #e6f8fd; }
+        .mdd .mdd-opt.on { color: #0a6f8c; }
+        .mdd .mdd-opt.on::after { content: '✓'; margin-left: 8px; color: #00b2e1; }
+        .mdd { z-index: 3; } .mdd.open { z-index: 60; }
+        .mdd .mdd-btn span, .mdd .mdd-opt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .mdd .mdd-meta { margin-left: auto; font-size: 12px; font-weight: normal; color: #8a8a8a; white-space: nowrap; min-width: 0; flex-shrink: 1; }
+        .mdd .mdd-btn span:not(.mdd-meta), .mdd .mdd-opt span:not(.mdd-meta) { flex-shrink: 0; }
+        .mdd .mdd-btn .mdd-meta { margin-right: 4px; }
+        .mdd .mdd-opt.off { opacity: .5; cursor: not-allowed; }
+        .mdd .mdd-opt.on .mdd-meta { color: #0a6f8c; }
         /* staff title on the account card */
         .staff-badge { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 1px; padding: 1px 8px 1px 4px; border-radius: 10px;
             font: bold 11px 'Ubuntu', sans-serif; letter-spacing: .4px; text-transform: uppercase; color: #fff; }
@@ -902,7 +921,8 @@
         <h1>DITANKS.GG</h1>
 
         <select id="gameModeInput" aria-label="Game mode"><option>Loading</option></select>
-        <div id="mode-pick" role="radiogroup" aria-label="Game mode"></div>
+        <div id="mode-pick" class="mdd"></div>
+        <div id="region-pick" class="mdd" style="display:none"></div>
         <select id="regionInput"><option>Loading</option></select>
         <div id="sandbox-menu">
             <div id="sandbox-menu-text">Private sandbox</div>
