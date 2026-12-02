@@ -168,6 +168,15 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   .content,.top{padding-left:14px;padding-right:14px}
   .facts{grid-template-columns:repeat(2,1fr)}
 }
+/* ---- regions ---- */
+.region-sel{display:flex;align-items:center;gap:6px;background:var(--card,#16202a);border:1px solid var(--line,#2a3a48);border-radius:8px;padding:4px 8px;margin-right:8px}
+.region-sel select{background:transparent;border:0;color:inherit;font:inherit;font-weight:700;outline:none;cursor:pointer}
+.region-sel select option{color:#000}
+.reg-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:10px}
+.reg{border:1px solid var(--line,#2a3a48);border-radius:10px;padding:10px 12px;cursor:pointer}
+.reg.on{border-color:#00b2e1;box-shadow:0 0 0 1px #00b2e1 inset}
+.reg b{display:flex;align-items:center;gap:6px}.reg .dot{width:8px;height:8px;border-radius:50%;background:#4cc98a;display:inline-block}
+.reg.off .dot{background:#e05555}.reg small{color:#8ea2b0;display:block;margin-top:3px}
 /* ---- R7: built-in SVG icons, staff permissions, icon manager ---- */
 img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;object-fit:contain}
 .nav .ic img.gi{width:18px;height:18px;vertical-align:-3px}
@@ -219,6 +228,9 @@ img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;objec
   <div class="top">
     <div><h1 id="title">Dashboard</h1><div class="sub" id="updated">–</div></div>
     <div class="grow"></div>
+    <label class="region-sel" title="Which region's arenas, world, players and settings you are managing. Accounts, bans, icons and changelogs are shared by every region.">
+      <span data-ico="globe"></span><select id="region-sel" onchange="setRegion(this.value)"></select>
+    </label>
     <span class="pill off" id="maint-pill" style="display:none"><span data-ico="wrench"></span> Maintenance on</span>
     <button class="btn" onclick="refresh(true)">⟳ Refresh</button>
   </div>
@@ -226,6 +238,7 @@ img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;objec
 
     <!-- DASHBOARD -->
     <section class="view on" id="v-dashboard">
+      <div class="card" id="regions-card" style="margin-bottom:12px;display:none"><div class="row" style="justify-content:space-between"><b>Regions</b><span class="small muted">The hub stores every account; each region runs its own arenas and world.</span></div><div class="reg-list" id="reg-list"></div></div>
       <div class="grid kpis" id="kpis"></div>
       <div class="grid two" style="margin-top:12px">
         <div class="card">
@@ -236,7 +249,7 @@ img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;objec
         <div class="card">
           <b>Quick broadcast</b>
           <div class="fg" style="margin-top:10px"><textarea class="in" id="q-msg" maxlength="500" placeholder="Message shown to every connected player…"></textarea></div>
-          <div class="row"><select class="in" id="q-type" style="max-width:150px"><option value="announcement">Announcement</option><option value="warning">Warning</option><option value="event">Event</option></select><button class="btn p" data-perm="announce" onclick="quickBroadcast()">Send to everyone</button></div>
+          <div class="row"><select class="in" id="q-type" style="max-width:150px"><option value="announcement">Announcement</option><option value="warning">Warning</option><option value="event">Event</option></select><button class="btn p" data-perm="announce" onclick="quickBroadcast()" data-rl="Send to everyone">Send to everyone</button></div>
           <div class="setting" style="margin-top:12px;border-top:1px solid var(--line)"><div class="t"><b>Maintenance mode</b><span>Only the admin can start games or enter World Mode.</span></div><label class="switch"><input type="checkbox" id="q-maint" data-perm="settings" onchange="saveConfig({maintenance_mode:this.checked})"><span></span></label></div>
         </div>
       </div>
@@ -307,7 +320,7 @@ img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;objec
           <b>In-game broadcast</b><div class="small muted">Pops up as a banner for everyone connected (menus included).</div>
           <div class="row" style="margin:10px 0"><select class="in" id="bc-target"><option value="all">Everyone</option><option value="world">World Mode only</option><option value="arena">Arena players only</option><option value="sandbox">Sandboxes only</option><option value="menu">In the menu only</option></select><select class="in" id="bc-type"><option value="announcement">Announcement</option><option value="warning">Warning</option><option value="event">Event</option><option value="maintenance">Maintenance</option></select></div>
           <div class="fg"><textarea class="in" id="bc-msg" maxlength="500" placeholder="Message…"></textarea></div>
-          <button class="btn p" data-perm="announce" onclick="sendBroadcast()">Broadcast</button>
+          <button class="btn p" data-perm="announce" onclick="sendBroadcast()" data-rl="Broadcast">Broadcast</button>
         </div>
         <div class="card">
           <b>Downtime notice</b><div class="small muted">Shown above the changelog on the main menu.</div>
@@ -405,8 +418,30 @@ let permQueued = false;
 new MutationObserver(() => { if (permQueued) return; permQueued = true; queueMicrotask(() => { permQueued = false; applyPerms(); }); }).observe(document.body, { childList: true, subtree: true });
 function toast(msg, kind) { const el = document.createElement('div'); el.className = 'toast ' + (kind || ''); el.textContent = msg; $('toasts').appendChild(el); setTimeout(() => el.remove(), 4200); }
 
+// ---- regions: the panel always talks to the hub; region-specific requests carry X-Region and the hub passes them on
+let REGIONS = [], REGION = localStorage.getItem('adminRegion') || '';
+// shared by every region (they live in the hub's database) – never sent to a region server
+const SHARED_API = /^\/api\/admin\/(accounts(?!\/[^/]+\/world)|bans|unban|changelogs|icons|me\b|expire-all-sessions|downtime)/;
+async function loadRegions() {
+    try { REGIONS = await (await fetch('/api/regions', { cache: 'no-store' })).json(); } catch (e) { REGIONS = []; }
+    const hub = REGIONS.find(r => r.hub);
+    if (!REGIONS.find(r => r.id === REGION)) REGION = hub ? hub.id : '';
+    const sel = $('region-sel');
+    sel.innerHTML = REGIONS.map(r => `<option value="${esc(r.id)}"${r.id === REGION ? ' selected' : ''}>${esc(r.name)}${r.hub ? ' (hub)' : ''}${r.online ? '' : ' – offline'}</option>`).join('');
+    sel.closest('.region-sel').style.display = REGIONS.length > 1 ? '' : 'none';
+    const card = $('regions-card'); card.style.display = REGIONS.length > 1 ? '' : 'none';
+    // broadcasts reach the players of the region being managed
+    document.querySelectorAll('[data-rl]').forEach(el => { el.textContent = REGIONS.length > 1 ? `${el.dataset.rl === 'Broadcast' ? 'Broadcast' : 'Send'} to ${regionName()}` : el.dataset.rl; });
+    $('reg-list').innerHTML = REGIONS.map(r => `<div class="reg${r.online ? '' : ' off'}${r.id === REGION ? ' on' : ''}" onclick="setRegion('${esc(r.id)}')">
+        <b><span class="dot"></span>${esc(r.name)}${r.hub ? ' <span class="pill gold" style="font-size:10px">data hub</span>' : ''}</b>
+        <small>${r.online ? `${num(r.players)} in arenas & menus · ${num(r.world || 0)} in World Mode` : 'offline – not checking in'}</small><small>${esc(r.url || '')}</small></div>`).join('');
+}
+function regionName(id) { const r = REGIONS.find(x => x.id === (id || REGION)); return r ? r.name : ''; }
+function setRegion(id) { if (id === REGION) return; REGION = id; localStorage.setItem('adminRegion', id); loadRegions(); toast(`Managing ${regionName(id)}.`, 'good'); refresh(true); }
 async function api(path, method = 'GET', body) {
-    const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+    const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+    if (REGION && !SHARED_API.test(path)) headers['X-Region'] = REGION;
+    const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
     let data = null; try { data = await res.json(); } catch (e) { }
     if (res.status === 401 || (res.status === 403 && (!data || data.error === 'Staff only.'))) { $('gate').classList.add('on'); $('gate-msg').textContent = res.status === 401 ? 'You are not signed in. Sign in to the game with your Discord account first.' : 'This account has no staff role (Owner, Developer or Tester) in the Discord server.'; throw new Error('auth'); }
     if (!res.ok) { const m = (data && data.error) || `Request failed (${res.status})`; toast(m, 'bad'); throw new Error(m); }
@@ -438,7 +473,7 @@ document.querySelectorAll('#nav button').forEach(b => b.onclick = () => go(b.dat
 const LOADERS = { dashboard: loadDashboard, players: loadPlayers, world: loadWorld, accounts: loadAccounts, servers: loadServers, moderation: loadBans, announce: loadChangelogs, icons: loadIcons, staff: loadStaff, settings: loadSettings, activity: loadActivity };
 async function refresh(force) {
     if (busy && !force) return; busy = true;
-    try { await LOADERS[view](); $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB'); } catch (e) { if (e.message !== 'auth') console.error(e); } finally { busy = false; }
+    try { await LOADERS[view](); $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB') + (REGIONS.length > 1 ? ' · ' + ([ 'accounts', 'moderation', 'icons', 'staff' ].includes(view) ? 'all regions (shared)' : regionName()) : ''); } catch (e) { if (e.message !== 'auth') console.error(e); } finally { busy = false; }
 }
 setInterval(() => { if ($('auto').checked && !document.hidden && ['dashboard', 'players', 'world', 'servers'].includes(view)) refresh(); }, 5000);
 setInterval(async () => { try { const p = await api('/api/admin/players'); players = p; $('nav-online').textContent = p.filter(x => x.where !== 'menu').length; } catch (e) { } }, 15000);
@@ -696,8 +731,9 @@ async function loadActivity() {
 // ===================== start =====================
 const start = (location.hash || '').slice(1);
 if (!token) { $('gate').classList.add('on'); }
-else api('/api/admin/me').then(m => {
+else loadRegions().then(() => api('/api/admin/me')).then(m => {
     ME = m; renderMe();
+    setInterval(loadRegions, 15000);
     const v = TITLES[start] ? start : 'dashboard';
     go(v === 'accounts' && !can('accounts.view') ? 'dashboard' : v);
 }).catch(() => {});
