@@ -609,22 +609,24 @@ function powerupColor(type) {
     return POWERUP_COLORS[type] || "#ffffff";
 }
 
-// Spawn shield: a pulsing, slowly turning bubble round the tank (drawn at the tank's centre).
-// Your own tank also gets a countdown, and a reminder that moving or aiming drops it.
+// Spawn shield flash: the tank's own colour blending towards a brighter version of it and back. The flashes speed up
+// as the shield runs out (sh = whole seconds left), so you can see it ending.
+const _flashCache = new Map();
+function shieldFlashColor(hex, sh) {
+    let rgb = _flashCache.get(hex);
+    if (!rgb) {
+        let h = String(hex).replace('#', ''); if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+        rgb = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+        if (rgb.some(isNaN)) rgb = [0, 178, 225];
+        _flashCache.set(hex, rgb);
+    }
+    const hz = sh <= 2 ? 4 : sh <= 5 ? 2.6 : 1.6;
+    const k = 0.55 * (0.5 - 0.5 * Math.cos(performance.now() / 1000 * hz * Math.PI * 2));   // 0 → 0.55 → 0
+    const c = v => Math.round(v + (255 - v) * k);
+    return '#' + rgb.map(v => c(v).toString(16).padStart(2, '0')).join('');
+}
+// Your own tank also gets a countdown under it while the spawn shield lasts.
 function drawSpawnShield(g, en, mine) {
-    const t = performance.now() / 1000, R = scaleSize(en.radius) * (1.55 + 0.06 * Math.sin(t * 5));
-    g.save();
-    // invincibility flash: the body pulses white (an overlay, so the barrels don't show through a faded body)
-    g.fillStyle = `rgba(255, 255, 255, ${(0.42 * Math.abs(Math.sin(t * 9))).toFixed(3)})`;
-    g.beginPath(); g.arc(0, 0, scaleSize(en.radius), 0, Math.PI * 2); g.fill();
-    const grad = g.createRadialGradient(0, 0, R * 0.55, 0, 0, R);
-    grad.addColorStop(0, 'rgba(120, 220, 255, 0)'); grad.addColorStop(0.8, 'rgba(120, 220, 255, 0.16)'); grad.addColorStop(1, 'rgba(160, 235, 255, 0.38)');
-    g.fillStyle = grad; g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fill();
-    g.rotate(t * 1.4);
-    g.strokeStyle = 'rgba(255, 255, 255, 0.85)'; g.lineWidth = Math.max(1.5, scaleSize(2.5)); g.setLineDash([R * 0.42, R * 0.28]);
-    g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.stroke();
-    g.setLineDash([]);
-    g.restore();
     if (mine) {
         const y = scaleSize(en.radius) * 1.55 + scaleSize(22);
         g.font = `bold ${Math.max(11, scaleSize(13))}px Ubuntu, sans-serif`; g.textAlign = 'center'; g.lineJoin = 'round';
@@ -1769,6 +1771,7 @@ if (savedName) {
 
 
 function spawnPlayer() {
+    spawnActed = false; spawnMouse = null;             // fresh spawn shield: forget input from the menu / last life
 
     saveColors();
 
@@ -5980,8 +5983,8 @@ function connectWS(regionStr, modeStr) {
         
 
         else if(data.type === 'death') {
-
             myId = null;
+            spawnActed = false; spawnMouse = null;          // the next life starts with a clean slate (this went stale and dropped the next spawn shield)
 
             spectateId = data.killerId; 
 
@@ -6467,8 +6470,8 @@ function drawEntityBody(context, en) {
 
 
     if (['tank', 'ai'].includes(en.type)) {
-
         let col = getTeamColor(en.team);
+        if (en.sh > 0) col = shieldFlashColor(col, en.sh);   // spawn shield: the body flashes between its colour and a brighter one
 
         context.fillStyle = col;
 
