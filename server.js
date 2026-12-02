@@ -214,16 +214,21 @@ const DEPLOY_TARGET = (() => {
 const IS_RAILWAY = DEPLOY_TARGET === 'railway';
 const DEPLOY = {
     target: DEPLOY_TARGET,
-    // Port: GAME_PORT always wins. On Railway the app listens on the PORT Railway gives it (falling back to 8000, which
-    // is what the game always used – if your Railway domain points at port 8000, either keep GAME_PORT=8000 or let the
-    // domain follow PORT). Locally it's 8000 unless GAME_PORT says otherwise.
-    port: Number(process.env.GAME_PORT) || (IS_RAILWAY ? Number(process.env.PORT) || 8000 : 8000),
+    // Port: 8000 everywhere, exactly like the original server (the Railway domain is set up to route to port 8000).
+    // PORT is deliberately ignored – Railway injects its own PORT, and listening there instead gave 502 Bad Gateway.
+    // GAME_PORT overrides it if you ever need a different port.
+    port: Number(process.env.GAME_PORT) || 8000,
     host: process.env.GAME_HOST || '0.0.0.0',
-    // The public address, used for OAuth redirects. Railway: BASE_URL, else https://<RAILWAY_PUBLIC_DOMAIN>, else the
-    // old hard-coded domain. Local: LOCAL_BASE_URL, else http://localhost:<port>.
+    // The public address, used for OAuth redirects. Railway: BASE_URL (as the original Google login used), else the
+    // game's domain. Local: LOCAL_BASE_URL, else http://localhost:<port>.
     get baseUrl() {
-        if (IS_RAILWAY) return (process.env.BASE_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'https://ditanks.up.railway.app')).replace(/\/+$/, '');
+        if (IS_RAILWAY) return (process.env.BASE_URL || 'https://ditanks.up.railway.app').replace(/\/+$/, '');
         return (process.env.LOCAL_BASE_URL || `http://localhost:${this.port}`).replace(/\/+$/, '');
+    },
+    // Discord login on Railway keeps the exact redirect the original code used (the one registered with Discord).
+    get discordRedirect() {
+        if (IS_RAILWAY) return (process.env.DISCORD_REDIRECT_BASE || 'https://ditanks.up.railway.app').replace(/\/+$/, '') + '/auth/discord/callback';
+        return (process.env.DISCORD_REDIRECT_BASE || this.baseUrl).replace(/\/+$/, '') + '/auth/discord/callback';
     },
     // Railway sits behind its proxy, so the player's IP is the first X-Forwarded-For entry. Locally that header could be
     // made up by anyone (ban dodging), so the socket address is used.
@@ -1071,7 +1076,7 @@ app.get('/auth/google/callback', async (req, res) => {
 });
 
 app.get('/auth/discord', (req, res) => {
-    const url = `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(process.env.DISCORD_CLIENT_ID || '1487399148566089828')}&response_type=code&redirect_uri=${encodeURIComponent(DEPLOY.baseUrl + '/auth/discord/callback')}&scope=identify`;
+    const url = `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(process.env.DISCORD_CLIENT_ID || '1487399148566089828')}&response_type=code&redirect_uri=${encodeURIComponent(DEPLOY.discordRedirect)}&scope=identify`;
     res.redirect(url);
 });
 
@@ -1088,7 +1093,7 @@ app.get('/auth/discord/callback', async (req, res) => {
                 client_secret: process.env.DISCORD_CLIENT_SECRET,
                 code: code,
                 grant_type: 'authorization_code',
-                redirect_uri: `${DEPLOY.baseUrl}/auth/discord/callback`
+                redirect_uri: DEPLOY.discordRedirect
             })
         });
 
