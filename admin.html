@@ -168,22 +168,46 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   .content,.top{padding-left:14px;padding-right:14px}
   .facts{grid-template-columns:repeat(2,1fr)}
 }
+/* ---- R7: built-in SVG icons, staff permissions, icon manager ---- */
+img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;object-fit:contain}
+.nav .ic img.gi{width:18px;height:18px;vertical-align:-3px}
+.noperm{opacity:.38!important;cursor:not-allowed!important;filter:grayscale(.6)}
+.role-badge{display:inline-flex;align-items:center;gap:5px;margin-top:3px;padding:2px 8px 2px 4px;border-radius:10px;font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase}
+.role-badge.owner{background:linear-gradient(90deg,#d4a017,#f5c542);color:#3d2c00}
+.role-badge.developer{background:linear-gradient(90deg,#4752c4,#5865f2);color:#fff}
+.role-badge.tester{background:linear-gradient(90deg,#1f9e6a,#3ddc97);color:#063d27}
+.role-badge img.gi{width:15px;height:15px}
+.icgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.iccard{background:var(--card,#16202a);border:1px solid var(--line,#2a3a48);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.iccard.custom{border-color:#f5c542}
+.icprev{display:flex;gap:6px}
+.icprev div{flex:1;height:58px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+.icprev div:first-child{background:#0d141b}.icprev div:last-child{background:#e9eef2}
+.icprev img{width:40px;height:40px;object-fit:contain}
+.iccard b{font-size:13px}.iccard small{color:#8ea2b0;font-size:11px;word-break:break-all}
+.iccard .row{gap:6px}.iccard .btn{flex:1;padding:5px 6px;font-size:12px}
+.perm-grid{width:100%;border-collapse:collapse}
+.perm-grid td,.perm-grid th{padding:7px 10px;border-bottom:1px solid var(--line,#2a3a48);text-align:left;font-size:13px}
+.perm-grid td.y{color:#4cc98a;font-weight:700;text-align:center}.perm-grid td.n{color:#5f7180;text-align:center}
 </style>
+<script src="/icons.js"></script>
 </head>
 <body>
 
 <aside class="side">
-  <div class="brand"><div class="logo"></div><div><b>Ditanks</b><small>Admin panel</small></div></div>
+  <div class="brand"><div class="logo"></div><div><b>Ditanks</b><small>Admin panel</small><div id="me-role"></div></div></div>
   <nav class="nav" id="nav">
-    <button data-v="dashboard" class="on"><span class="ic">📊</span>Dashboard</button>
-    <button data-v="players"><span class="ic">🟢</span>Live players<span class="cnt" id="nav-online">0</span></button>
-    <button data-v="world"><span class="ic">🌍</span>World Mode</button>
-    <button data-v="accounts"><span class="ic">👤</span>Accounts</button>
-    <button data-v="servers"><span class="ic">🖥</span>Arena servers</button>
-    <button data-v="moderation"><span class="ic">🚫</span>Bans</button>
-    <button data-v="announce"><span class="ic">📢</span>Announcements</button>
-    <button data-v="settings"><span class="ic">⚙️</span>Settings</button>
-    <button data-v="activity"><span class="ic">🧾</span>Activity log</button>
+    <button data-v="dashboard" class="on"><span class="ic" data-ico="graphics"></span>Dashboard</button>
+    <button data-v="players"><span class="ic" data-ico="play"></span>Live players<span class="cnt" id="nav-online">0</span></button>
+    <button data-v="world"><span class="ic" data-ico="globe"></span>World Mode</button>
+    <button data-v="accounts" data-need="accounts.view"><span class="ic" data-ico="user"></span>Accounts</button>
+    <button data-v="servers"><span class="ic" data-ico="server"></span>Arena servers</button>
+    <button data-v="moderation"><span class="ic" data-ico="lock"></span>Bans</button>
+    <button data-v="announce"><span class="ic" data-ico="megaphone"></span>Announcements</button>
+    <button data-v="icons"><span class="ic" data-ico="palette"></span>Icons</button>
+    <button data-v="staff"><span class="ic" data-ico="shield"></span>Staff &amp; roles</button>
+    <button data-v="settings"><span class="ic" data-ico="settings"></span>Settings</button>
+    <button data-v="activity"><span class="ic" data-ico="ticket"></span>Activity log</button>
   </nav>
   <div class="side-foot">
     <label class="row" style="gap:10px"><span class="switch"><input type="checkbox" id="auto" checked><span></span></span>Auto-refresh</label>
@@ -195,7 +219,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   <div class="top">
     <div><h1 id="title">Dashboard</h1><div class="sub" id="updated">–</div></div>
     <div class="grow"></div>
-    <span class="pill off" id="maint-pill" style="display:none">🛠 Maintenance on</span>
+    <span class="pill off" id="maint-pill" style="display:none"><span data-ico="wrench"></span> Maintenance on</span>
     <button class="btn" onclick="refresh(true)">⟳ Refresh</button>
   </div>
   <div class="content">
@@ -212,8 +236,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
         <div class="card">
           <b>Quick broadcast</b>
           <div class="fg" style="margin-top:10px"><textarea class="in" id="q-msg" maxlength="500" placeholder="Message shown to every connected player…"></textarea></div>
-          <div class="row"><select class="in" id="q-type" style="max-width:150px"><option value="announcement">📢 Announcement</option><option value="warning">⚠️ Warning</option><option value="event">🎉 Event</option></select><button class="btn p" onclick="quickBroadcast()">Send to everyone</button></div>
-          <div class="setting" style="margin-top:12px;border-top:1px solid var(--line)"><div class="t"><b>Maintenance mode</b><span>Only the admin can start games or enter World Mode.</span></div><label class="switch"><input type="checkbox" id="q-maint" onchange="saveConfig({maintenance_mode:this.checked})"><span></span></label></div>
+          <div class="row"><select class="in" id="q-type" style="max-width:150px"><option value="announcement">Announcement</option><option value="warning">Warning</option><option value="event">Event</option></select><button class="btn p" data-perm="announce" onclick="quickBroadcast()">Send to everyone</button></div>
+          <div class="setting" style="margin-top:12px;border-top:1px solid var(--line)"><div class="t"><b>Maintenance mode</b><span>Only the admin can start games or enter World Mode.</span></div><label class="switch"><input type="checkbox" id="q-maint" data-perm="settings" onchange="saveConfig({maintenance_mode:this.checked})"><span></span></label></div>
         </div>
       </div>
       <div class="grid cols2" style="margin-top:12px">
@@ -242,7 +266,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
         <div><h2>Tank garage catalogue</h2><div class="tbl-wrap"><table><thead><tr><th>Tank</th><th>Unlock</th><th class="num">Price</th><th>Benefit</th></tr></thead><tbody id="w-tanks"></tbody></table></div></div>
       </div>
       <h2>Danger zone</h2>
-      <div class="card danger"><h3>Regenerate the world</h3><p class="muted small" style="margin:0 0 10px">Builds a new map from a new seed. Player levels, score and balances are kept; every house is released and cars go back to the dealership. Everyone in World Mode is reloaded.</p><button class="btn d" onclick="regenWorld()">Regenerate world…</button></div>
+      <div class="card danger"><h3>Regenerate the world</h3><p class="muted small" style="margin:0 0 10px">Builds a new map from a new seed. Player levels, score and balances are kept; every house is released and cars go back to the dealership. Everyone in World Mode is reloaded.</p><button class="btn d" data-perm="world.edit" onclick="regenWorld()">Regenerate world…</button></div>
     </section>
 
     <!-- ACCOUNTS -->
@@ -252,7 +276,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
         <select class="in" id="a-sort" style="max-width:200px" onchange="renderAccounts()"><option value="name">Sort: username</option><option value="coins">Sort: coins</option><option value="high">Sort: high score</option><option value="wlevel">Sort: world level</option><option value="seen">Sort: last seen in world</option><option value="online">Sort: online first</option></select>
         <span class="muted small" id="a-count"></span>
         <div class="grow" style="flex:1"></div>
-        <button class="btn d sm" onclick="expireAll()">Expire all sessions</button>
+        <button class="btn d sm" data-perm="accounts.danger" onclick="expireAll()">Expire all sessions</button>
       </div>
       <div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Status</th><th class="num">Coins</th><th class="num">High score</th><th class="num">Kills</th><th>World</th><th>Last in world</th></tr></thead><tbody id="a-body"></tbody></table></div>
       <div class="pager"><button class="btn sm" onclick="aPage--;renderAccounts()" id="a-prev">‹ Prev</button><span id="a-page"></span><button class="btn sm" onclick="aPage++;renderAccounts()" id="a-next">Next ›</button></div>
@@ -261,17 +285,17 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
     <!-- SERVERS -->
     <section class="view" id="v-servers">
       <div class="toolbar">
-        <button class="btn g sm" onclick="bulkServers('boot')">▶ Boot</button><button class="btn sm" onclick="bulkServers('restart')">⟳ Restart</button><button class="btn sm" onclick="bulkServers('kill')">■ Stop</button><button class="btn d sm" onclick="bulkServers('delete')">🗑 Delete</button>
+        <button class="btn g sm" data-perm="servers" onclick="bulkServers('boot')">▶ Boot</button><button class="btn sm" data-perm="servers" onclick="bulkServers('restart')">⟳ Restart</button><button class="btn sm" data-perm="servers" onclick="bulkServers('kill')">■ Stop</button><button class="btn d sm" data-perm="servers" onclick="bulkServers('delete')">Delete</button>
         <span class="muted small">Tick servers to act on several at once.</span>
       </div>
       <div class="tbl-wrap"><table><thead><tr><th style="width:30px"><input type="checkbox" id="s-all" onchange="document.querySelectorAll('.s-chk').forEach(c=>c.checked=this.checked)"></th><th>Server</th><th>Mode</th><th>Status</th><th class="num">Connections</th><th></th></tr></thead><tbody id="s-body"></tbody></table></div>
       <h2>New server</h2>
-      <div class="card"><div class="row"><input class="in" id="s-id" placeholder="Server id, e.g. FFA-S2 (MODE-REGION)"><select class="in" id="s-mode" style="max-width:160px"><option>FFA</option><option>2TDM</option><option>4TDM</option><option>MAZE</option></select><button class="btn p" onclick="createServer()">Create</button></div><div class="small muted" style="margin-top:6px">The part before the dash is the mode shown in the menu, the part after it the server name.</div></div>
+      <div class="card"><div class="row"><input class="in" id="s-id" placeholder="Server id, e.g. FFA-S2 (MODE-REGION)"><select class="in" id="s-mode" style="max-width:160px"><option>FFA</option><option>2TDM</option><option>4TDM</option><option>MAZE</option></select><button class="btn p" data-perm="servers" onclick="createServer()">Create</button></div><div class="small muted" style="margin-top:6px">The part before the dash is the mode shown in the menu, the part after it the server name.</div></div>
     </section>
 
     <!-- MODERATION -->
     <section class="view" id="v-moderation">
-      <div class="card"><b>Ban an IP</b><div class="row" style="margin-top:10px"><input class="in" id="b-ip" placeholder="IP address"><input class="in" id="b-reason" placeholder="Reason (optional)"><button class="btn d" onclick="manualBan()">Ban</button></div><div class="small muted" style="margin-top:6px">Players can also be banned straight from the Live players list. Anyone connected from that IP is disconnected.</div></div>
+      <div class="card"><b>Ban an IP</b><div class="row" style="margin-top:10px"><input class="in" id="b-ip" placeholder="IP address"><input class="in" id="b-reason" placeholder="Reason (optional)"><button class="btn d" data-perm="players.mod" onclick="manualBan()">Ban</button></div><div class="small muted" style="margin-top:6px">Players can also be banned straight from the Live players list. Anyone connected from that IP is disconnected.</div></div>
       <h2>Banned IPs <span class="muted small" id="b-count"></span></h2>
       <div class="tbl-wrap"><table><thead><tr><th>IP</th><th>Reason</th><th>Banned</th><th></th></tr></thead><tbody id="b-body"></tbody></table></div>
     </section>
@@ -281,16 +305,16 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
       <div class="grid cols2">
         <div class="card">
           <b>In-game broadcast</b><div class="small muted">Pops up as a banner for everyone connected (menus included).</div>
-          <div class="row" style="margin:10px 0"><select class="in" id="bc-target"><option value="all">Everyone</option><option value="world">World Mode only</option><option value="arena">Arena players only</option><option value="sandbox">Sandboxes only</option><option value="menu">In the menu only</option></select><select class="in" id="bc-type"><option value="announcement">📢 Announcement</option><option value="warning">⚠️ Warning</option><option value="event">🎉 Event</option><option value="maintenance">🛠 Maintenance</option></select></div>
+          <div class="row" style="margin:10px 0"><select class="in" id="bc-target"><option value="all">Everyone</option><option value="world">World Mode only</option><option value="arena">Arena players only</option><option value="sandbox">Sandboxes only</option><option value="menu">In the menu only</option></select><select class="in" id="bc-type"><option value="announcement">Announcement</option><option value="warning">Warning</option><option value="event">Event</option><option value="maintenance">Maintenance</option></select></div>
           <div class="fg"><textarea class="in" id="bc-msg" maxlength="500" placeholder="Message…"></textarea></div>
-          <button class="btn p" onclick="sendBroadcast()">Broadcast</button>
+          <button class="btn p" data-perm="announce" onclick="sendBroadcast()">Broadcast</button>
         </div>
         <div class="card">
           <b>Downtime notice</b><div class="small muted">Shown above the changelog on the main menu.</div>
           <div class="fg" style="margin-top:10px"><input class="in" id="dt-title" placeholder="Title, e.g. Server maintenance"></div>
           <div class="fg"><textarea class="in" id="dt-msg" placeholder="What is happening and why…"></textarea></div>
           <div class="row fg"><select class="in" id="dt-sev"><option value="info">Info</option><option value="warning" selected>Warning</option><option value="critical">Critical</option></select><input class="in" type="datetime-local" id="dt-end" title="Estimated end"></div>
-          <button class="btn p" onclick="postDowntime()">Post notice</button>
+          <button class="btn p" data-perm="settings" onclick="postDowntime()">Post notice</button>
         </div>
       </div>
       <h2>New changelog</h2>
@@ -298,7 +322,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
         <div class="row fg"><input class="in" id="cl-title" placeholder="Title"><input class="in" id="cl-order" type="number" placeholder="Sort order (higher = first)" style="max-width:220px"></div>
         <div class="fg"><input class="in" id="cl-desc" placeholder="Short description"></div>
         <div class="fg"><textarea class="in" id="cl-md" style="min-height:120px" placeholder="Full notes (markdown)"></textarea></div>
-        <button class="btn p" onclick="postChangelog()">Publish</button>
+        <button class="btn p" data-perm="announce" onclick="postChangelog()">Publish</button>
       </div>
       <h2>Published</h2>
       <div class="tbl-wrap"><table><thead><tr><th>Title</th><th>Type</th><th>Date</th><th></th></tr></thead><tbody id="cl-body"></tbody></table></div>
@@ -312,13 +336,28 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
         <div class="setting"><div class="t"><b>Message of the day</b><span>Shown to every player when they connect. Leave empty for none.</span><input class="in" id="c-motd" maxlength="300" style="margin-top:8px" placeholder="e.g. Double score weekend!"></div></div>
         <div class="setting"><div class="t"><b>Coin multiplier</b><span>Arena coins earned on death, and World Mode job pay.</span></div><input class="in" id="c-coin" type="number" min="0" max="20" step="0.1" style="max-width:110px"></div>
         <div class="setting"><div class="t"><b>World score multiplier</b><span>Score from World Mode jobs (shifts, gigs, harvests, flights).</span></div><input class="in" id="c-score" type="number" min="0" max="20" step="0.1" style="max-width:110px"></div>
-        <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn p" onclick="saveSettings()">Save settings</button></div>
+        <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn p" data-perm="settings" onclick="saveSettings()">Save settings</button></div>
       </div>
       <h2>Danger zone</h2>
       <div class="grid cols2">
-        <div class="card danger"><h3>Kick everyone</h3><p class="muted small" style="margin:0 0 10px">Closes every connection. World progress is saved first.</p><button class="btn d" onclick="kickAll()">Kick all players…</button></div>
-        <div class="card danger"><h3>Expire all sessions</h3><p class="muted small" style="margin:0 0 10px">Logs every account out, including you – you will need to sign in again.</p><button class="btn d" onclick="expireAll()">Expire all sessions…</button></div>
+        <div class="card danger"><h3>Kick everyone</h3><p class="muted small" style="margin:0 0 10px">Closes every connection. World progress is saved first.</p><button class="btn d" data-perm="settings" onclick="kickAll()">Kick all players…</button></div>
+        <div class="card danger"><h3>Expire all sessions</h3><p class="muted small" style="margin:0 0 10px">Logs every account out, including you – you will need to sign in again.</p><button class="btn d" data-perm="accounts.danger" onclick="expireAll()">Expire all sessions…</button></div>
       </div>
+    </section>
+
+    <!-- ICONS -->
+    <section class="view" id="v-icons">
+      <div class="toolbar"><input class="in" id="ic-search" placeholder="Search icons…" oninput="renderIcons()"><span class="muted small" id="ic-count"></span></div>
+      <div class="card" style="margin-bottom:12px"><b>Game icons</b><div class="small muted" style="margin-top:4px">Every icon in the game (menus, HUD, garage, map, broadcasts…) is a built-in SVG. Upload an SVG, PNG, WebP, JPEG or GIF (at most 64 KB, square works best) to replace one for everybody – players get it the next time they load the game. Replacements are stored in the database, so they are part of the Discord backups and survive a redeploy. <b>Reset</b> brings back the built-in icon. Icons marked "uses …" follow that icon until you give them their own.</div></div>
+      <div id="ic-groups"></div>
+      <input type="file" id="ic-file" accept="image/svg+xml,image/png,image/webp,image/jpeg,image/gif" hidden>
+    </section>
+
+    <!-- STAFF -->
+    <section class="view" id="v-staff">
+      <div class="card" id="st-me"></div>
+      <h2>What each role can do</h2>
+      <div class="card"><table class="perm-grid" id="st-grid"></table><div class="small muted" style="margin-top:8px" id="st-ids"></div></div>
     </section>
 
     <!-- ACTIVITY -->
@@ -333,7 +372,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 <aside class="drawer" id="drawer"><div class="dr-head"><div class="grow" id="dr-title"></div><button class="x-btn" onclick="closeDrawer()" aria-label="Close">✕</button></div><div class="dr-body" id="dr-body"></div></aside>
 <div class="modal" id="modal"><div class="box"><h3 id="m-title"></h3><p id="m-text"></p><div id="m-extra"></div><div class="acts"><button class="btn" id="m-cancel">Cancel</button><button class="btn p" id="m-ok">OK</button></div></div></div>
 <div id="toasts"></div>
-<div class="gate" id="gate"><div class="card"><h3 style="margin-top:0">🔒 Admin access needed</h3><p class="muted" id="gate-msg">Sign in to the game with the admin account, then open the panel from the account menu.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Go to the game</a></div></div>
+<div class="gate" id="gate"><div class="card"><h3 style="margin-top:0"><span data-ico="lock"></span> Staff access needed</h3><p class="muted" id="gate-msg">Sign in to the game with a Discord account that has the Owner, Developer or Tester role, then open the panel from the account menu.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Go to the game</a></div></div>
 
 <script>
 // ===================== basics =====================
@@ -346,12 +385,30 @@ const num = n => Math.round(Number(n) || 0).toLocaleString('en-GB');
 function ago(t) { if (!t) return '–'; const s = Math.max(0, (Date.now() - t) / 1000); if (s < 60) return Math.floor(s) + 's ago'; if (s < 3600) return Math.floor(s / 60) + 'm ago'; if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago'; }
 function dur(sec) { sec = Math.max(0, Math.floor(sec)); const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${sec % 60}s`; }
 const date = t => t ? new Date(t).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
+// built-in SVG icons (same set as the game, from /icons.js)
+const GI = window.GAME_ICONS || {};
+const ico = (n, cls) => GI[n] ? `<img class="gi${cls ? ' ' + cls : ''}" src="${GI[n]}" alt="">` : '';
+for (const el of document.querySelectorAll('[data-ico]')) el.outerHTML = ico(el.dataset.ico);
+// ---- staff role & permissions (owner / developer / tester, from Discord roles) ----
+let ME = { role: null, perms: [] };
+const can = p => ME.perms.includes(p);
+// every control tagged data-perm="…" is disabled when your role lacks that permission (also inside drawers rendered later)
+function applyPerms(root) {
+    if (!ME.role) return;                                   // not known yet – renderMe() runs this once it is
+    for (const el of (root || document).querySelectorAll('[data-perm]')) {
+        const ok = can(el.dataset.perm), off = el.classList.contains('noperm');
+        if (ok && off) { el.classList.remove('noperm'); el.disabled = false; el.removeAttribute('title'); }
+        else if (!ok && !off) { el.disabled = true; el.classList.add('noperm'); el.title = `Your role (${ME.role}) can't do this – needs "${el.dataset.perm}"`; }
+    }
+}
+let permQueued = false;
+new MutationObserver(() => { if (permQueued) return; permQueued = true; queueMicrotask(() => { permQueued = false; applyPerms(); }); }).observe(document.body, { childList: true, subtree: true });
 function toast(msg, kind) { const el = document.createElement('div'); el.className = 'toast ' + (kind || ''); el.textContent = msg; $('toasts').appendChild(el); setTimeout(() => el.remove(), 4200); }
 
 async function api(path, method = 'GET', body) {
     const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
-    if (res.status === 401 || res.status === 403) { $('gate').classList.add('on'); $('gate-msg').textContent = res.status === 401 ? 'You are not signed in. Sign in to the game with the admin account first.' : 'This account is not the admin account.'; throw new Error('auth'); }
     let data = null; try { data = await res.json(); } catch (e) { }
+    if (res.status === 401 || (res.status === 403 && (!data || data.error === 'Staff only.'))) { $('gate').classList.add('on'); $('gate-msg').textContent = res.status === 401 ? 'You are not signed in. Sign in to the game with your Discord account first.' : 'This account has no staff role (Owner, Developer or Tester) in the Discord server.'; throw new Error('auth'); }
     if (!res.ok) { const m = (data && data.error) || `Request failed (${res.status})`; toast(m, 'bad'); throw new Error(m); }
     return data;
 }
@@ -370,7 +427,7 @@ function ask({ title, text = '', ok = 'OK', danger = false, input = null, placeh
 }
 
 // ===================== navigation & refresh =====================
-const TITLES = { dashboard: 'Dashboard', players: 'Live players', world: 'World Mode', accounts: 'Accounts', servers: 'Arena servers', moderation: 'Bans', announce: 'Announcements', settings: 'Settings', activity: 'Activity log' };
+const TITLES = { dashboard: 'Dashboard', players: 'Live players', world: 'World Mode', accounts: 'Accounts', servers: 'Arena servers', moderation: 'Bans', announce: 'Announcements', icons: 'Icons', staff: 'Staff & roles', settings: 'Settings', activity: 'Activity log' };
 let view = 'dashboard', busy = false;
 function go(v) {
     view = v; document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
@@ -378,7 +435,7 @@ function go(v) {
     history.replaceState({}, '', '#' + v); refresh(true);
 }
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => go(b.dataset.v));
-const LOADERS = { dashboard: loadDashboard, players: loadPlayers, world: loadWorld, accounts: loadAccounts, servers: loadServers, moderation: loadBans, announce: loadChangelogs, settings: loadSettings, activity: loadActivity };
+const LOADERS = { dashboard: loadDashboard, players: loadPlayers, world: loadWorld, accounts: loadAccounts, servers: loadServers, moderation: loadBans, announce: loadChangelogs, icons: loadIcons, staff: loadStaff, settings: loadSettings, activity: loadActivity };
 async function refresh(force) {
     if (busy && !force) return; busy = true;
     try { await LOADERS[view](); $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB'); } catch (e) { if (e.message !== 'auth') console.error(e); } finally { busy = false; }
@@ -441,26 +498,26 @@ async function openPlayer(cid) {
     const lvlOpts = Array.from({ length: 45 }, (_, i) => `<option${i + 1 === x.level ? ' selected' : ''}>${i + 1}</option>`).join('');
     openDrawer(`<b>${esc(x.name || (x.account ? x.account.username : 'Guest'))}</b><span class="muted small">Connection #${x.cid}${x.account ? ' · account ' + esc(x.account.id) : ''}</span>`, `
       <div id="pf"></div>
-      <div class="dr-sec"><h3>Message</h3><div class="row"><input class="in" id="pa-msg" maxlength="300" placeholder="Shown to this player as a banner"><button class="btn p" onclick="pAct('message', $('pa-msg').value)">Send</button></div></div>
+      <div class="dr-sec"><h3>Message</h3><div class="row"><input class="in" id="pa-msg" maxlength="300" placeholder="Shown to this player as a banner"><button class="btn p" data-perm="players.test" onclick="pAct('message', $('pa-msg').value)">Send</button></div></div>
       <div class="dr-sec"><h3>Tank</h3>
-        <div class="row fg"><input class="in" id="pa-score" type="number" placeholder="Score (negative removes)"><button class="btn" onclick="pAct('give_score', $('pa-score').value)">Give score</button></div>
-        <div class="row fg"><select class="in" id="pa-lvl">${lvlOpts}</select><button class="btn" onclick="pAct('set_level', $('pa-lvl').value)">Set level</button><button class="btn g" onclick="pAct('heal')">❤ Heal</button></div>
-        <div class="row"><input class="in" id="pa-name" maxlength="20" placeholder="New name"><button class="btn" onclick="pAct('rename', $('pa-name').value)">Rename</button></div>
+        <div class="row fg"><input class="in" id="pa-score" type="number" placeholder="Score (negative removes)"><button class="btn" data-perm="players.test" onclick="pAct('give_score', $('pa-score').value)">Give score</button></div>
+        <div class="row fg"><select class="in" id="pa-lvl">${lvlOpts}</select><button class="btn" data-perm="players.test" onclick="pAct('set_level', $('pa-lvl').value)">Set level</button><button class="btn g" data-perm="players.test" onclick="pAct('heal')">${ico('perk_regen')} Heal</button></div>
+        <div class="row"><input class="in" id="pa-name" maxlength="20" placeholder="New name"><button class="btn" data-perm="players.mod" onclick="pAct('rename', $('pa-name').value)">Rename</button></div>
       </div>
       ${x.world ? `<div class="dr-sec"><h3>World Mode</h3>
-        <div class="row fg"><input class="in" id="pa-cash" type="number" placeholder="Cash (unbanked)"><button class="btn" onclick="pAct('give_cash', $('pa-cash').value)">Give cash</button></div>
-        <div class="row fg"><input class="in" id="pa-bank" type="number" placeholder="Coins (bank)"><button class="btn" onclick="pAct('give_bank', $('pa-bank').value)">Give coins</button></div>
-        <div class="row fg"><select class="in" id="pa-tank"><option value="*">All tanks</option>${tankOpts}</select><button class="btn" onclick="pAct('give_tank', $('pa-tank').value)">Give tank</button><button class="btn" onclick="$('pa-tank').value!=='*'?pAct('set_tank', $('pa-tank').value):toast('Pick one tank to equip.','bad')">Give + equip</button></div>
-        <div class="row"><button class="btn" onclick="pAct('tp_spawn')">📍 Send to spawn</button><button class="btn" onclick="pAct('tp_home')">🏠 Send home</button><button class="btn" onclick="pAct('tutorial')">❓ Show the guide</button></div>
-      </div>` : x.account ? `<div class="dr-sec"><h3>Coins</h3><div class="row"><input class="in" id="pa-bank" type="number" placeholder="Coins (negative removes)"><button class="btn" onclick="pAct('give_bank', $('pa-bank').value)">Give coins</button></div></div>` : ''}
-      <div class="dr-sec"><h3>Moderation</h3><div class="row"><button class="btn" onclick="pKick()">Kick</button><button class="btn d" onclick="pBan()">Ban IP…</button>${x.account ? `<button class="btn" onclick="openAccount('${esc(x.account.id)}')">Open account →</button>` : ''}</div></div>`);
+        <div class="row fg"><input class="in" id="pa-cash" type="number" placeholder="Cash (unbanked)"><button class="btn" data-perm="players.test" onclick="pAct('give_cash', $('pa-cash').value)">Give cash</button></div>
+        <div class="row fg"><input class="in" id="pa-bank" type="number" placeholder="Coins (bank)"><button class="btn" data-perm="economy" onclick="pAct('give_bank', $('pa-bank').value)">Give coins</button></div>
+        <div class="row fg"><select class="in" id="pa-tank"><option value="*">All tanks</option>${tankOpts}</select><button class="btn" data-perm="players.test" onclick="pAct('give_tank', $('pa-tank').value)">Give tank</button><button class="btn" data-perm="players.test" onclick="$('pa-tank').value!=='*'?pAct('set_tank', $('pa-tank').value):toast('Pick one tank to equip.','bad')">Give + equip</button></div>
+        <div class="row"><button class="btn" data-perm="players.test" onclick="pAct('tp_spawn')">${ico('pin')} Send to spawn</button><button class="btn" data-perm="players.test" onclick="pAct('tp_home')">${ico('home')} Send home</button><button class="btn" data-perm="players.test" onclick="pAct('tutorial')">${ico('help')} Show the guide</button></div>
+      </div>` : x.account ? `<div class="dr-sec"><h3>Coins</h3><div class="row"><input class="in" id="pa-bank" type="number" placeholder="Coins (negative removes)"><button class="btn" data-perm="economy" onclick="pAct('give_bank', $('pa-bank').value)">Give coins</button></div></div>` : ''}
+      <div class="dr-sec"><h3>Moderation</h3><div class="row"><button class="btn" data-perm="players.mod" onclick="pKick()">Kick</button><button class="btn d" data-perm="players.mod" onclick="pBan()">Ban IP…</button>${x.account ? `<button class="btn" onclick="openAccount('${esc(x.account.id)}')">Open account →</button>` : ''}</div></div>`);
     renderPlayerFacts(x);
 }
 function renderPlayerFacts(x) {
     const el = $('pf'); if (!el) return; const w = x.world;
     const f = (l, v) => `<div><small>${l}</small><b title="${esc(v)}">${v}</b></div>`;
     el.innerHTML = `<div class="facts">${f('Where', esc(x.where === 'world' ? (w && w.place) || 'World' : x.room || 'Menu'))}${f('Score', x.alive ? num(x.score) : '–')}${f('Level', x.alive ? x.level : '–')}${f('Tank', esc(x.tank || '–'))}${f('Health', x.alive ? `${num(x.hp)} / ${num(x.maxHp)}` : '–')}${f('Online for', dur((Date.now() - x.since) / 1000))}${f('IP', esc(x.ip || '–'))}${f('Country', esc((x.country || 'xx').toUpperCase()))}${f('Account', esc(x.account ? x.account.provider : 'guest'))}</div>`
-        + (w ? `<div class="facts" style="margin-top:8px">${f('Cash', '🪙 ' + num(w.cash))}${f('Bank', '🏦 ' + num(w.bank))}${f('Status', w.dead ? 'Respawning' : w.flying ? 'Flying' : w.driving ? 'Driving' : w.scene === 'ext' ? 'Outside' : 'Indoors')}</div><div style="margin-top:8px" class="small muted">${w.job ? '💼 ' + esc(w.job) : 'No job'}${w.car ? ' · 🚗 ' + esc(w.car) : ''}</div><div class="chips" style="margin-top:8px">${w.owned.map(t => `<span class="pill ${t === x.tank ? 'gold' : ''}">${esc(t)}</span>`).join('')}</div>` : '');
+        + (w ? `<div class="facts" style="margin-top:8px">${f('Cash', ico('coin') + ' ' + num(w.cash))}${f('Bank', ico('bank') + ' ' + num(w.bank))}${f('Status', w.dead ? 'Respawning' : w.flying ? 'Flying' : w.driving ? 'Driving' : w.scene === 'ext' ? 'Outside' : 'Indoors')}</div><div style="margin-top:8px" class="small muted">${w.job ? ico('job') + ' ' + esc(w.job) : 'No job'}${w.car ? ' · ' + ico('car') + ' ' + esc(w.car) : ''}</div><div class="chips" style="margin-top:8px">${w.owned.map(t => `<span class="pill ${t === x.tank ? 'gold' : ''}">${esc(t)}</span>`).join('')}</div>` : '');
 }
 async function pAct(action, value) {
     if (drawerCid == null) return;
@@ -480,8 +537,8 @@ async function loadWorld() {
         + k('Houses owned', num(w.houses), `${num(w.parkedCars)} player cars`) + k('Traffic', num(w.traffic), `${num(w.peds)} pedestrians · ${w.taxis} taxis`) + k('Seed', w.seed, w.ready ? 'world ready' : 'loading…');
     const wp = p.filter(x => x.where === 'world');
     $('w-players').innerHTML = wp.length ? wp.map(x => `<tr class="click" onclick="openPlayer(${x.cid})"><td>${whoCell(x)}</td><td>${esc(x.world.place)}${x.world.city && x.world.city !== x.world.place ? ` <span class="muted small">· ${esc(x.world.city)}</span>` : ''}</td><td class="num">${num(x.score)}</td><td class="num">${x.level}</td><td>${esc(x.tank || '–')}</td><td class="num">${num(x.world.cash)}</td><td class="num">${num(x.world.bank)}</td><td class="small">${esc(x.world.job || '–')}</td></tr>`).join('') : '<tr><td colspan="8" class="empty">Nobody is in the world right now.</td></tr>';
-    $('w-cos').innerHTML = w.companies.map(c => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.role)}</div></td><td>${esc(c.kind)}</td><td class="num">${num(c.pay)}</td><td class="num">${num(c.xp)}</td><td><select class="in" style="width:auto;padding:4px 6px" onchange="setCompany('${esc(c.id)}', this.value)">${[1, 2, 3, 4, 5, 6].map(l => `<option${l === c.level ? ' selected' : ''}>${l}</option>`).join('')}</select></td><td class="num">${c.staffOnline}</td></tr>`).join('');
-    $('w-tanks').innerHTML = Object.entries(w.tanks).map(([n, t]) => `<tr><td><b>${esc(n)}</b> <span class="pill gold">${t.ic} ${esc(t.perk)}</span></td><td style="white-space:nowrap">${t.tier ? 'Level ' + t.lvl : 'Starter'}${t.from && t.from.length && t.from[0] !== 'Basic' ? `<div class="small muted">from ${esc(t.from.join(' / '))}</div>` : ''}</td><td class="num">${t.price ? '⭐ ' + num(t.price) : '–'}</td><td class="small">${esc(t.desc)}</td></tr>`).join('');
+    $('w-cos').innerHTML = w.companies.map(c => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.role)}</div></td><td>${esc(c.kind)}</td><td class="num">${num(c.pay)}</td><td class="num">${num(c.xp)}</td><td><select class="in" style="width:auto;padding:4px 6px" data-perm="world.edit" onchange="setCompany('${esc(c.id)}', this.value)">${[1, 2, 3, 4, 5, 6].map(l => `<option${l === c.level ? ' selected' : ''}>${l}</option>`).join('')}</select></td><td class="num">${c.staffOnline}</td></tr>`).join('');
+    $('w-tanks').innerHTML = Object.entries(w.tanks).map(([n, t]) => `<tr><td><b>${esc(n)}</b> <span class="pill gold">${ico('perk_' + t.kind)} ${esc(t.perk)}</span></td><td style="white-space:nowrap">${t.tier ? 'Level ' + t.lvl : 'Starter'}${t.from && t.from.length && t.from[0] !== 'Basic' ? `<div class="small muted">from ${esc(t.from.join(' / '))}</div>` : ''}</td><td class="num">${t.price ? ico('score') + ' ' + num(t.price) : '–'}</td><td class="small">${esc(t.desc)}</td></tr>`).join('');
 }
 async function setCompany(id, level) { await api('/api/admin/world/company', 'POST', { id, level }); toast('Company level updated.', 'good'); }
 async function regenWorld() {
@@ -499,7 +556,7 @@ function renderAccounts() {
     list = list.slice().sort(by);
     const pages = Math.max(1, Math.ceil(list.length / A_PER)); aPage = Math.max(0, Math.min(aPage, pages - 1));
     $('a-count').textContent = `${list.length} account${list.length === 1 ? '' : 's'}`; $('a-page').textContent = `Page ${aPage + 1} of ${pages}`; $('a-prev').disabled = aPage === 0; $('a-next').disabled = aPage >= pages - 1;
-    $('a-body').innerHTML = list.length ? list.slice(aPage * A_PER, aPage * A_PER + A_PER).map(a => `<tr class="click" onclick="openAccount('${esc(a.id)}')"><td><div class="who">${a.pfp ? `<img src="${esc(a.pfp)}" alt="" referrerpolicy="no-referrer">` : '<div class="av"></div>'}<div><b>${esc(a.username)}</b><small>${esc(a.provider || '')} · ${esc(a.id)}</small></div></div></td><td>${a.inWorld ? '<span class="pill world">in world</span>' : a.online ? '<span class="pill on">online</span>' : a.has_session ? '<span class="pill">signed in</span>' : '<span class="pill menu">logged out</span>'}</td><td class="num">${num(a.coins)}</td><td class="num">${num(a.high_score)}</td><td class="num">${num(a.kills)}</td><td>${a.world ? `Lvl ${a.world.level} · ${esc(a.world.tank)} <span class="muted small">· ⭐ ${num(a.world.score)} · ${a.world.tanks} tank${a.world.tanks === 1 ? '' : 's'}</span>` : '<span class="dim">never played</span>'}</td><td class="small muted">${a.world ? ago(a.world.lastSeen) : '–'}</td></tr>`).join('')
+    $('a-body').innerHTML = list.length ? list.slice(aPage * A_PER, aPage * A_PER + A_PER).map(a => `<tr class="click" onclick="openAccount('${esc(a.id)}')"><td><div class="who">${a.pfp ? `<img src="${esc(a.pfp)}" alt="" referrerpolicy="no-referrer">` : '<div class="av"></div>'}<div><b>${esc(a.username)}</b><small>${esc(a.provider || '')} · ${esc(a.id)}</small></div></div></td><td>${a.inWorld ? '<span class="pill world">in world</span>' : a.online ? '<span class="pill on">online</span>' : a.has_session ? '<span class="pill">signed in</span>' : '<span class="pill menu">logged out</span>'}</td><td class="num">${num(a.coins)}</td><td class="num">${num(a.high_score)}</td><td class="num">${num(a.kills)}</td><td>${a.world ? `Lvl ${a.world.level} · ${esc(a.world.tank)} <span class="muted small">· ${ico('score')} ${num(a.world.score)} · ${a.world.tanks} tank${a.world.tanks === 1 ? '' : 's'}</span>` : '<span class="dim">never played</span>'}</td><td class="small muted">${a.world ? ago(a.world.lastSeen) : '–'}</td></tr>`).join('')
         : '<tr><td colspan="7" class="empty">No account matches.</td></tr>';
 }
 let drawerAcc = null;
@@ -507,17 +564,17 @@ async function openAccount(id) {
     const [a, T] = await Promise.all([api('/api/admin/accounts/' + encodeURIComponent(id)), getTanks()]); drawerAcc = id; drawerCid = null;
     const w = a.world, f = (l, v) => `<div><small>${l}</small><b title="${esc(v)}">${v}</b></div>`, owned = new Set(w ? w.owned : []);
     openDrawer(`<div class="who">${a.pfp ? `<img src="${esc(a.pfp)}" alt="" referrerpolicy="no-referrer" style="width:40px;height:40px">` : ''}<div><b>${esc(a.username)}</b><small>${esc(a.provider || '')} · ${esc(a.id)}</small></div></div>`, `
-      <div class="facts">${f('Status', a.inWorld ? 'In the world' : a.online ? 'Online' : a.has_session ? 'Signed in' : 'Logged out')}${f('Coins (bank)', '🪙 ' + num(a.coins))}${f('High score', num(a.high_score))}${f('Kills', num(a.kills))}${f('Houses', a.houses.length)}${f('Achievements', a.achievements.length)}</div>
-      <div class="dr-sec"><h3>Coins</h3><div class="row fg"><input class="in" id="ac-delta" type="number" placeholder="Add (negative removes)"><button class="btn" onclick="accCoins()">Apply</button></div><div class="row"><input class="in" id="ac-set" type="number" min="0" placeholder="Set exact balance"><button class="btn" onclick="accSetCoins()">Set</button></div></div>
+      <div class="facts">${f('Status', a.inWorld ? 'In the world' : a.online ? 'Online' : a.has_session ? 'Signed in' : 'Logged out')}${f('Coins (bank)', ico('coin') + ' ' + num(a.coins))}${f('High score', num(a.high_score))}${f('Kills', num(a.kills))}${f('Houses', a.houses.length)}${f('Achievements', a.achievements.length)}</div>
+      <div class="dr-sec"><h3>Coins</h3><div class="row fg"><input class="in" id="ac-delta" type="number" placeholder="Add (negative removes)"><button class="btn" data-perm="economy" onclick="accCoins()">Apply</button></div><div class="row"><input class="in" id="ac-set" type="number" min="0" placeholder="Set exact balance"><button class="btn" data-perm="economy" onclick="accSetCoins()">Set</button></div></div>
       <div class="dr-sec"><h3>World Mode progress</h3>${w ? `
-        <div class="facts fg">${f('Level', w.level)}${f('Score', '⭐ ' + num(w.score))}${f('Equipped', esc(w.tank))}${f('Cash', '🪙 ' + num(w.cash))}${f('Play time', num(w.playMinutes) + ' min')}${f('Last seen', ago(w.lastSeen))}</div>
-        <div class="small muted fg">${w.job ? '💼 ' + esc(w.job) + ` · ${num(w.jobTasks)} tasks` : 'No job'}${w.car ? ' · 🚗 ' + esc(w.car) : ''} · guide ${w.tutorialDone ? 'seen' : 'not seen yet'}</div>
+        <div class="facts fg">${f('Level', w.level)}${f('Score', ico('score') + ' ' + num(w.score))}${f('Equipped', esc(w.tank))}${f('Cash', ico('coin') + ' ' + num(w.cash))}${f('Play time', num(w.playMinutes) + ' min')}${f('Last seen', ago(w.lastSeen))}</div>
+        <div class="small muted fg">${w.job ? ico('job') + ' ' + esc(w.job) + ` · ${num(w.jobTasks)} tasks` : 'No job'}${w.car ? ' · ' + ico('car') + ' ' + esc(w.car) : ''} · guide ${w.tutorialDone ? 'seen' : 'not seen yet'}</div>
         <div class="row fg"><div style="flex:1"><label class="f">Score</label><input class="in" id="aw-score" type="number" min="0" value="${w.score}"></div><div style="flex:1"><label class="f">Level</label><input class="in" id="aw-level" type="number" min="1" max="45" value="${w.level}"></div></div>
-        <label class="f">Owned tanks</label><div class="tanks-pick fg">${Object.entries(T).map(([n, t]) => `<label><input type="checkbox" class="aw-t" value="${esc(n)}"${owned.has(n) || n === 'Basic' ? ' checked' : ''}${n === 'Basic' ? ' disabled' : ''}>${t.ic} ${esc(n)} <span class="dim small">${t.tier ? 'L' + t.lvl : ''}</span></label>`).join('')}</div>
-        <div class="row"><button class="btn p" onclick="accWorldSave()">Save world progress</button><button class="btn d" onclick="accWorldReset()">Reset world progress…</button></div>
+        <label class="f">Owned tanks</label><div class="tanks-pick fg">${Object.entries(T).map(([n, t]) => `<label><input type="checkbox" class="aw-t" value="${esc(n)}"${owned.has(n) || n === 'Basic' ? ' checked' : ''}${n === 'Basic' ? ' disabled' : ''}>${ico('perk_' + t.kind)} ${esc(n)} <span class="dim small">${t.tier ? 'L' + t.lvl : ''}</span></label>`).join('')}</div>
+        <div class="row"><button class="btn p" data-perm="accounts.edit" onclick="accWorldSave()">Save world progress</button><button class="btn d" data-perm="accounts.edit" onclick="accWorldReset()">Reset world progress…</button></div>
         <div class="small muted" style="margin-top:6px">${a.inWorld ? 'The player is in the world right now – changes apply instantly.' : 'Saved to the database; applied the next time they join.'}</div>` : '<div class="muted">This account has never played World Mode.</div>'}</div>
       ${a.achievements.length ? `<div class="dr-sec"><h3>Achievements</h3><div class="chips">${a.achievements.map(x => `<span class="pill gold" title="${esc(date(x.unlocked_at))}">${esc(x.name)}</span>`).join('')}</div></div>` : ''}
-      <div class="dr-sec"><h3>Account</h3><div class="row"><button class="btn" onclick="accExpire()">Log out everywhere</button><button class="btn" onclick="accResetCos()">Reset coins & colours…</button><button class="btn d" onclick="accDelete()">Delete account…</button></div></div>`);
+      <div class="dr-sec"><h3>Account</h3><div class="row"><button class="btn" data-perm="accounts.danger" onclick="accExpire()">Log out everywhere</button><button class="btn" data-perm="accounts.danger" onclick="accResetCos()">Reset coins & colours…</button><button class="btn d" data-perm="accounts.danger" onclick="accDelete()">Delete account…</button></div></div>`);
 }
 async function accCoins() { const d = Number($('ac-delta').value); if (!d) return toast('Enter an amount.', 'bad'); await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}/coins`, 'POST', { delta: d }); toast('Coins updated.', 'good'); openAccount(drawerAcc); loadAccounts(); }
 async function accSetCoins() { const v = $('ac-set').value; if (v === '' || Number(v) < 0) return toast('Enter a balance of 0 or more.', 'bad'); await api(`/api/admin/accounts/${encodeURIComponent(drawerAcc)}`, 'PATCH', { coins: Number(v) }); toast('Balance set.', 'good'); openAccount(drawerAcc); loadAccounts(); }
@@ -535,7 +592,7 @@ async function expireAll() { if (!await ask({ title: 'Expire every session?', te
 // ===================== servers =====================
 async function loadServers() {
     const list = await api('/api/admin/server_instances'), keep = new Set([...document.querySelectorAll('.s-chk:checked')].map(c => c.value));
-    $('s-body').innerHTML = list.length ? list.map(r => `<tr><td>${r.id === 'WORLD' ? '' : `<input type="checkbox" class="s-chk" value="${esc(r.id)}"${keep.has(r.id) ? ' checked' : ''}>`}</td><td><b>${esc(r.id)}</b></td><td>${esc(r.mode)}</td><td><span class="pill ${r.status === 'running' ? 'on' : 'off'}">${esc(r.status)}</span></td><td class="num">${r.players}</td><td style="text-align:right;white-space:nowrap">${r.id === 'WORLD' ? '<span class="small muted">persistent world</span>' : `<button class="btn sm" onclick="lobbyConfig('${esc(r.id)}')">Configure</button> ${r.status === 'running' ? `<button class="btn sm" onclick="serverAct('${esc(r.id)}','restart')">Restart</button> <button class="btn sm" onclick="serverAct('${esc(r.id)}','kill')">Stop</button>` : `<button class="btn g sm" onclick="serverAct('${esc(r.id)}','boot')">Boot</button>`}`}</td></tr>`).join('') : '<tr><td colspan="6" class="empty">No servers.</td></tr>';
+    $('s-body').innerHTML = list.length ? list.map(r => `<tr><td>${r.id === 'WORLD' ? '' : `<input type="checkbox" class="s-chk" value="${esc(r.id)}"${keep.has(r.id) ? ' checked' : ''}>`}</td><td><b>${esc(r.id)}</b></td><td>${esc(r.mode)}</td><td><span class="pill ${r.status === 'running' ? 'on' : 'off'}">${esc(r.status)}</span></td><td class="num">${r.players}</td><td style="text-align:right;white-space:nowrap">${r.id === 'WORLD' ? '<span class="small muted">persistent world</span>' : `<button class="btn sm" data-perm="servers" onclick="lobbyConfig('${esc(r.id)}')">Configure</button> ${r.status === 'running' ? `<button class="btn sm" data-perm="servers" onclick="serverAct('${esc(r.id)}','restart')">Restart</button> <button class="btn sm" data-perm="servers" onclick="serverAct('${esc(r.id)}','kill')">Stop</button>` : `<button class="btn g sm" data-perm="servers" onclick="serverAct('${esc(r.id)}','boot')">Boot</button>`}`}</td></tr>`).join('') : '<tr><td colspan="6" class="empty">No servers.</td></tr>';
 }
 async function serverAct(id, action) { await api('/api/admin/server_instances/action', 'POST', { action, serverIds: [id] }); toast(`${id}: ${action}`, 'good'); loadServers(); }
 async function bulkServers(action) {
@@ -551,14 +608,14 @@ async function lobbyConfig(id) {
       <div class="fg"><label class="f">Max players (empty = unlimited)</label><input class="in" id="lc-max" type="number" min="1" value="${c.maxPlayers ?? ''}"></div>
       <div class="setting"><div class="t"><b>Shapes respawn</b></div><label class="switch"><input type="checkbox" id="lc-respawn"${c.shapeRespawn ?? true ? ' checked' : ''}><span></span></label></div>
       <div class="setting"><div class="t"><b>Boss enabled</b></div><label class="switch"><input type="checkbox" id="lc-boss"${c.bossEnabled ? ' checked' : ''}><span></span></label></div>
-      <button class="btn p" style="margin-top:10px" onclick="saveLobby('${esc(id)}')">Save configuration</button>`);
+      <button class="btn p" style="margin-top:10px" data-perm="servers" onclick="saveLobby('${esc(id)}')">Save configuration</button>`);
 }
 async function saveLobby(id) { await api(`/api/admin/lobbies/${encodeURIComponent(id)}/config`, 'POST', { botCount: parseInt($('lc-bots').value) || 0, shapeCount: parseInt($('lc-shapes').value) || 0, shapeRespawn: $('lc-respawn').checked, maxPlayers: parseInt($('lc-max').value) || null, bossEnabled: $('lc-boss').checked }); toast('Lobby updated.', 'good'); closeDrawer(); }
 
 // ===================== bans =====================
 async function loadBans() {
     const list = await api('/api/admin/bans'); $('b-count').textContent = `(${list.length})`;
-    $('b-body').innerHTML = list.length ? list.map(b => `<tr><td><b>${esc(b.ip_hash)}</b></td><td>${esc(b.reason || '–')}</td><td class="small muted">${date(b.timestamp)}</td><td style="text-align:right"><button class="btn sm" onclick="unban('${esc(b.ip_hash)}')">Unban</button></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nobody is banned.</td></tr>';
+    $('b-body').innerHTML = list.length ? list.map(b => `<tr><td><b>${esc(b.ip_hash)}</b></td><td>${esc(b.reason || '–')}</td><td class="small muted">${date(b.timestamp)}</td><td style="text-align:right"><button class="btn sm" data-perm="players.mod" onclick="unban('${esc(b.ip_hash)}')">Unban</button></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nobody is banned.</td></tr>';
 }
 async function unban(ip) { await api('/api/admin/unban', 'POST', { ipHash: ip }); toast('Unbanned.', 'good'); loadBans(); }
 async function manualBan() { const ip = $('b-ip').value.trim(); if (!ip) return toast('Enter an IP.', 'bad'); const r = await api('/api/admin/bans', 'POST', { ip, reason: $('b-reason').value.trim() }); $('b-ip').value = $('b-reason').value = ''; toast(`Banned${r.kicked ? ` · ${r.kicked} disconnected` : ''}.`, 'good'); loadBans(); }
@@ -566,7 +623,7 @@ async function manualBan() { const ip = $('b-ip').value.trim(); if (!ip) return 
 // ===================== announcements =====================
 async function loadChangelogs() {
     const list = await api('/api/changelogs');
-    $('cl-body').innerHTML = list.length ? list.map(c => `<tr><td><b>${esc(c.title)}</b><div class="small muted">${esc(c.description || '')}</div></td><td><span class="pill ${c.type === 'downtime' ? 'off' : 'arena'}">${esc(c.type || 'changelog')}</span></td><td class="small muted">${date(c.date)}</td><td style="text-align:right"><button class="btn d sm" onclick="delChangelog(${Number(c.id)})">Delete</button></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nothing published yet.</td></tr>';
+    $('cl-body').innerHTML = list.length ? list.map(c => `<tr><td><b>${esc(c.title)}</b><div class="small muted">${esc(c.description || '')}</div></td><td><span class="pill ${c.type === 'downtime' ? 'off' : 'arena'}">${esc(c.type || 'changelog')}</span></td><td class="small muted">${date(c.date)}</td><td style="text-align:right"><button class="btn d sm" data-perm="announce" onclick="delChangelog(${Number(c.id)})">Delete</button></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nothing published yet.</td></tr>';
 }
 async function sendBroadcast() { const m = $('bc-msg').value.trim(); if (!m) return toast('Write a message first.', 'bad'); const r = await api('/api/admin/broadcast', 'POST', { message: m, type: $('bc-type').value, target: $('bc-target').value }); $('bc-msg').value = ''; toast(`Sent to ${r.sent} connection${r.sent === 1 ? '' : 's'}.`, 'good'); }
 async function postDowntime() { const title = $('dt-title').value.trim(), message = $('dt-msg').value.trim(); if (!title || !message) return toast('Title and message are required.', 'bad'); await api('/api/admin/downtime', 'POST', { title, message, severity: $('dt-sev').value, estimated_end: $('dt-end').value || null }); $('dt-title').value = $('dt-msg').value = $('dt-end').value = ''; toast('Notice posted.', 'good'); loadChangelogs(); }
@@ -587,6 +644,49 @@ async function saveSettings() {
 }
 async function kickAll() { if (!await ask({ title: 'Kick everyone?', text: 'Every connection is closed. Players can reconnect straight away unless maintenance mode is on.', ok: 'Kick all', danger: true })) return; const r = await api('/api/admin/kick-all', 'POST', {}); toast(`Kicked ${r.kicked} connection${r.kicked === 1 ? '' : 's'}.`, 'good'); }
 
+// ===================== icons =====================
+let icons = [];
+async function loadIcons() { icons = await api('/api/admin/icons'); renderIcons(); }
+function renderIcons() {
+    const q = ($('ic-search').value || '').trim().toLowerCase(), list = icons.filter(i => !q || i.name.includes(q) || i.label.toLowerCase().includes(q) || i.group.toLowerCase().includes(q));
+    $('ic-count').textContent = `${list.length} icon${list.length === 1 ? '' : 's'} · ${icons.filter(i => i.custom).length} replaced`;
+    const groups = [...new Set(list.map(i => i.group))];
+    $('ic-groups').innerHTML = groups.map(g => `<h2>${esc(g)}</h2><div class="icgrid">${list.filter(i => i.group === g).map(i => `
+      <div class="iccard${i.custom ? ' custom' : ''}">
+        <div class="icprev"><div><img src="${i.src}" alt=""></div><div><img src="${i.src}" alt=""></div></div>
+        <b>${esc(i.label)}</b><small>${esc(i.name)}${i.custom ? ` · <span style="color:#f5c542">custom</span> by ${esc(i.by || '?')} ${ago(i.at)}` : i.alias ? ` · uses <i>${esc(i.alias)}</i>` : ''}</small>
+        <div class="row"><button class="btn sm" data-perm="icons" onclick="icUpload('${esc(i.name)}')">Replace</button><button class="btn sm" data-perm="icons" onclick="icReset('${esc(i.name)}')"${i.custom ? '' : ' disabled'}>Reset</button></div>
+      </div>`).join('')}</div>`).join('') || '<div class="empty">No icon matches.</div>';
+}
+function icUpload(name) {
+    const f = $('ic-file'); f.value = '';
+    f.onchange = () => {
+        const file = f.files[0]; if (!file) return;
+        if (file.size > 64 * 1024) return toast(`That file is ${Math.ceil(file.size / 1024)} KB – icons can be at most 64 KB.`, 'bad');
+        const rd = new FileReader();
+        rd.onload = async () => { try { await api('/api/admin/icons/' + encodeURIComponent(name), 'POST', { data: rd.result }); toast(`"${name}" replaced. Players see it the next time they load the game.`, 'good'); loadIcons(); } catch (e) { } };
+        rd.readAsDataURL(file);
+    };
+    f.click();
+}
+async function icReset(name) { if (!await ask({ title: `Reset "${name}"?`, text: 'The built-in icon comes back for everyone.', ok: 'Reset' })) return; await api('/api/admin/icons/' + encodeURIComponent(name), 'DELETE'); toast('Icon reset.', 'good'); loadIcons(); }
+
+// ===================== staff & roles =====================
+async function loadStaff() {
+    const m = await api('/api/admin/me'); ME = m; renderMe();
+    const T = { owner: 'Owner', developer: 'Developer', tester: 'Tester' };
+    $('st-me').innerHTML = `<div class="row" style="gap:12px">${ico('role_' + m.role, '')}<div><b>${esc(m.username)}</b> is signed in as <b>${esc(T[m.role] || m.role)}</b><div class="small muted">Titles come from your roles in the Discord server (the highest one counts) and are re-checked every few minutes.</div></div></div>`;
+    $('st-grid').innerHTML = `<thead><tr><th>Permission</th>${m.roles.map(r => `<th style="text-align:center">${ico('role_' + r.role)} ${T[r.role]}</th>`).join('')}</tr></thead><tbody>${Object.entries(m.permInfo).map(([p, d]) => `<tr><td><b>${esc(p)}</b><div class="small muted">${esc(d)}</div></td>${m.roles.map(r => r.perms.includes(p) ? '<td class="y">✓</td>' : '<td class="n">–</td>').join('')}</tr>`).join('')}</tbody>`;
+    const ids = m.roles.map(r => `${T[r.role]}: <code>${esc(r.id)}</code>`).join(' · '), dup = new Set(m.roles.map(r => r.id)).size < m.roles.length;
+    $('st-ids').innerHTML = `Discord role IDs – ${ids}${dup ? '<div style="color:#ffb020;margin-top:4px">Two roles share the same Discord role ID, so members with it get the higher title. Set ROLE_DEVELOPER_ID / ROLE_TESTER_ID to tell them apart.</div>' : ''}`;
+}
+function renderMe() {
+    const T = { owner: 'Owner', developer: 'Developer', tester: 'Tester' }, el = $('me-role');
+    if (el) el.innerHTML = ME.role ? `<span class="role-badge ${esc(ME.role)}">${ico('role_' + ME.role)}${esc(T[ME.role] || ME.role)}</span>` : '';
+    document.querySelectorAll('#nav [data-need]').forEach(b => b.style.display = can(b.dataset.need) ? '' : 'none');
+    applyPerms();
+}
+
 // ===================== activity =====================
 async function loadActivity() {
     const list = await api('/api/admin/audit');
@@ -595,7 +695,12 @@ async function loadActivity() {
 
 // ===================== start =====================
 const start = (location.hash || '').slice(1);
-if (!token) { $('gate').classList.add('on'); } else go(TITLES[start] ? start : 'dashboard');
+if (!token) { $('gate').classList.add('on'); }
+else api('/api/admin/me').then(m => {
+    ME = m; renderMe();
+    const v = TITLES[start] ? start : 'dashboard';
+    go(v === 'accounts' && !can('accounts.view') ? 'dashboard' : v);
+}).catch(() => {});
 </script>
 </body>
 </html>
