@@ -88,7 +88,7 @@ style.innerHTML = `
 
         left: 20px;
 
-        top: 20px;
+        top: 66px;          /* under the leave + settings buttons */
 
         transform: translateX(-150%);
 
@@ -445,7 +445,7 @@ const EMOJI_ICON = { '🪙': 'coin', '💵': 'cash', '💰': 'cash', '💸': 'ca
     '🍔': 'item_food', '🍕': 'item_food', '🍣': 'item_food', '🌮': 'item_food', '🍜': 'item_food', '🥐': 'item_food', '🥤': 'item_drink', '🧋': 'item_drink', '☕': 'item_drink',
     '🍦': 'item_sweet', '🍨': 'item_sweet', '🍩': 'item_sweet', '🎧': 'item_audio', '🛸': 'item_drone', '🕶': 'item_glasses', '🧥': 'item_wear', '🏪': 'shop' };
 const EMOJI_RE = new RegExp('(?:' + Object.keys(EMOJI_ICON).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\uFE0F?', 'gu');
-function emojiIcons(html) { return String(html).replace(EMOJI_RE, m => { const k = EMOJI_ICON[m.replace(/\uFE0F/g, '')]; return k && GI[k] ? ico(k) : m; }); }
+function emojiIcons(html) { return touchText(String(html)).replace(EMOJI_RE, m => { const k = EMOJI_ICON[m.replace(/\uFE0F/g, '')]; return k && GI[k] ? ico(k) : m; }); }
 function emojiStrip(txt) { return String(txt).replace(EMOJI_RE, '').replace(/^\s+/, ''); }     // for canvas text / plain labels
 window.emojiIcons = emojiIcons;
 (function iconsInit() {
@@ -467,7 +467,7 @@ let keys = { w:false, a:false, s:false, d:false, shift: false };
 
 // see getAimAngle() and the MOBILE TOUCH CONTROLS section at the bottom.
 
-let mobileAim = { active: false, angle: 0, firing: false };
+let mobileAim = { active: false, angle: 0, firing: false, dist: 1000 };
 
 
 
@@ -1392,7 +1392,7 @@ function getAimAngle(originX, originY) {
     if (autoSpin) return spinAngle;
 
     if (mobileAim.active) return mobileAim.angle;
-
+    if (TOUCH && TOUCH.on && TOUCH.used) return mobileAim.angle;      // touch: keep facing where you last aimed
     return Math.atan2(mouse.ry - originY, mouse.rx - originX);
 
 }
@@ -1442,6 +1442,9 @@ function loadColors() {
         document.getElementById('color-pentagon').value = COLORS.pentagon;
 
         document.getElementById('color-hexagon').value = COLORS.hexagon || "#6df5b9";
+        if (COLORS.team3) document.getElementById('color-t3').value = COLORS.team3;
+        if (COLORS.team4) document.getElementById('color-t4').value = COLORS.team4;
+        if (COLORS.grid != null) document.getElementById('color-grid').value = COLORS.grid;
 
     }
 
@@ -1464,6 +1467,9 @@ function saveColors() {
     COLORS.pentagon = document.getElementById('color-pentagon').value;
 
     COLORS.hexagon = document.getElementById('color-hexagon').value;
+    COLORS.team3 = document.getElementById('color-t3').value;
+    COLORS.team4 = document.getElementById('color-t4').value;
+    COLORS.grid = +document.getElementById('color-grid').value;
 
     localStorage.setItem('diepColors', JSON.stringify(COLORS));
 
@@ -1490,8 +1496,12 @@ function resetColors() {
     document.getElementById('color-pentagon').value = COLORS.pentagon;
 
     document.getElementById('color-hexagon').value = COLORS.hexagon;
-
+    document.getElementById('color-t3').value = COLORS.team3; document.getElementById('color-t4').value = COLORS.team4;
+    document.getElementById('color-grid').value = 0.06; COLORS.grid = 0.06;
+    if (typeof drawGridTile === 'function') drawGridTile();
 }
+// colours change as you pick them – also in a game, from the in-game settings
+document.getElementById('color-menu').addEventListener('input', () => { saveColors(); if (typeof drawGridTile === 'function') drawGridTile(); });
 
 
 
@@ -1967,7 +1977,7 @@ wsSendObj(({
 
     document.getElementById('game-ui').style.display = 'block';
 
-    document.getElementById('exit-btn').style.display = 'flex';
+    igButtons(true);
 
     document.getElementById('death-screen').style.display = 'none';
 
@@ -1993,7 +2003,7 @@ function continueToMenu() {
 
     document.getElementById('game-ui').style.display = 'none';
 
-    document.getElementById('exit-btn').style.display = 'none';
+    igButtons(false);
 
     document.getElementById('menu-overlay').style.display = 'flex';
 
@@ -2065,6 +2075,30 @@ function updateSpectateLabel() {
 
 }
 
+// ===================== IN-GAME LEAVE + SETTINGS =====================
+// Top-left in a game: ✕ leaves, the gear opens the same Appearance & graphics panel as the main menu.
+function igButtons(on) {
+    document.getElementById('exit-btn').style.display = on ? 'flex' : 'none';
+    const g = document.getElementById('ig-set-btn'); if (g) g.style.display = on ? 'flex' : 'none';
+    if (!on) igSettings(false);
+}
+const IGS = { home: null };
+function igSettingsOpen() { const ov = document.getElementById('ig-settings'); return !!ov && ov.style.display === 'flex'; }
+function igSettings(on) {
+    const ov = document.getElementById('ig-settings'), m = document.getElementById('color-menu'), slot = document.getElementById('igs-slot');
+    if (!ov || !m || !slot) return;
+    if (on === undefined) on = !igSettingsOpen();
+    if (on) {
+        if (igSettingsOpen()) return;
+        IGS.home = { p: m.parentNode, n: m.nextSibling, d: m.style.display };      // the panel lives in the main menu – borrow it
+        slot.appendChild(m); ov.style.display = 'flex';
+        keys.w = keys.a = keys.s = keys.d = false; mouse.pressed = false;
+    } else {
+        if (!igSettingsOpen()) return;
+        ov.style.display = 'none';
+        if (IGS.home) { IGS.home.p.insertBefore(m, IGS.home.n); m.style.display = 'none'; IGS.home = null; }
+    }
+}
 function exitGame() {
     if(confirm("Are you sure you want to disconnect and return to the menu?")) {
         if(isWorldMode) worldSend('world_leave');
@@ -2441,7 +2475,7 @@ function beginWorldMode() {
     gameState = { entities: [], bullets: [], drones: [] }; renderEntities.clear(); lastBullets.clear(); lastDrones.clear();
     WC.chunks.clear(); WC.allBld.clear(); WC.dyn.clear(); wcSpriteCache.clear();
     document.getElementById('menu-overlay').style.display = 'none'; document.getElementById('account-panel').style.display = 'none'; document.getElementById('changelog-panel').style.display = 'none';
-    document.getElementById('game-ui').style.display = 'block'; document.getElementById('exit-btn').style.display = 'flex';
+    document.getElementById('game-ui').style.display = 'block'; igButtons(true);
     document.getElementById('death-screen').style.display = 'none';
     const chip = document.getElementById('world-chip'); if (chip) chip.style.display = 'flex';
     initUI(); updateVisualFov(); fov = fovTarget; updateWorldHud();
@@ -3937,7 +3971,7 @@ function wcMapDraw() {
         const t = myPos && myPos.inside ? 'You · inside' : 'You'; g.font = 'bold 12px Ubuntu, sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(0,0,0,.8)'; g.fillText(t, p[0] + 1, p[1] + 21); g.fillStyle = '#fff'; g.fillText(t, p[0], p[1] + 20);
     } }
     g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '12px Ubuntu, sans-serif'; g.textAlign = 'left';
-    g.fillText(`${Math.abs(v.lat * 180 / Math.PI).toFixed(1)}°${v.lat >= 0 ? 'N' : 'S'} · ${(((v.lon * 180 / Math.PI) % 360 + 360) % 360).toFixed(1)}° · drag to spin · scroll to zoom`, 10, N - 10);
+    g.fillText(`${Math.abs(v.lat * 180 / Math.PI).toFixed(1)}°${v.lat >= 0 ? 'N' : 'S'} · ${(((v.lon * 180 / Math.PI) % 360 + 360) % 360).toFixed(1)}° · drag to spin · ${TOUCH && TOUCH.on ? 'pinch' : 'scroll'} to zoom`, 10, N - 10);
 }
 function wcMapAnimate() {                                               // eases towards a target view (after "focus"), redrawing every frame while the map is open
     const M = wcMapEl; if (!M || M.ov.style.display === 'none') { if (M) M.raf = 0; return; }
@@ -3953,7 +3987,7 @@ function wcMapBuild() {
     ov.innerHTML = '<canvas id="wc-map-cv" style="border-radius:50%;cursor:grab;touch-action:none"></canvas><div id="wc-map-side" style="display:flex;flex-direction:column;gap:6px;width:250px;flex:0 0 250px;max-height:94vh;overflow-y:auto;padding-right:4px"></div>';
     document.body.appendChild(ov);
     const side = ov.querySelector('#wc-map-side'), mk = (t, f) => { const b = document.createElement('button'); b.innerHTML = emojiIcons(escapeHTML(t)); b.style.cssText = 'padding:9px 12px;border:0;border-radius:8px;background:#26496b;color:#fff;font:bold 14px sans-serif;cursor:pointer;text-align:left'; b.onclick = f; side.appendChild(b); return b; };
-    side.innerHTML = '<div style="color:#fff;font:bold 18px sans-serif">World map</div><div style="color:#9fd8ff;font-size:13px">Drag to spin the globe, scroll to zoom, click to pick a destination.</div>';
+    side.innerHTML = '<div style="color:#fff;font:bold 18px sans-serif">World map</div><div style="color:#9fd8ff;font-size:13px">' + (TOUCH && TOUCH.on ? 'Drag to spin the globe, pinch (or ＋ / －) to zoom, tap to pick a destination.' : 'Drag to spin the globe, scroll to zoom, click to pick a destination.') + '</div>';
     for (const [t, m] of [['🏠 Home', 'home'], ['🚗 My car', 'car'], ['💼 Nearest workplace', 'work'], ['🏧 Nearest ATM', 'atm'], ['🏦 Central Bank', 'bank'], ['🚘 Car Dealership', 'dealer'], ['✈ Nearest airport', 'airport'], ['⛽ Nearest fuel', 'fuel'], ['🏨 Hotel', 'hotel'], ['🛒 Grocery', 'shop'], ['🛍 Mall', 'mall']]) mk(t, () => { if (wcMapEl.taxi) { worldSend('world_taxi', { act: 'hail', t: m }); wcMapToggle(false); } else { wcSetNav(m); wcMapToggle(false); } });
     mk('🧭 Navigate to selected point', () => { if (wcMapSel) { wcSetNav('pin', wcMapSel); wcMapToggle(false); } else wcToast('Click the map first.'); }).style.background = '#1d8a4f';
     mk('🚕 Taxi to selected point', () => { if (wcMapSel) { worldSend('world_taxi', { act: 'hail', t: 'pin', ...wcMapSel }); wcMapToggle(false); } else wcToast('Click the map first.'); }).style.background = '#a07a00';
@@ -3974,13 +4008,26 @@ function wcMapBuild() {
         view.zoom = Math.max(0.6, Math.min(2500, view.zoom * f));
         if (q && f > 1) { const c = wcNorm(wcSlerp(F.c, q, 1 - 1 / f)); view.lat = Math.asin(c[2]); view.lon = Math.atan2(c[1], c[0]); }   // zoom towards the cursor
     };
+    // two fingers: pinch to zoom (handled on the overlay before the globe sees the touches)
+    const pts = new Map(); let pinch = null;
+    const pinchD = () => { const [a, b] = [...pts.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; };
+    ov.addEventListener('pointerdown', ev => { if (ev.target !== cv) return; pts.set(ev.pointerId, [ev.clientX, ev.clientY]); if (pts.size === 2) { pinch = { d: pinchD(), z: view.zoom }; drag = null; } }, true);
+    ov.addEventListener('pointermove', ev => {
+        if (!pts.has(ev.pointerId)) return; pts.set(ev.pointerId, [ev.clientX, ev.clientY]);
+        if (pinch && pts.size >= 2) { view.zoom = Math.max(0.6, Math.min(2500, pinch.z * pinchD() / pinch.d)); wcMapEl.target = null; wcMapEl.pinchAt = Date.now(); ev.stopPropagation(); }
+    }, true);
+    const pinchEnd = ev => { pts.delete(ev.pointerId); if (pts.size < 2) pinch = null; };
+    ov.addEventListener('pointerup', pinchEnd, true); ov.addEventListener('pointercancel', pinchEnd, true);
     cv.onclick = ev => {
         if (drag && drag.moved) return;
+        if (Date.now() - (wcMapEl.pinchAt || 0) < 400) return;
         const [sx, sy] = at(ev), F = wcGmFrame(view), r = Rp(), q = wcGmUnproj(F, r, cv.width, sx, sy); if (!q) return;
         let best = null, bd = 14 * 14;
         for (const p of WC.mapPlaces || []) { const s = wcGmProj(F, r, cv.width, wcVec(p[1], p[2])); if (s[2] <= 0) continue; const d = (s[0] - sx) ** 2 + (s[1] - sy) ** 2; if (d < bd) { bd = d; best = p; } }
         const c = wcChart(q); wcMapSel = best ? { x: best[1], y: best[2], label: best[3] } : { x: Math.round(c[0]), y: Math.round(c[1]), label: 'Selected point' };
     };
+    const zr = document.createElement('div'); zr.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px'; side.appendChild(zr);
+    for (const [t, f] of [['＋ Zoom in', 1.6], ['－ Zoom out', 1 / 1.6]]) { const b = mk(t, () => { view.zoom = Math.max(0.6, Math.min(2500, view.zoom * f)); wcMapEl.target = null; }); zr.appendChild(b); }
     mk('🌍 Whole world', () => wcMapFocus(null));
     const grid = document.createElement('div'); grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px'; side.appendChild(grid);
     for (const q of WC.cities) { const b = mk(`📍 ${q.name} ${wcTzLabel(q.tz)}`, () => wcMapFocus(q)); b.style.fontSize = '12px'; b.style.padding = '7px 8px'; grid.appendChild(b); }
@@ -4007,7 +4054,7 @@ function wcMapToggle(on, mode) {
     if (!wcMapEl) wcMapBuild();
     const M = wcMapEl; M.ov.style.display = on ? 'flex' : 'none'; M.taxi = mode === 'taxi';
     const pos = wcMyWorldPos();
-    const hint = M.ov.querySelector('#wc-map-side div:nth-child(2)'); if (hint) hint.innerHTML = (M.taxi ? ico('taxi') + ' Taxi mode: pick a place below, or click the globe then “Taxi to selected point”.' : 'Drag to spin the globe, scroll to zoom, click to pick a destination.') + (pos && pos.inside ? ' You are inside a building – the map shows you at its entrance.' : '');
+    const hint = M.ov.querySelector('#wc-map-side div:nth-child(2)'); if (hint) hint.innerHTML = (M.taxi ? ico('taxi') + ' Taxi mode: pick a place below, or ' + (TOUCH && TOUCH.on ? 'tap' : 'click') + ' the globe then “Taxi to selected point”.' : (TOUCH && TOUCH.on ? 'Drag to spin the globe, pinch (or ＋ / －) to zoom, tap to pick a destination.' : 'Drag to spin the globe, scroll to zoom, click to pick a destination.')) + (pos && pos.inside ? ' You are inside a building – the map shows you at its entrance.' : '');
     if (on) {
         if (!WC.circ || !pos) { M.ov.style.display = 'none'; wcToast('The map is still loading – try again in a moment.', 'warn'); return; }
         const sz = Math.floor(Math.min(innerWidth > 640 ? innerWidth - 300 : innerWidth - 24, innerHeight - 40, 860)); M.cv.width = M.cv.height = Math.max(320, sz); M.cv.style.width = M.cv.style.height = M.cv.width + 'px'; M.vkey = null;
@@ -5053,7 +5100,8 @@ const GFX_DESC = { auto: 'Full effects, switching glows off by itself when the f
 function gfxApply() {
     GFX.level = GFX.q === 'auto' ? GFX.auto : GFX.q;
     WC_HQ = GFX.level === 'high';
-    GFX.cap = GFX.level === 'low' ? 30 : GFX.level === 'medium' ? 60 : 0;
+    // (phones with 90/120 Hz screens are held to 60 FPS on Auto – twice the frames cost twice the battery)
+    GFX.cap = GFX.level === 'low' ? 30 : GFX.level === 'medium' ? 60 : GFX.q === 'auto' && touchDetect() ? 60 : 0;
     const pick = document.getElementById('gfx-pick');
     if (pick) for (const b of pick.querySelectorAll('[data-q]')) b.classList.toggle('on', b.dataset.q === GFX.q);
     const d = document.getElementById('gfx-desc'); if (d) d.textContent = GFX_DESC[GFX.q] + (GFX.q === 'auto' ? ` (now: ${GFX.level === 'high' ? 'full effects' : 'glows off'})` : '');
@@ -5072,7 +5120,7 @@ wcBlurGuard(ctx);
     const pick = document.getElementById('gfx-pick');
     if (pick) pick.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) gfxSet(b.dataset.q); });
     const fpsBox = document.getElementById('gfx-fps'), fpsEl = document.getElementById('fps-display');
-    let showFps = true; try { showFps = localStorage.getItem('showFps') !== '0'; } catch (e) {}
+    let showFps = !touchDetect(); try { const sv = localStorage.getItem('showFps'); if (sv) showFps = sv !== '0'; } catch (e) {}   // phones: off unless turned on
     if (fpsBox) { fpsBox.checked = showFps; fpsBox.onchange = () => { try { localStorage.setItem('showFps', fpsBox.checked ? '1' : '0'); } catch (e) {} if (fpsEl) fpsEl.style.display = fpsBox.checked ? '' : 'none'; }; }
     if (fpsEl && !showFps) fpsEl.style.display = 'none';
     gfxApply();
@@ -5859,6 +5907,7 @@ function wcTutSteps() {
         { ic: 'coin', title: 'Cash, the bank and dying', html: `<ul><li>Jobs pay <b>unbanked cash</b>. If your tank is destroyed you lose that cash <b>and your score</b>.</li><li>Deposit cash at any <b>ATM</b> or the <b>Central Bank</b> (press <b>F</b>) to keep it safe.</li><li>Coins buy cars, houses, food, fuel, plane tickets and hotel rooms. A house (or a booked hotel room) becomes your spawn point.</li></ul>` },
         { ic: 'garage', title: 'The Tank Garage', html: `<p>In the world you don't upgrade for free: tanks <b>unlock for purchase at levels 15, 30 and 45</b> along the same tree as the arenas (Twin → Triple Shot → Pentashot, Sniper → Overseer → Overlord…), and you buy them with <b>score</b> in the garage (<b>G</b>, or the 🛡 button). Spending score never lowers your level.</p><p>Every tank gives a different kind of benefit, for example:</p><ul class="wct-tanks">${ex('Twin')}${ex('Sniper')}${ex('Machine Gun')}${ex('Flank Guard')}${ex('Quad Tank')}${ex('Overseer')}${ex('Manager')}${ex('Annihilator')}</ul><p class="wct-tip">Tanks you buy are yours for good – swap between them any time, even after you are destroyed.</p>` },
         { ic: 'map', title: 'The map and getting around', html: `<ul><li>Open the <b>map</b> with <b>M</b> (or the 🗺 button). Drag to spin the globe, scroll to zoom, click a place and choose <b>Navigate</b> for satnav, or call a <b>taxi</b> there.</li><li>Inside a building, the map shows you at that building's entrance.</li><li><b>N</b> switches the satnav between your workplace, home and car.</li><li>Buy a car at the <b>Car Dealership</b>. Watch your fuel, and note the toll gates between cities.</li><li><b>P</b> opens your phone: flights, hotels, your trip and messages.</li></ul>` },
+        TOUCH && TOUCH.on ? { ic: 'keyboard', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>Left thumb</kbd> move · drive</span><span><kbd>Right thumb</kbd> aim · push past the ring to shoot</span><span><kbd>Use</kbd> doors, desks, shops, cars</span><span><kbd>Next gig</kbd> courier / taxi jobs</span><span><kbd>Map</kbd> globe & satnav</span><span><kbd>Garage</kbd> buy tanks</span><span><kbd>Phone</kbd> flights, hotels, messages</span><span><kbd>Satnav</kbd> work · home · car</span><span><kbd>?</kbd> this guide</span></div><p>Good luck – go find a job! 💼</p>` } :
         { ic: 'keyboard', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>WASD</kbd> move</span><span><kbd>Mouse</kbd> aim · shoot</span><span><kbd>F</kbd> interact</span><span><kbd>J</kbd> next gig</span><span><kbd>M</kbd> map</span><span><kbd>G</kbd> garage</span><span><kbd>P</kbd> phone</span><span><kbd>N</kbd> satnav</span><span><kbd>H</kbd> this guide</span><span><kbd>Esc</kbd> close</span></div><p>Good luck – go find a job! 💼</p>` }
     ];
 }
@@ -6058,11 +6107,13 @@ function connectWS(regionStr, modeStr) {
         let sentRx = mouse.rx, sentRy = mouse.ry;
 
         if (mobileAim.active && !autoSpin) {
-
-            sentRx = myX + Math.cos(finalAngle) * 1000;
-
-            sentRy = myY + Math.sin(finalAngle) * 1000;
-
+            // the stick's push sets how far away you aim (drones fly to that point)
+            sentRx = myX + Math.cos(finalAngle) * (mobileAim.dist || 1000);
+            sentRy = myY + Math.sin(finalAngle) * (mobileAim.dist || 1000);
+        } else if (TOUCH && TOUCH.on && TOUCH.used && !autoSpin) {
+            // thumb off the aim stick: drones gather close in front of you instead of at a stale spot
+            sentRx = myX + Math.cos(finalAngle) * 90;
+            sentRy = myY + Math.sin(finalAngle) * 90;
         }
 
 
@@ -6909,20 +6960,14 @@ gridCanvas.width = 50;
 gridCanvas.height = 50;
 
 const gCtx = gridCanvas.getContext('2d');
-
-gCtx.strokeStyle = "rgba(0,0,0,0.06)";
-
-gCtx.lineWidth = 1;
-
-gCtx.beginPath();
-
-gCtx.moveTo(0, 0); gCtx.lineTo(0, 50); 
-
-gCtx.moveTo(0, 0); gCtx.lineTo(50, 0);
-
-gCtx.stroke();
-
 let gridPattern = null;
+function drawGridTile() {                                    // the grid's strength is the Appearance panel's Grid Alpha
+    const a = Number.isFinite(+COLORS.grid) ? Math.max(0, Math.min(0.3, +COLORS.grid)) : 0.06;
+    gCtx.clearRect(0, 0, 50, 50); gCtx.strokeStyle = `rgba(0,0,0,${a})`; gCtx.lineWidth = 1;
+    gCtx.beginPath(); gCtx.moveTo(0, 0); gCtx.lineTo(0, 50); gCtx.moveTo(0, 0); gCtx.lineTo(50, 0); gCtx.stroke();
+    gridPattern = null;
+}
+drawGridTile();
 
 const escapeHTML = (str) => {
 
@@ -8057,8 +8102,10 @@ let holdingM = false;
 // The stat panel (bottom-left) shows when you have points to spend, and while M is held so you can see your build.
 function refreshStatsPanel() {
     const panel = document.getElementById('stats-panel'); if (!panel) return;
-    const pts = myStats.statPoints || 0, peek = holdingM && !isWorldMode && myId != null && pts <= 0;
-    panel.classList.toggle('show-panel', pts > 0 || peek);
+    const pts = myStats.statPoints || 0, touchOpen = !!(TOUCH && TOUCH.on && TOUCH.statsOpen);
+    const peek = (holdingM || touchOpen) && !isWorldMode && myId != null && pts <= 0;
+    // on touch screens the panel would sit under your left thumb, so it opens with the Stats button instead
+    panel.classList.toggle('show-panel', TOUCH && TOUCH.on ? (touchOpen && !isWorldMode) : (pts > 0 || peek));
     panel.classList.toggle('peek', peek);
     const el = document.getElementById('stat-points'); if (el) el.innerText = pts;
     const lab = document.getElementById('points-label');
@@ -8086,6 +8133,7 @@ function isTypingInField(e) {
 window.onkeydown = e => { 
 
     if (isTypingInField(e)) return;
+    if (igSettingsOpen()) { if (e.key === 'Escape') igSettings(false); return; }   // the settings window takes the keys while it's open
     if (pilKeyDown(e)) return;                                           // in the cockpit: throttle, gear, flaps, autopilot…
     if (typeof CAS !== 'undefined' && CAS.open) { if (e.key === 'Escape') casClose(); return; }
     if (isWorldMode && (e.key === 'p' || e.key === 'P')) { phToggle(); return; }
@@ -8129,12 +8177,7 @@ window.onkeydown = e => {
 
     if (key === 'f' && isWorldMode) { worldInteractPrimary(); return; }
     if (key === 'j' && isWorldMode) { wcGigKey(); return; }
-    if (key === 'n' && isWorldMode && WC.scene === 'ext') {
-        const modes = ['off', 'work', 'home', 'car'], m = modes[(modes.indexOf(WC.navMode || 'off') + 1) % modes.length];
-        WC.navMode = m; WC.nav = null; WC.navPin = null;
-        if (m === 'off') wcToast('Satnav off'); else { wcToast('Satnav: ' + { work: 'nearest workplace', home: 'home', car: 'your car' }[m]); worldSend('world_nav', { t: m }); }
-        return;
-    }
+    if (key === 'n' && isWorldMode && WC.scene === 'ext') { wcNavCycle(); return; }
     if (key === 'e') autoFire = !autoFire;
 
     if (key === 'c') autoSpin = !autoSpin;
@@ -8291,253 +8334,222 @@ resizeGame();
 
 
 
-// ===================== MOBILE TOUCH CONTROLS =====================
-
-// Only ever shown on touch-capable devices (see .touch-device #mobile-controls
-
-// in the stylesheet) and only while in a match, since #mobile-controls lives
-
-// inside #game-ui and inherits its display:none/block toggling for free.
-
-const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
-
-if (isTouchDevice) document.documentElement.classList.add('touch-device');
-
-
-
-// Wires a circular joystick element up to Pointer Events (works for touch
-
-// and, incidentally, mouse too - handy for testing on desktop). Uses pointer
-
-// capture so a fast drag that leaves the small base element is still
-
-// tracked, and tracks its own pointerId so the left/right sticks and the
-
-// ability button never steal each other's touches.
-
-function setupJoystick(baseId, { deadzone = 16, onStart, onMove, onEnd }) {
-
-    const base = document.getElementById(baseId);
-
-    if (!base) return;
-
-    const knob = base.querySelector('.joystick-knob');
-
-    let activePointerId = null;
-
-    let centerX = 0, centerY = 0;
-
-
-
-    function updateKnob(dx, dy) {
-
-        const maxRadius = base.clientWidth / 2;
-
-        const dist = Math.min(Math.hypot(dx, dy), maxRadius);
-
-        const angle = Math.atan2(dy, dx);
-
-        knob.style.transform = `translate(${Math.cos(angle) * dist}px, ${Math.sin(angle) * dist}px)`;
-
-    }
-
-
-
-    function handleMove(e) {
-
-        const dx = e.clientX - centerX;
-
-        const dy = e.clientY - centerY;
-
-        updateKnob(dx, dy);
-
-        onMove(dx, dy, Math.hypot(dx, dy));
-
-    }
-
-
-
-    base.addEventListener('pointerdown', e => {
-
-        if (activePointerId !== null) return; // already tracking a touch
-
-        activePointerId = e.pointerId;
-
-        base.setPointerCapture(e.pointerId);
-
-        const rect = base.getBoundingClientRect();
-
-        centerX = rect.left + rect.width / 2;
-
-        centerY = rect.top + rect.height / 2;
-
-        if (onStart) onStart();
-
-        handleMove(e);
-
-        e.preventDefault();
-
-    });
-
-
-
-    base.addEventListener('pointermove', e => {
-
-        if (e.pointerId !== activePointerId) return;
-
-        handleMove(e);
-
-        e.preventDefault();
-
-    });
-
-
-
-    function release(e) {
-
-        if (e.pointerId !== activePointerId) return;
-
-        activePointerId = null;
-
-        knob.style.transform = 'translate(0px, 0px)';
-
-        if (onEnd) onEnd();
-
-    }
-
-    base.addEventListener('pointerup', release);
-
-    base.addEventListener('pointercancel', release);
-
-
-
-    // Deadzone is exposed via closure so callers don't need to re-check it.
-
-    return { deadzone };
-
+// =====================================================================================================================
+// TOUCH CONTROLS (phones and tablets)
+// Everything the keyboard and mouse do has a touch equivalent:
+//   left half of the screen  – a floating stick wherever your thumb lands: move / drive / fly (= WASD)
+//   right half of the screen – a floating stick: aim, and fire once pushed past the inner ring (= mouse);
+//                              a quick tap shoots once at that spot
+//   buttons (right edge)     – auto-fire (E), auto-spin (C), repel / scope / handbrake (Shift), and in World Mode
+//                              Use (F), next gig (J) and satnav (N). Phone, map, garage and guide have their own buttons.
+//   top-left                 – Stats (1-8 and holding M), full screen
+// Touch input never creates fake key events (the anticheat counts those); it sets the same game state the keyboard does.
+// Preference: Appearance → Touch controls (Auto = phones and tablets without a mouse).
+// =====================================================================================================================
+var TOUCH = {
+    on: false, pref: 'auto', inGame: false, portraitOk: false, statsOpen: false, statsAuto: false, lastPts: 0, used: false,
+    move: { id: null, x0: 0, y0: 0 }, aim: { id: null, x0: 0, y0: 0, t0: 0, moved: false }, el: {}
+};
+try { TOUCH.pref = localStorage.getItem('touchCtl') || 'auto'; } catch (e) { }
+function touchDetect() { return matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && matchMedia('(hover: none)').matches); }
+const DRONE_TANKS = new Set(['Overseer', 'Overlord', 'Necromancer', 'Manager']);
+function touchApply() {
+    const want = TOUCH.pref === 'on' || (TOUCH.pref === 'auto' && touchDetect());
+    TOUCH.on = want;
+    document.documentElement.classList.toggle('touch', want);
+    if (want) touchBuild();
+    else { keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; }
+    const pick = document.getElementById('touch-pick');
+    if (pick) for (const b of pick.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === TOUCH.pref);
+    touchSync();
 }
+function touchSetPref(p) { TOUCH.pref = p; try { localStorage.setItem('touchCtl', p); } catch (e) { } touchApply(); }
 
-
-
-// Left stick: discrete 8-direction movement (top = W, top-left = W+A, etc.)
-
-// mirrors keys.w/a/s/d directly, so it plugs into the exact same input path
-
-// the keyboard uses - no separate movement code needed.
-
-setupJoystick('joy-left', {
-
-    onMove: (dx, dy, dist) => {
-
-        if (dist < 16) { keys.w = keys.a = keys.s = keys.d = false; return; }
-
-        // Flip dy so "up" (screen-negative-y) maps to angle +90°, matching
-
-        // the natural compass layout (top = 90°, right = 0°, going CCW).
-
-        let angle = Math.atan2(-dy, dx);
-
-        if (angle < 0) angle += Math.PI * 2;
-
-        const octant = Math.round(angle / (Math.PI / 4)) % 8;
-
-        const dirs = [
-
-            { d: true },                // 0°:   right      -> D
-
-            { w: true, d: true },       // 45°:  top-right  -> W+D
-
-            { w: true },                // 90°:  top        -> W
-
-            { w: true, a: true },       // 135°: top-left   -> W+A
-
-            { a: true },                // 180°: left       -> A
-
-            { a: true, s: true },       // 225°: bottom-left-> A+S
-
-            { s: true },                // 270°: bottom     -> S
-
-            { s: true, d: true },       // 315°: bottom-right->S+D
-
-        ][octant];
-
-        keys.w = !!dirs.w; keys.a = !!dirs.a; keys.s = !!dirs.s; keys.d = !!dirs.d;
-
-    },
-
-    onEnd: () => { keys.w = keys.a = keys.s = keys.d = false; }
-
-});
-
-
-
-// Right stick: continuous aim direction + fire-while-held, feeding mobileAim
-
-// which getAimAngle() (see above) already prioritizes over the mouse.
-
-setupJoystick('joy-right', {
-
-    onStart: () => { mobileAim.active = true; mobileAim.firing = true; },
-
-    onMove: (dx, dy, dist) => {
-
-        // Ignore tiny movement right at the center so the aim angle doesn't
-
-        // jitter/snap when the stick is barely nudged.
-
-        if (dist < 10) return;
-
-        mobileAim.angle = Math.atan2(dy, dx);
-
-    },
-
-    onEnd: () => { mobileAim.active = false; mobileAim.firing = false; }
-
-});
-
-
-
-// Ability button: mirrors holding Shift / right-click (repel + the Sniper
-
-// zoom-out camera pull, which also keys off mouse.rightDown).
-
-(function setupAbilityButton() {
-
-    const btn = document.getElementById('ability-btn');
-
-    if (!btn) return;
-
-    const press = e => {
-
-        mouse.repel = true;
-
-        mouse.rightDown = true;
-
-        btn.classList.add('pressed');
-
+function touchBuild() {
+    if (TOUCH.el.root) return;
+    const root = document.createElement('div'); root.id = 'touch-ui';
+    root.innerHTML = `
+      <div class="t-stick" id="t-move"><div class="t-knob"></div></div>
+      <div class="t-stick aim" id="t-aim"><div class="t-ring"></div><div class="t-knob"></div></div>
+      <div class="t-hint left">Move</div><div class="t-hint right">Aim · shoot</div>
+      <div id="t-btns">
+        <button type="button" class="t-btn big" id="t-use" data-k="use"><span class="t-ic">${ico('check')}</span><b>Use</b></button>
+        <button type="button" class="t-btn" id="t-ability" data-k="ability"><span class="t-ic">${ico('shield')}</span><b>Repel</b></button>
+        <button type="button" class="t-btn tog" id="t-fire" data-k="fire"><span class="t-ic">${ico('perk_damage')}</span><b>Auto-fire</b></button>
+        <button type="button" class="t-btn tog" id="t-spin" data-k="spin"><span class="t-ic">${ico('settings')}</span><b>Spin</b></button>
+        <button type="button" class="t-btn" id="t-gig" data-k="gig"><span class="t-ic">${ico('job')}</span><b>Gig</b></button>
+        <button type="button" class="t-btn" id="t-nav" data-k="nav"><span class="t-ic">${ico('navigate')}</span><b>Satnav</b></button>
+      </div>
+      <div id="t-top">
+        <button type="button" class="t-btn small" id="t-stats" data-k="stats"><span class="t-ic">${ico('level')}</span><b>Stats</b><i class="t-badge"></i></button>
+        <button type="button" class="t-btn small" id="t-full" data-k="full"><span class="t-ic">${ico('graphics')}</span><b>Full screen</b></button>
+      </div>
+      <div id="t-rotate"><div class="t-rot-card"><div class="t-rot-ic">⟳</div><b>Turn your phone sideways</b><p>Ditanks is made for landscape – you'll see much more of the arena.</p><button type="button" data-k="portrait">Keep playing upright</button></div></div>`;
+    document.body.appendChild(root);
+    const $ = id => root.querySelector('#' + id);
+    TOUCH.el = { root, move: $('t-move'), aim: $('t-aim'), btns: $('t-btns'), use: $('t-use'), ability: $('t-ability'), fire: $('t-fire'), spin: $('t-spin'), gig: $('t-gig'), nav: $('t-nav'),
+        stats: $('t-stats'), full: $('t-full'), rotate: $('t-rotate') };
+    // buttons: act on pointerdown (no 300 ms click delay); the ability button is held
+    root.addEventListener('pointerdown', e => {
+        const b = e.target.closest('[data-k]'); if (!b) return;
+        e.preventDefault(); e.stopPropagation(); TOUCH.used = true;
+        const k = b.dataset.k;
+        if (k === 'ability') { mouse.repel = true; mouse.rightDown = true; b.classList.add('held'); b.setPointerCapture(e.pointerId); return; }
+        if (k === 'fire') autoFire = !autoFire;
+        else if (k === 'spin') autoSpin = !autoSpin;
+        else if (k === 'use') worldInteractPrimary();
+        else if (k === 'gig') wcGigKey();
+        else if (k === 'nav') wcNavCycle();
+        else if (k === 'stats') { TOUCH.statsOpen = !TOUCH.statsOpen; TOUCH.statsAuto = false; refreshStatsPanel(); }
+        else if (k === 'full') touchFullscreen();
+        else if (k === 'portrait') { TOUCH.portraitOk = true; }
+        touchSync();
+    });
+    const abilityUp = e => { const b = TOUCH.el.ability; if (!b.classList.contains('held')) return; b.classList.remove('held'); mouse.repel = false; mouse.rightDown = false; };
+    TOUCH.el.ability.addEventListener('pointerup', abilityUp); TOUCH.el.ability.addEventListener('pointercancel', abilityUp);
+    // the sticks live on the game canvas itself, so every menu / panel on top of it keeps its own touches
+    canvas.addEventListener('pointerdown', touchDown, { passive: false });
+    canvas.addEventListener('pointermove', touchMoveEv, { passive: false });
+    canvas.addEventListener('pointerup', touchUp); canvas.addEventListener('pointercancel', touchUp);
+    // the leaderboard folds to the top 3 – tap it to see all of it
+    const sb = document.getElementById('scoreboard');
+    if (sb) sb.addEventListener('click', () => { if (TOUCH.on) sb.classList.toggle('t-open'); });
+}
+const stickR = () => Math.max(44, Math.min(70, Math.min(innerWidth, innerHeight) * 0.15));
+function stickShow(el, x, y) { el.style.display = 'block'; el.style.left = x + 'px'; el.style.top = y + 'px'; el.firstElementChild && (el.querySelector('.t-knob').style.transform = 'translate(-50%,-50%)'); }
+function stickKnob(el, dx, dy, R) { const d = Math.hypot(dx, dy), k = d > R ? R / d : 1; el.querySelector('.t-knob').style.transform = `translate(calc(-50% + ${dx * k}px), calc(-50% + ${dy * k}px))`; }
+function touchDown(e) {
+    if (!TOUCH.on || e.pointerType === 'mouse') return;
+    e.preventDefault(); TOUCH.used = true; document.documentElement.classList.add('t-used');
+    const left = e.clientX < innerWidth * 0.45, S = left ? TOUCH.move : TOUCH.aim;
+    if (S.id != null) return;                                            // that thumb is already busy
+    S.id = e.pointerId; S.x0 = e.clientX; S.y0 = e.clientY; S.t0 = performance.now(); S.moved = false;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
+    stickShow(left ? TOUCH.el.move : TOUCH.el.aim, e.clientX, e.clientY);
+}
+function touchMoveEv(e) {
+    if (!TOUCH.on) return;
+    const R = stickR();
+    if (e.pointerId === TOUCH.move.id) {
         e.preventDefault();
-
-    };
-
-    const release = () => {
-
-        mouse.repel = false;
-
-        mouse.rightDown = false;
-
-        btn.classList.remove('pressed');
-
-    };
-
-    btn.addEventListener('pointerdown', press);
-
-    btn.addEventListener('pointerup', release);
-
-    btn.addEventListener('pointercancel', release);
-
-    btn.addEventListener('pointerleave', release);
-
+        const dx = e.clientX - TOUCH.move.x0, dy = e.clientY - TOUCH.move.y0, d = Math.hypot(dx, dy);
+        stickKnob(TOUCH.el.move, dx, dy, R);
+        if (d < R * 0.22) { keys.w = keys.a = keys.s = keys.d = false; return; }
+        // 8 directions, like WASD (the server moves in 8 directions)
+        let a = Math.atan2(-dy, dx); if (a < 0) a += Math.PI * 2;
+        const o = Math.round(a / (Math.PI / 4)) % 8;
+        keys.d = o === 0 || o === 1 || o === 7; keys.w = o >= 1 && o <= 3; keys.a = o >= 3 && o <= 5; keys.s = o >= 5 && o <= 7;
+    } else if (e.pointerId === TOUCH.aim.id) {
+        e.preventDefault();
+        const dx = e.clientX - TOUCH.aim.x0, dy = e.clientY - TOUCH.aim.y0, d = Math.hypot(dx, dy);
+        stickKnob(TOUCH.el.aim, dx, dy, R);
+        if (d > 8) TOUCH.aim.moved = true;
+        if (d < 8) return;
+        const push = Math.min(1, d / R);
+        mobileAim.active = true; mobileAim.angle = Math.atan2(dy, dx);
+        // how far away you aim: drones fly to the aim point, so the push decides the distance (up to the screen edge)
+        mobileAim.dist = 140 + push * 780 * (TANK_FOV[myStats.tankType] || 1);
+        mobileAim.firing = push > 0.38;                                   // inside the ring: turn without shooting
+        TOUCH.el.aim.classList.toggle('firing', mobileAim.firing);
+    }
+}
+function touchUp(e) {
+    if (e.pointerId === TOUCH.move.id) {
+        TOUCH.move.id = null; keys.w = keys.a = keys.s = keys.d = false; TOUCH.el.move.style.display = 'none';
+    } else if (e.pointerId === TOUCH.aim.id) {
+        const tap = !TOUCH.aim.moved && performance.now() - TOUCH.aim.t0 < 260;
+        TOUCH.aim.id = null; TOUCH.el.aim.style.display = 'none'; TOUCH.el.aim.classList.remove('firing');
+        if (tap) {                                                       // a quick tap: one shot towards that spot
+            const sx = worldToScreenX(myPos().x), sy = worldToScreenY(myPos().y);
+            mobileAim.active = true; mobileAim.angle = Math.atan2(e.clientY - sy, e.clientX - sx);
+            mobileAim.dist = Math.min(900, Math.hypot(e.clientX - sx, e.clientY - sy) * fov); mobileAim.firing = true;
+            clearTimeout(TOUCH.tapT); TOUCH.tapT = setTimeout(() => { if (TOUCH.aim.id == null) { mobileAim.active = false; mobileAim.firing = false; } }, 180);
+        } else { mobileAim.active = false; mobileAim.firing = false; }
+    }
+}
+function myPos() { const me = gameState.entities.find(q => q.id === myId); return me ? { x: me.renderX ?? me.x, y: me.renderY ?? me.y } : { x: camera.x + canvas.width * fov / 2, y: camera.y + canvas.height * fov / 2 }; }
+function touchFullscreen() {
+    const d = document, el = d.documentElement;
+    if (d.fullscreenElement || d.webkitFullscreenElement) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); return; }
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) { wcToast ? wcToast('Your browser has no full screen here – use "Add to Home Screen" instead.') : null; return; }
+    Promise.resolve(req.call(el, { navigationUI: 'hide' })).then(() => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => { }); } catch (e) { } }).catch(() => { });
+}
+const canFullscreen = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+// what's on screen right now decides which buttons show
+function touchSync() {
+    const E = TOUCH.el; if (!TOUCH.on || !E.root) return;
+    const gu = document.getElementById('game-ui'), ds = document.getElementById('death-screen'), mo = document.getElementById('menu-overlay');
+    const inGame = !!(gu && gu.style.display !== 'none' && getComputedStyle(gu).display !== 'none') && !(ds && getComputedStyle(ds).display !== 'none') && !(mo && getComputedStyle(mo).display !== 'none') && myId != null;
+    if (inGame !== TOUCH.inGame) {
+        TOUCH.inGame = inGame; document.documentElement.classList.toggle('t-ingame', inGame);
+        if (!inGame) { keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; TOUCH.move.id = TOUCH.aim.id = null; E.move.style.display = E.aim.style.display = 'none'; mouse.repel = mouse.rightDown = false; if (TOUCH.statsOpen) { TOUCH.statsOpen = false; refreshStatsPanel(); } document.documentElement.classList.remove('t-stats-open'); }
+    }
+    if (!inGame) return;
+    const me = gameState.entities.find(q => q.id === myId), tank = myStats.tankType, world = !!isWorldMode, pil = typeof PIL !== 'undefined' && PIL.on;
+    const driving = world && me && (me.veh || me.fl);
+    const show = (el, on) => { if (el) el.style.display = on ? '' : 'none'; };
+    // Use: when something can be used (its label is the action's)
+    const act = world && WC.prompt && !WC.prompt.pick && (WC.prompt.actions || []).find(x => x.on !== false);
+    show(E.use, !!act || pil); if (act) { const l = String(act.label || 'Use').replace(/<[^>]*>/g, ''); const b = E.use.querySelector('b'); if (b.textContent !== l) b.textContent = l.length > 14 ? l.slice(0, 13) + '…' : l; }
+    else if (pil) E.use.querySelector('b').textContent = 'Park';
+    // the held button: Repel for drone tanks, Scope for the Predator, Brake in a car
+    const ab = driving && !pil ? 'Brake' : DRONE_TANKS.has(tank) ? 'Repel' : tank === 'Predator' && !world ? 'Scope' : '';
+    show(E.ability, !!ab && !pil); if (ab && E.ability.querySelector('b').textContent !== ab) E.ability.querySelector('b').textContent = ab;
+    show(E.fire, !pil && !driving); E.fire.classList.toggle('on', !!autoFire);
+    show(E.spin, !world); E.spin.classList.toggle('on', !!autoSpin);
+    show(E.gig, world && WC.scene === 'ext' && !pil); show(E.nav, world && WC.scene === 'ext' && !pil);
+    if (world) { const gb = E.gig.querySelector('b'), want = typeof wcMission !== 'undefined' && wcMission ? 'Cancel gig' : 'Next gig'; if (gb.textContent !== want) gb.textContent = want; }
+    // Stats: the build sheet (arena only – in the world tanks are bought in the garage)
+    const pts = myStats.statPoints || 0;
+    show(E.stats, !world && !pil);
+    const badge = E.stats.querySelector('.t-badge'); badge.textContent = pts > 0 ? pts : ''; badge.style.display = pts > 0 ? '' : 'none';
+    E.stats.classList.toggle('on', TOUCH.statsOpen);
+    document.documentElement.classList.toggle('t-stats-open', TOUCH.statsOpen && !world);
+    if (TOUCH.statsOpen && TOUCH.lastPts > 0 && pts === 0 && TOUCH.statsAuto) { TOUCH.statsOpen = false; refreshStatsPanel(); }
+    TOUCH.lastPts = pts;
+    show(E.full, canFullscreen()); E.full.querySelector('b').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+    // portrait: suggest turning the phone
+    E.rotate.style.display = innerHeight > innerWidth * 1.1 && !TOUCH.portraitOk ? 'flex' : 'none';
+}
+setInterval(touchSync, 200);
+// World Mode satnav cycle (N): off → workplace → home → car
+function wcNavCycle() {
+    if (!isWorldMode || WC.scene !== 'ext') return;
+    const modes = ['off', 'work', 'home', 'car'], m = modes[(modes.indexOf(WC.navMode || 'off') + 1) % modes.length];
+    WC.navMode = m; WC.nav = null; WC.navPin = null;
+    if (m === 'off') wcToast('Satnav off'); else { wcToast('Satnav: ' + { work: 'nearest workplace', home: 'home', car: 'your car' }[m]); worldSend('world_nav', { t: m }); }
+}
+// In-flight snake game: swipe to steer
+(function snakeSwipe() {
+    let s = null;
+    document.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') return; const I = typeof wcIfe !== 'undefined' && wcIfe; if (I && I.open && I.page === 'games' && I.game && I.game.kind === 'snake') s = { x: e.clientX, y: e.clientY }; }, true);
+    document.addEventListener('pointerup', e => {
+        if (!s) return; const I = wcIfe, G = I && I.game, dx = e.clientX - s.x, dy = e.clientY - s.y; s = null;
+        if (!G || G.kind !== 'snake') return;
+        if (G.dead) { wcIfeStartGame('snake'); return; }
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+        const k = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+        if (k[0] !== -G.dir[0] || k[1] !== -G.dir[1]) G.next = k;
+    }, true);
 })();
+// Texts written for keyboards, reworded for touch (prompts, guide, toasts, banners – everything that goes through emojiIcons)
+var TOUCH_TEXT = [
+    [/<b>WASD<\/b> to move, <b>mouse<\/b> to aim and shoot/g, 'the <b>left stick</b> to move, the <b>right stick</b> to aim and shoot (push past the ring to fire)'],
+    [/\b([Pp])ress <b>F<\/b>/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap <b>Use</b>'], [/\b([Pp])ress F\b/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap Use'],
+    [/\b([Pp])ress <b>J<\/b>/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap <b>Next gig</b>'], [/\b([Pp])ress J\b/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap Next gig'],
+    [/\(<b>G<\/b>, or the 🛡 button\)/g, '(the <b>Garage</b> button)'], [/with <b>M<\/b> \(or the 🗺 button\)/g, 'with the <b>Map</b> button'],
+    [/with <b>H<\/b>/g, 'with the <b>?</b> button'], [/<b>N<\/b> switches the satnav/g, 'The <b>Satnav</b> button switches the satnav'],
+    [/<b>P<\/b> opens your phone/g, 'The <b>phone</b> button opens your phone'],
+    [/ ?<kbd>[MHGJNF]<\/kbd>/g, '']
+];
+// plain words, only outside tags (so attributes and class names are never touched)
+var TOUCH_WORDS = [[/scroll to zoom/g, 'pinch to zoom'], [/\bclick\b/g, 'tap'], [/\bClick\b/g, 'Tap'], [/\bclicks\b/g, 'taps']];
+function touchText(html) {
+    if (!TOUCH || !TOUCH.on) return html;
+    let s = String(html); for (const [re, to] of TOUCH_TEXT) s = s.replace(re, to);
+    return s.split(/(<[^>]*>)/).map(part => part[0] === '<' ? part : TOUCH_WORDS.reduce((t, [re, to]) => t.replace(re, to), part)).join('');
+}
 
 setInterval(() => { if (typeof isWorldMode !== 'undefined') wcIfeRender(); }, 500);
 
@@ -8545,8 +8557,8 @@ setInterval(() => { if (typeof isWorldMode !== 'undefined') wcIfeRender(); }, 50
 // ANTICHEAT CLIENT – answers the two officers' checks (see the server's ANTICHEAT section)
 //   Aegis asks, every few minutes, for an integrity report: the zoom your client uses, whether game functions or
 //   browser functions were replaced, whether something big is drawn over the game, and how many key / mouse events
-//   were generated by a script. Now and then it asks for a small JPEG of the GAME CANVAS ONLY (never your screen,
-//   tabs or other windows) for an AI check. Theme and quality-of-life scripts are allowed.
+//   were generated by a script. Now and then it asks for a small PNG of the GAME CANVAS ONLY (never your screen,
+//   tabs or other windows), which the server's own AI (Aegis Vision) compares with the game state. Theme and quality-of-life scripts are allowed.
 // =====================================================================================================================
 const AEGIS = (() => {
     const fts = Function.prototype.toString;
@@ -8585,7 +8597,7 @@ const AEGIS = (() => {
         }
         return out;
     }
-    function report() {
+    function report(keep) {
         const natives = Object.entries(NATIVES).filter(([, get]) => { try { return !isNative(get()); } catch (e) { return false; } }).map(([k]) => k);
         if (Function.prototype.toString !== startToString && !natives.includes('Function.toString')) natives.push('Function.toString');
         const globals = Object.entries(GAME).filter(([k, f]) => window[k] !== f).map(([k]) => k);
@@ -8593,20 +8605,39 @@ const AEGIS = (() => {
         const ov = overlays().map(({ el, ...o }) => o);
         const r = { fov, fovT: fovTarget, base: baseFov, cw: canvas.width, ch: canvas.height, iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio,
             tank: myStats && myStats.tankType, world: !!isWorldMode, natives, globals, ext, overlays: ov, untrusted, hidden: document.hidden, ver: 1 };
-        untrusted = 0;
+        if (!keep) untrusted = 0;
         return r;
     }
-    function snapshot() {
-        const W = 640, s = W / canvas.width, H = Math.round(canvas.height * s);
-        const c = document.createElement('canvas'); c.width = W; c.height = H;
-        const g = c.getContext('2d');
-        g.drawImage(canvas, 0, 0, W, H);
-        // anything drawn on top of the game on its own canvas belongs in the picture too
-        const ov = overlays();
-        for (const o of ov) if (o.el.tagName === 'CANVAS') { try { const r = o.el.getBoundingClientRect(); g.drawImage(o.el, r.left * s, r.top * s, r.width * s, r.height * s); } catch (e) { } }
-        const img = c.toDataURL('image/jpeg', 0.6);
-        const t = document.createElement('canvas'); t.width = 200; t.height = Math.round(H * 200 / W); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
-        return { img, thumb: t.toDataURL('image/jpeg', 0.5), w: W, h: H, overlays: ov.length };
+    // The picture is taken right away (the frame on screen now, which is what the server compares it with) and
+    // encoded as a lossless PNG off the main thread – Aegis Vision on the server measures lines a pixel wide.
+    // The picture is taken right away (the frame on screen now, which is what the server compares it with) and
+    // encoded as a lossless PNG off the main thread – Aegis Vision on the server measures lines a pixel wide.
+    // Busy pictures (World Mode streets) are made smaller until they fit in one message.
+    function snapshot(done) {
+        const cr = canvas.getBoundingClientRect(), ov = overlays();
+        const shot = W => {
+            const s = W / canvas.width, H = Math.round(canvas.height * s);
+            const c = document.createElement('canvas'); c.width = W; c.height = H;
+            const g = c.getContext('2d');
+            g.drawImage(canvas, 0, 0, W, H);
+            // anything drawn on top of the game on its own canvas belongs in the picture too
+            const sx = W / Math.max(1, cr.width), sy = H / Math.max(1, cr.height);
+            for (const o of ov) if (o.el.tagName === 'CANVAS') { try { const r = o.el.getBoundingClientRect(); g.drawImage(o.el, (r.left - cr.left) * sx, (r.top - cr.top) * sy, r.width * sx, r.height * sy); } catch (e) { } }
+            return c;
+        };
+        const meta = { cw: canvas.width, ch: canvas.height, iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio, cssW: cr.width, cssH: cr.height };
+        const dbg = report(true); dbg.overlays = ov.map(({ el, ...o }) => o);
+        const frames = [960, 640, 448, 320].filter(w => w <= canvas.width).map(shot);   // all from the same frame
+        if (!frames.length) frames.push(shot(canvas.width));
+        const t = document.createElement('canvas'); t.width = 200; t.height = Math.round(frames[0].height * 200 / frames[0].width); t.getContext('2d').drawImage(frames[0], 0, 0, t.width, t.height);
+        const thumb = t.toDataURL('image/jpeg', 0.5);
+        const enc = (c, cb) => c.toBlob ? c.toBlob(b => { if (!b) return cb(c.toDataURL('image/png')); const fr = new FileReader(); fr.onload = () => cb(fr.result); fr.readAsDataURL(b); }, 'image/png') : cb(c.toDataURL('image/png'));
+        const tryAt = i => enc(frames[i], img => {
+            if (img.length > 470000 && i + 1 < frames.length) return tryAt(i + 1);
+            if (img.length > 470000) return;
+            done({ img, thumb, w: frames[i].width, h: frames[i].height, overlays: ov.length, meta, dbg });
+        });
+        tryAt(0);
     }
     function deviceId() {
         try { let d = localStorage.getItem('acDid'); if (!d) { d = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)); localStorage.setItem('acDid', d); } return d; }
@@ -8655,9 +8686,7 @@ function aegisHandle(data) {
     try {
         if (data.type === 'ac_req') wsSendObj({ type: 'ac_res', n: data.n, r: AEGIS.report() });
         else if (data.type === 'ac_snap') {
-            // done when the browser is idle so a frame is never delayed by the JPEG encoding
-            const go = () => { try { wsSendObj({ type: 'ac_snap_res', n: data.n, ...AEGIS.snapshot() }); } catch (e) { } };
-            (window.requestIdleCallback || setTimeout)(go, { timeout: 3000 });
+            AEGIS.snapshot(r => { try { wsSendObj({ type: 'ac_snap_res', n: data.n, ...r }); } catch (e) { } });
         }
         else if (data.type === 'ac_notice') acNotice(data.officer, escapeHTML(data.message || '') + (data.caseId ? ` <span class="ac-case">Case #${data.caseId}</span>` : ''), data.level || 'warn', true);
         else if (data.type === 'ac_action') { acLastAction = data; acScreen(data); }
@@ -8669,3 +8698,14 @@ function acIntroOnce() {
     try { if (localStorage.getItem('acIntro')) return; localStorage.setItem('acIntro', '1'); } catch (e) { return; }
     acNotice('aegis', 'Aegis and Sentinel keep Ditanks fair. Theme and quality-of-life scripts are fine; field-of-view hacks, overlays, bots and multiboxing are not. Aegis may check a small picture of the game itself – never your screen.', 'info');
 }
+// touch controls: decide once everything above exists, then follow the Appearance setting
+(function touchInit() {
+    const pick = document.getElementById('touch-pick');
+    if (pick) pick.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) touchSetPref(b.dataset.t); });
+    touchApply();
+    // the phone (World Mode) and other tall panels shrink to fit short landscape screens
+    const fit = () => { document.documentElement.style.setProperty('--ph-k', Math.min(1, (innerHeight - 24) / 640).toFixed(3)); };
+    fit(); addEventListener('resize', fit);
+    if (window.visualViewport) visualViewport.addEventListener('resize', () => { fit(); resizeGame(); });
+    addEventListener('orientationchange', () => setTimeout(() => { resizeGame(); fit(); }, 250));
+})();
