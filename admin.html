@@ -167,6 +167,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   .side-foot{display:none}
   .content,.top{padding-left:14px;padding-right:14px}
   .facts{grid-template-columns:repeat(2,1fr)}
+  .grid>*{min-width:0}                       /* wide tables scroll inside their card instead of widening the page */
+  .card:has(>.perm-grid){overflow-x:auto}
+  .ac-off{grid-template-columns:1fr}
 }
 /* ---- anticheat ---- */
 .pill.red{background:rgba(224,85,85,.16);color:#ff8b8b}
@@ -180,6 +183,32 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 .ac-snap{border:1px solid var(--line,#2a3a48);border-radius:10px;overflow:hidden;background:var(--card,#16202a)}
 .ac-snap img{width:100%;display:block;cursor:zoom-in}.ac-snap div{padding:8px 10px;font-size:12px}
 .ac-snap .v-bad{color:#ff7b7b;font-weight:700}.ac-snap .v-ok{color:#4cc98a}
+.ac-snap{cursor:pointer;transition:border-color .15s}.ac-snap:hover{border-color:#4d6a82}.ac-snap .sum{color:var(--mut,#9fb0bf);margin-top:4px;padding:0 !important;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* Aegis Vision report: the snapshot (with what the AI marked) next to what it found */
+.drawer.wide{width:min(1180px,100vw)}
+.vr{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:900px){.vr{grid-template-columns:1fr}}
+.vr-pic{position:sticky;top:0}
+.vr-frame{position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--line,#2a3a48);background:#0b1117;line-height:0}
+.vr-frame img{width:100%;display:block}
+.vr-frame svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.vr-frame.nomarks svg{display:none}
+.vr-legend{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;font-size:12px;color:var(--mut,#9fb0bf)}
+.vr-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px;border:2px solid}
+.vr-legend label{margin-left:auto;display:flex;gap:6px;align-items:center;cursor:pointer}
+.vr-head{display:flex;gap:12px;align-items:center;margin-bottom:10px}
+.vr-badge{font-weight:800;font-size:13px;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:6px 12px}
+.vr-badge.clean{background:rgba(76,201,138,.16);color:#6fe0a6}.vr-badge.suspicious{background:rgba(240,180,60,.18);color:#ffc860}.vr-badge.cheat{background:rgba(224,85,85,.2);color:#ff8b8b}.vr-badge.none{background:rgba(255,255,255,.08);color:#b8c4ce}
+.vr-conf{flex:1}.vr-conf b{display:block;font-size:13px}.vr-conf small{color:var(--mut,#9fb0bf)}
+.vr-bar{height:6px;border-radius:4px;background:rgba(255,255,255,.08);margin-top:4px;overflow:hidden}.vr-bar span{display:block;height:100%;background:linear-gradient(90deg,#4cc98a,#ffc860 55%,#ff6b6b)}
+.vr-sum{font-size:13.5px;line-height:1.55;margin:0 0 12px;padding:10px 12px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--line,#2a3a48)}
+.vr h4{margin:14px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8fb3c6}
+.vr-f{display:flex;gap:10px;padding:8px 10px;border-radius:8px;margin-bottom:6px;background:rgba(255,255,255,.03);border-left:3px solid #556}
+.vr-f.ok{border-left-color:#4cc98a}.vr-f.info{border-left-color:#5aa9e6}.vr-f.warn{border-left-color:#f0b43c}.vr-f.bad{border-left-color:#ff6b6b;background:rgba(224,85,85,.07)}
+.vr-f .ic{font-weight:900;width:16px;flex:0 0 16px;text-align:center}.vr-f.ok .ic{color:#4cc98a}.vr-f.info .ic{color:#5aa9e6}.vr-f.warn .ic{color:#f0b43c}.vr-f.bad .ic{color:#ff6b6b}
+.vr-f b{display:block;font-size:13px}.vr-f p{margin:2px 0 0;font-size:12.5px;line-height:1.45;color:#c6d2dc}
+.vr-d{width:100%;border-collapse:collapse;font-size:12.5px}.vr-d td{padding:5px 6px;border-top:1px solid var(--line,#2a3a48);vertical-align:top}.vr-d td:first-child{color:var(--mut,#9fb0bf);white-space:nowrap;width:1%}
+.vr-meta{font-size:12px;color:var(--mut,#9fb0bf);margin-top:8px}
 .sig{display:inline-block;margin:1px 3px 1px 0;padding:1px 7px;border-radius:9px;background:rgba(255,176,32,.14);color:#ffcf6b;font-size:11px}
 .sig.a{background:rgba(59,111,216,.18);color:#9dbbff}.sig.s{background:rgba(61,220,151,.14);color:#7fe8bb}
 /* ---- regions ---- */
@@ -561,7 +590,7 @@ function renderPlayers() {
 // ===================== drawer: one player =====================
 let drawerCid = null, tanksCat = null;
 async function getTanks() { if (!tanksCat) tanksCat = await api('/api/admin/tanks'); return tanksCat; }
-function openDrawer(titleHtml, bodyHtml) { $('dr-title').innerHTML = titleHtml; $('dr-body').innerHTML = bodyHtml; $('drawer').classList.add('on'); $('scrim').classList.add('on'); }
+function openDrawer(titleHtml, bodyHtml, wide) { $('dr-title').innerHTML = titleHtml; $('dr-body').innerHTML = bodyHtml; $('drawer').classList.toggle('wide', !!wide); $('drawer').classList.add('on'); $('scrim').classList.add('on'); }
 function closeDrawer() { $('drawer').classList.remove('on'); $('scrim').classList.remove('on'); drawerCid = null; drawerAcc = null; }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('drawer').classList.contains('on') && !$('modal').classList.contains('on')) closeDrawer(); });
 async function openPlayer(cid) {
@@ -718,7 +747,7 @@ async function kickAll() { if (!await ask({ title: 'Kick everyone?', text: 'Ever
 
 // ===================== anticheat =====================
 let AC = null;
-const AC_O = { aegis: { name: 'Aegis', ico: 'officer_aegis', role: 'Client integrity officer', does: 'Field of view, overlays, modified game code and hooked browser functions. Asks every client for integrity reports and, now and then, a snapshot of the game canvas for an AI check.' },
+const AC_O = { aegis: { name: 'Aegis', ico: 'officer_aegis', role: 'Client integrity officer', does: 'Field of view, overlays, modified game code and hooked browser functions. Asks every client for integrity reports and, now and then, a snapshot of the game canvas that Aegis Vision – the AI built into the server – compares with the game state.' },
     sentinel: { name: 'Sentinel', ico: 'officer_sentinel', role: 'Behaviour officer', does: 'Proxies and VPNs (residential proxies get the strictest treatment), multiboxing (several games per device, mirrored input, hidden-tab control) and bots (scripted input, inhuman aim, input floods, non-stop play).' } };
 const ACT_PILL = { warn: 'gold', kick: 'gold', ban: 'red', wipe: 'red', observe: '', exempt: '' };
 function sigChips(sig, max = 3) { return Object.entries(sig || {}).slice(0, max).map(([k, v]) => `<span class="sig ${AC && AC.signals[k] ? (AC.signals[k].officer === 'aegis' ? 'a' : 's') : ''}" title="${esc(v.detail || '')}">${esc(AC && AC.signals[k] ? AC.signals[k].why : k)}${v.n > 1 ? ' ×' + v.n : ''}</span>`).join(''); }
@@ -730,7 +759,7 @@ async function loadAnticheat() {
     $('ac-officers').innerHTML = ['aegis', 'sentinel'].map(o => { const c = cnt(o), O = AC_O[o]; return `<div class="card ac-officer">${ico(O.ico)}<div><h3>${O.name}</h3><div class="small muted">${O.role}</div>
         <div class="small" style="margin-top:6px">${O.does}</div>
         <div class="ac-counts"><span class="pill">${num(c.warn || 0)} warnings</span><span class="pill gold">${num(c.kick || 0)} kicks</span><span class="pill red">${num((c.ban || 0) + (c.wipe || 0))} bans</span>${c.wipe ? `<span class="pill red">${num(c.wipe)} wipes</span>` : ''}<span class="pill">${num(c.observe || 0)} logged</span><span class="small muted">last 24 h</span></div>
-        <div class="small muted" style="margin-top:6px">${o === 'aegis' ? (d.ai.configured ? `AI snapshot checks: ${esc(d.ai.model)} · ${d.ai.usedThisHour}/${d.cfg.aiPerHour} this hour` : 'AI snapshot checks are off – set ANTHROPIC_API_KEY to turn them on (snapshots are still kept for review).') : `Address checks: ${esc(d.ipProvider)}`}</div></div></div>`; }).join('');
+        <div class="small muted" style="margin-top:6px">${o === 'aegis' ? (d.cfg.ai ? `Snapshot AI: ${esc(d.ai.model)} (built in) · ${d.ai.usedThisHour}/${d.cfg.aiPerHour} checks this hour` : 'Snapshot AI checks are off in the settings (snapshots are still kept for review).') : `Address checks: ${esc(d.ipProvider)}`}</div></div></div>`; }).join('');
     const c = d.cfg;
     $('ac-cfg').innerHTML = `
       <label>Mode<select class="in" id="acc-mode"><option value="enforce"${c.mode === 'enforce' ? ' selected' : ''}>Enforce – warn, kick and ban automatically</option><option value="observe"${c.mode === 'observe' ? ' selected' : ''}>Observe – only log cases</option></select></label>
@@ -739,19 +768,20 @@ async function loadAnticheat() {
       <label>Kick at score<input class="in" id="acc-kick" type="number" value="${c.kick}"></label>
       <label>Ban at score <span class="small">(proxies 20% sooner)</span><input class="in" id="acc-ban" type="number" value="${c.ban}"></label>
       <label>Wipe accounts after this many earlier bans<input class="in" id="acc-wipe" type="number" value="${c.wipeAfterBans}"></label>
-      <label>AI snapshot checks<select class="in" id="acc-ai"><option value="1"${c.ai ? ' selected' : ''}>On${d.ai.configured ? '' : ' (needs ANTHROPIC_API_KEY)'}</option><option value="0"${!c.ai ? ' selected' : ''}>Off</option></select></label>
-      <label>AI checks per hour (cost cap)<input class="in" id="acc-aih" type="number" value="${c.aiPerHour}"></label>
+      <label>Snapshot AI (Aegis Vision)<select class="in" id="acc-ai"><option value="1"${c.ai ? ' selected' : ''}>On</option><option value="0"${!c.ai ? ' selected' : ''}>Off</option></select></label>
+      <label>AI checks per hour per region (CPU cap)<input class="in" id="acc-aih" type="number" value="${c.aiPerHour}"></label>
       <div class="full small muted">Bans escalate: 24 hours → 7 days → permanent. Scores cool down by half every ~12 minutes. Theme and quality-of-life scripts are allowed; only signals tied to cheating raise scores.</div>
       <div class="full"><button class="btn p" data-perm="settings" onclick="acSaveCfg()">Save settings</button> <button class="btn" data-perm="settings" onclick="acResetCfg()">Defaults</button></div>`;
     if (live) {
-        $('ac-live-note').textContent = `${regionName() || 'this server'} · ${live.stats.checks} checks · ${live.stats.snaps} snapshots · ${live.stats.ai} AI checks since restart`;
+        $('ac-live-note').textContent = `${regionName() || 'this server'} · ${live.stats.checks} checks · ${live.stats.snaps} snapshots · ${live.stats.ai} AI checks since restart${live.ai && live.ai.queue ? ` · ${live.ai.queue} analysing` : ''}`;
         $('ac-live').innerHTML = live.players.length ? live.players.map(p => `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.room)}${p.user ? '' : ' · guest'}</div></td>
           <td class="num">${p.aegis}</td><td class="num">${p.sentinel}</td><td>${p.risk ? `<span class="pill ${p.risk > 1 ? 'red' : 'gold'}" title="${esc(p.riskWhy)}">${p.risk > 1 ? 'high risk' : 'watched'}</span>` : '<span class="small muted">normal</span>'} <span class="small muted">${esc((p.country || '').toUpperCase())}</span></td>
           <td>${p.signals.map(s => `<span class="sig" title="${esc(s.detail || '')}">${esc(AC.signals[s.k] ? AC.signals[s.k].why : s.k)}</span>`).join('') || '<span class="small muted">–</span>'}</td>
           <td><button class="btn sm" data-perm="players.mod" onclick="acScan(${p.cid})" title="Ask for an integrity report and a snapshot now">Check now</button></td></tr>`).join('') : '<tr><td colspan="6" class="empty">Nobody is playing in this region.</td></tr>';
     }
     $('ac-snap-note').textContent = snaps.length ? `(${regionName() || 'this server'}, kept in memory)` : '';
-    $('ac-snaps').innerHTML = snaps.length ? snaps.map(s => `<div class="ac-snap"><img src="${s.img}" alt="" onclick="acZoom(this.src)"><div><b>${esc(s.name)}</b> · ${esc(s.tank || '')} · ${ago(s.at)}<br>${!s.verdict ? '<span class="muted">not AI-checked</span>' : s.verdict.error ? `<span class="muted">AI error: ${esc(s.verdict.error)}</span>` : s.verdict.cheat ? `<span class="v-bad">Cheat suspected (${Math.round(s.verdict.confidence * 100)}%)</span> ${esc((s.verdict.findings || []).join('; '))}` : `<span class="v-ok">Clean (${Math.round((1 - s.verdict.confidence) * 100)}%)</span>`}${s.overlays ? ` · <span class="v-bad">${s.overlays} overlay(s)</span>` : ''}</div></div>`).join('') : '<div class="empty">No snapshots yet – Aegis takes them every 10–15 minutes per player (2–4 minutes for watched players).</div>';
+    AC_SNAPS = snaps;
+    $('ac-snaps').innerHTML = snaps.length ? snaps.map(s => `<div class="ac-snap" onclick="acOpenSnap(${s.id})" title="Open the AI report"><img src="${s.img}" alt=""><div><b>${esc(s.name)}</b> · ${esc(s.tank || '')} · ${ago(s.at)}<br>${vrBadge(s.ai)}${s.overlays ? ` · <span class="v-bad">${s.overlays} overlay(s)</span>` : ''}${s.ai && s.ai.summary ? `<div class="sum">${esc(s.ai.summary)}</div>` : ''}</div></div>`).join('') : '<div class="empty">No snapshots yet – Aegis takes them every 10–15 minutes per player (2–4 minutes for watched players).</div>';
     $('ac-cases').innerHTML = d.cases.length ? d.cases.map(k => { const top = Object.entries(k.signals)[0]; return `<tr class="click" onclick="acOpenCase(${k.id})"><td><b>#${k.id}</b></td><td class="small">${ago(k.at)}<div class="muted">${esc(k.region || '')}</div></td>
         <td>${ico(AC_O[k.officer] ? AC_O[k.officer].ico : 'shield')} ${esc(AC_O[k.officer] ? AC_O[k.officer].name : k.officer)}</td><td><b>${esc(k.username || '?')}</b><div class="small muted">${esc(k.user_id || 'guest')}</div></td>
         <td>${sigChips(k.signals, 2)}</td><td class="num">${k.score}</td><td><span class="pill ${ACT_PILL[k.action] || ''}">${esc(k.action)}</span>${k.until ? `<div class="small muted">until ${date(k.until)}</div>` : k.action === 'ban' || k.action === 'wipe' ? '<div class="small muted">permanent</div>' : ''}</td>
@@ -767,6 +797,52 @@ async function acSaveCfg() {
 async function acResetCfg() { if (!await ask({ title: 'Back to the default anticheat settings?', ok: 'Reset' })) return; await api('/api/admin/anticheat/config', 'POST', AC.defaults); toast('Defaults restored.', 'good'); loadAnticheat(); }
 async function acScan(cid) { await api('/api/admin/anticheat/scan/' + cid, 'POST', {}); toast('Aegis is checking that player – refresh in a few seconds.', 'good'); }
 async function acLift(id) { if (!await ask({ title: 'Lift this ban?', ok: 'Lift ban' })) return; await api(`/api/admin/anticheat/bans/${id}/lift`, 'POST', {}); toast('Ban lifted.', 'good'); loadAnticheat(); }
+// ---- Aegis Vision report ----
+const VR_COL = { ok: '#3ee08f', miss: '#aab4bd', odd: '#ffa53a', bad: '#ff3b5c' };
+const VR_IC = { ok: '✓', info: 'i', warn: '!', bad: '✕' };
+function vrMarks(ai) {
+    const [W, H] = ai.size || [1, 1], sw = Math.max(1.2, W / 480);
+    const lab = (x, y, t, c) => t ? `<text x="${x}" y="${y}" fill="${c}" font-size="${11 * sw / 1.4}" font-weight="700" font-family="sans-serif" paint-order="stroke" stroke="#000" stroke-width="${2 * sw / 1.4}">${esc(t)}</text>` : '';
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` + (ai.marks || []).map(m => {
+        const c = VR_COL[m.t] || '#fff', dash = m.t === 'miss' ? ` stroke-dasharray="${3 * sw} ${2 * sw}"` : '', w = m.t === 'bad' ? sw * 1.8 : sw;
+        if (m.type === 'circle') return `<circle cx="${m.x}" cy="${m.y}" r="${m.r + 2 * sw}" fill="none" stroke="${c}" stroke-width="${w}"${dash}/>` + (m.label ? lab(m.x + m.r + 3, m.y - m.r, m.label, c) : '');
+        if (m.type === 'line') return `<line x1="${m.x1}" y1="${m.y1}" x2="${m.x2}" y2="${m.y2}" stroke="${c}" stroke-width="${w * 1.4}" stroke-linecap="round"/>` + lab(m.x2 + 4, m.y2 - 4, m.label, c);
+        if (m.type === 'ellipse') return `<ellipse cx="${m.x + m.w / 2}" cy="${m.y + m.h / 2}" rx="${m.w / 2 + 2}" ry="${m.h / 2 + 2}" fill="none" stroke="${c}" stroke-width="${w}"/>` + lab(m.x, m.y - 4, m.label, c);
+        return `<rect x="${m.x - 2}" y="${m.y - 2}" width="${m.w + 4}" height="${m.h + 4}" fill="none" stroke="${c}" stroke-width="${w}"${m.label === 'allowed view' ? ` stroke-dasharray="${8 * sw} ${5 * sw}"` : ''}/>` + lab(m.x, m.y - 5, m.label, c);
+    }).join('') + '</svg>';
+}
+// the snapshot with the AI's marks on the left, its verdict, summary, findings and details on the right
+function visionReport(img, ai, meta) {
+    const legacy = ai && !ai.error && !ai.model && Array.isArray(ai.findings);     // cases from before the built-in AI
+    const ok = ai && !ai.error && !legacy, v = ok ? ai.verdict : 'none';
+    const pct = ok ? Math.round(ai.p * 100) : 0;
+    const pic = `<div class="vr-pic"><div class="vr-frame" id="vr-frame"><img src="${img}" alt="Game snapshot">${ok ? vrMarks(ai) : ''}</div>
+      ${ok ? `<div class="vr-legend"><span><i style="border-color:${VR_COL.ok}"></i>found where the server has it</span><span><i style="border-color:${VR_COL.miss};border-style:dashed"></i>expected, not drawn</span><span><i style="border-color:${VR_COL.odd};border-radius:2px"></i>unknown to the server</span><span><i style="border-color:${VR_COL.bad};border-radius:2px"></i>cheat sign</span>
+        <label><input type="checkbox" checked onchange="$('vr-frame').classList.toggle('nomarks', !this.checked)"> marks</label></div>` : ''}
+      ${meta ? `<div class="vr-meta">${meta}</div>` : ''}</div>`;
+    let rep;
+    if (!ai) rep = '<div class="vr-sum">This snapshot has not been analysed yet – refresh in a few seconds.</div>';
+    else if (ai.error) rep = `<div class="vr-head"><span class="vr-badge none">not analysed</span></div><div class="vr-sum">${esc(ai.error)}</div>`;
+    else if (legacy) rep = `<div class="vr-head"><span class="vr-badge ${ai.cheat ? 'cheat' : 'clean'}">${ai.cheat ? 'cheat' : 'clean'}</span><div class="vr-conf"><b>${Math.round((ai.confidence || 0) * 100)}% confident</b><small>older outside-AI check</small></div></div><div class="vr-sum">${esc((ai.findings || []).join('; ') || 'No findings.')}</div>`;
+    else rep = `<div class="vr-head"><span class="vr-badge ${v}">${v === 'cheat' ? 'cheat' : v === 'suspicious' ? 'suspicious' : 'clean'}</span>
+          <div class="vr-conf"><b>${Math.round(ai.confidence * 100)}% confident · cheat likelihood ${pct}%</b><div class="vr-bar"><span style="width:${Math.max(2, pct)}%"></span></div><small>${esc(ai.model || 'Aegis Vision')} · ${ai.ms != null ? ai.ms + ' ms' : ''}</small></div></div>
+        <div class="vr-sum">${esc(ai.summary || '')}</div>
+        <h4>What the AI found</h4>${(ai.findings || []).slice().sort((a, b) => ['bad', 'warn', 'info', 'ok'].indexOf(a.sev) - ['bad', 'warn', 'info', 'ok'].indexOf(b.sev)).map(f => `<div class="vr-f ${f.sev}"><span class="ic">${VR_IC[f.sev] || '•'}</span><div><b>${esc(f.title)}</b><p>${esc(f.text)}</p></div></div>`).join('') || '<div class="small muted">Nothing to report.</div>'}
+        <h4>Details</h4><table class="vr-d">${(ai.details || []).map(([k, val]) => `<tr><td>${esc(k)}</td><td>${esc(val)}</td></tr>`).join('')}</table>`;
+    return `<div class="vr">${pic}<div class="vr-rep">${rep}</div></div>`;
+}
+function vrBadge(ai) {
+    if (!ai) return '<span class="muted">analysing…</span>';
+    if (ai.error) return `<span class="muted">${esc(ai.error)}</span>`;
+    if (!ai.model) return ai.cheat ? `<span class="v-bad">Cheat suspected (${Math.round((ai.confidence || 0) * 100)}%)</span>` : '<span class="v-ok">Clean</span>';
+    return ai.verdict === 'clean' ? `<span class="v-ok">Clean · ${Math.round(ai.confidence * 100)}%</span>` : `<span class="v-bad">${ai.verdict === 'cheat' ? 'Cheat' : 'Suspicious'} · ${Math.round(ai.p * 100)}%</span>`;
+}
+let AC_SNAPS = [];
+function acOpenSnap(id) {
+    const s = AC_SNAPS.find(x => x.id === id); if (!s) return;
+    openDrawer(`<div class="who">${ico('officer_aegis', 'lg')}<div><b>Aegis Vision · ${esc(s.name)}</b><small>${esc(s.tank || '')} · ${esc(s.room || '')} · ${ago(s.at)}</small></div></div>`,
+        visionReport(s.img, s.ai, `Snapshot #${s.id}${s.user ? ' · ' + esc(s.user) : ' · guest'} · Aegis score ${s.score}`), true);
+}
 function acZoom(src) { openDrawer('Snapshot', `<img src="${src}" alt="" style="width:100%;border-radius:8px">`); }
 async function acOpenCase(id) {
     const k = await api('/api/admin/anticheat/case/' + id), e = k.evidence || {}, O = AC_O[k.officer] || AC_O.aegis, f = (l, v) => `<div><small>${l}</small><b>${v}</b></div>`;
@@ -776,11 +852,11 @@ async function acOpenCase(id) {
       <div class="facts">${f('Action', esc(k.action))}${f('Status', esc(k.status))}${f('Score', k.score)}${f('When', date(k.at))}${f('Region', esc(k.region || ''))}${f('Until', k.until ? date(k.until) : (k.action === 'ban' || k.action === 'wipe') ? 'permanent' : '–')}${f('Connection', k.risk ? (k.risk > 1 ? 'high risk' : 'watched') + (e.riskWhy ? ' – ' + esc(e.riskWhy) : '') : 'normal')}${f('IP · device', esc(k.ip_hash || '') + (k.device ? ' · ' + esc(k.device.slice(0, 8)) : ''))}</div>
       <div class="dr-sec"><h3>Signals</h3><div class="tbl-wrap"><table><thead><tr><th>Signal</th><th class="num">Times</th><th class="num">Points</th><th>Detail</th></tr></thead><tbody>${sigs || '<tr><td colspan="4" class="empty">–</td></tr>'}</tbody></table></div></div>
       <div class="dr-sec"><h3>Client report</h3>${rep}</div>
-      ${e.snapshot ? `<div class="dr-sec"><h3>Snapshot</h3><img src="${e.snapshot}" alt="" style="width:100%;border-radius:8px">${e.ai ? `<div class="small" style="margin-top:6px">${e.ai.error ? 'AI error: ' + esc(e.ai.error) : `AI: ${e.ai.cheat ? 'cheat suspected' : 'clean'} (${Math.round((e.ai.confidence || 0) * 100)}% confident) ${esc((e.ai.findings || []).join('; '))}`}</div>` : ''}</div>` : ''}
+      ${e.snapshot ? `<div class="dr-sec"><h3>Snapshot · Aegis Vision</h3>${visionReport(e.snapshot, e.ai, '')}</div>` : ''}
       <div class="dr-sec"><h3>Actions</h3><div class="row" style="gap:8px;flex-wrap:wrap">
         ${k.status !== 'pardoned' ? `<button class="btn" data-perm="players.mod" onclick="acPardon(${k.id})">Pardon – lift its bans</button>` : '<span class="small muted">Pardoned.</span>'}
         ${k.backup ? `<button class="btn" data-perm="accounts.edit" onclick="acRestoreCase(${k.id}, '${esc(k.backup.region || '')}')">Restore the wiped account</button>` : ''}
-        ${k.user_id ? `<button class="btn" data-perm="accounts.view" onclick="openAccount('${esc(k.user_id)}')">Open account</button>` : ''}</div></div>`);
+        ${k.user_id ? `<button class="btn" data-perm="accounts.view" onclick="openAccount('${esc(k.user_id)}')">Open account</button>` : ''}</div></div>`, !!e.snapshot);
 }
 async function acPardon(id) { if (!await ask({ title: `Pardon case #${id}?`, text: 'Its bans are lifted straight away in every region.', ok: 'Pardon' })) return; await api(`/api/admin/anticheat/case/${id}/pardon`, 'POST', {}); toast('Pardoned.', 'good'); closeDrawer(); loadAnticheat(); }
 async function acRestoreCase(id, region) { if (!await ask({ title: `Restore the account from case #${id}?`, text: 'Coins, colours, records, achievements and World Mode progress come back.', ok: 'Restore' })) return; await api(`/api/admin/anticheat/case/${id}/restore`, 'POST', {}, region || undefined); toast('Account restored.', 'good'); acOpenCase(id); }
