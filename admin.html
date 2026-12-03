@@ -168,6 +168,20 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   .content,.top{padding-left:14px;padding-right:14px}
   .facts{grid-template-columns:repeat(2,1fr)}
 }
+/* ---- anticheat ---- */
+.pill.red{background:rgba(224,85,85,.16);color:#ff8b8b}
+.ac-off{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.ac-officer{display:flex;gap:14px;align-items:flex-start}.ac-officer img.gi{width:54px;height:54px}
+.ac-officer h3{margin:0;font-size:17px}.ac-officer .small{margin-top:2px}
+.ac-counts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ac-form{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-top:10px}.ac-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#8ea2b0}
+.ac-form .full{grid-column:1/-1}
+.ac-snaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.ac-snap{border:1px solid var(--line,#2a3a48);border-radius:10px;overflow:hidden;background:var(--card,#16202a)}
+.ac-snap img{width:100%;display:block;cursor:zoom-in}.ac-snap div{padding:8px 10px;font-size:12px}
+.ac-snap .v-bad{color:#ff7b7b;font-weight:700}.ac-snap .v-ok{color:#4cc98a}
+.sig{display:inline-block;margin:1px 3px 1px 0;padding:1px 7px;border-radius:9px;background:rgba(255,176,32,.14);color:#ffcf6b;font-size:11px}
+.sig.a{background:rgba(59,111,216,.18);color:#9dbbff}.sig.s{background:rgba(61,220,151,.14);color:#7fe8bb}
 /* ---- regions ---- */
 .region-sel{display:flex;align-items:center;gap:6px;background:var(--card,#16202a);border:1px solid var(--line,#2a3a48);border-radius:8px;padding:4px 8px;margin-right:8px}
 .region-sel select{background:transparent;border:0;color:inherit;font:inherit;font-weight:700;outline:none;cursor:pointer}
@@ -212,6 +226,7 @@ img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;objec
     <button data-v="accounts" data-need="accounts.view"><span class="ic" data-ico="user"></span>Accounts</button>
     <button data-v="servers"><span class="ic" data-ico="server"></span>Arena servers</button>
     <button data-v="moderation"><span class="ic" data-ico="lock"></span>Bans</button>
+    <button data-v="anticheat"><span class="ic" data-ico="officer_aegis"></span>Anticheat</button>
     <button data-v="announce"><span class="ic" data-ico="megaphone"></span>Announcements</button>
     <button data-v="icons"><span class="ic" data-ico="palette"></span>Icons</button>
     <button data-v="staff"><span class="ic" data-ico="shield"></span>Staff &amp; roles</button>
@@ -358,6 +373,27 @@ img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;objec
       </div>
     </section>
 
+    <!-- ANTICHEAT -->
+    <section class="view" id="v-anticheat">
+      <div class="grid ac-off" id="ac-officers"></div>
+      <div class="grid two" style="margin-top:12px">
+        <div class="card"><div class="row" style="justify-content:space-between"><b>Settings</b><span class="small muted">shared by every region</span></div>
+          <div class="ac-form" id="ac-cfg"></div></div>
+        <div class="card"><div class="row" style="justify-content:space-between"><b>On patrol right now</b><span class="small muted" id="ac-live-note"></span></div>
+          <div class="tbl-wrap" style="max-height:330px;overflow:auto"><table><thead><tr><th>Player</th><th class="num">Aegis</th><th class="num">Sentinel</th><th>Connection</th><th>Signals</th><th></th></tr></thead><tbody id="ac-live"></tbody></table></div></div>
+      </div>
+      <h2>Latest game snapshots <span class="small muted" id="ac-snap-note"></span></h2>
+      <div class="ac-snaps" id="ac-snaps"></div>
+      <h2>Cases</h2>
+      <div class="toolbar"><input class="in" id="ac-q" placeholder="Search player, account, IP or #case…" onkeydown="if(event.key==='Enter')loadAnticheat()">
+        <select class="in" id="ac-st" style="width:auto" onchange="loadAnticheat()"><option value="">All cases</option><option value="enforced">Enforced</option><option value="logged">Logged only</option><option value="pardoned">Pardoned</option><option value="restored">Restored</option></select>
+        <select class="in" id="ac-of" style="width:auto" onchange="loadAnticheat()"><option value="">Both officers</option><option value="aegis">Aegis</option><option value="sentinel">Sentinel</option></select>
+        <button class="btn" onclick="loadAnticheat()">Search</button></div>
+      <div class="tbl-wrap"><table><thead><tr><th>Case</th><th>When</th><th>Officer</th><th>Player</th><th>Main reason</th><th class="num">Score</th><th>Action</th><th>Status</th></tr></thead><tbody id="ac-cases"></tbody></table></div>
+      <h2>Active anticheat bans</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Who</th><th>Reason</th><th>Officer</th><th>Until</th><th></th></tr></thead><tbody id="ac-bans"></tbody></table></div>
+    </section>
+
     <!-- ICONS -->
     <section class="view" id="v-icons">
       <div class="toolbar"><input class="in" id="ic-search" placeholder="Search icons…" oninput="renderIcons()"><span class="muted small" id="ic-count"></span></div>
@@ -421,7 +457,7 @@ function toast(msg, kind) { const el = document.createElement('div'); el.classNa
 // ---- regions: the panel always talks to the hub; region-specific requests carry X-Region and the hub passes them on
 let REGIONS = [], REGION = localStorage.getItem('adminRegion') || '';
 // shared by every region (they live in the hub's database) – never sent to a region server
-const SHARED_API = /^\/api\/admin\/(accounts(?!\/[^/]+\/world)|bans|unban|changelogs|icons|me\b|expire-all-sessions|downtime)/;
+const SHARED_API = /^\/api\/admin\/(accounts(?!\/[^/]+\/world)|bans|unban|changelogs|icons|me\b|expire-all-sessions|downtime|anticheat(?!\/(live|snapshots|scan|case\/\d+\/restore)))/;
 async function loadRegions() {
     try { REGIONS = await (await fetch('/api/regions', { cache: 'no-store' })).json(); } catch (e) { REGIONS = []; }
     const hub = REGIONS.find(r => r.hub);
@@ -438,9 +474,10 @@ async function loadRegions() {
 }
 function regionName(id) { const r = REGIONS.find(x => x.id === (id || REGION)); return r ? r.name : ''; }
 function setRegion(id) { if (id === REGION) return; REGION = id; localStorage.setItem('adminRegion', id); loadRegions(); toast(`Managing ${regionName(id)}.`, 'good'); refresh(true); }
-async function api(path, method = 'GET', body) {
+async function api(path, method = 'GET', body, region) {
     const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
-    if (REGION && !SHARED_API.test(path)) headers['X-Region'] = REGION;
+    if (region) headers['X-Region'] = region;
+    else if (REGION && !SHARED_API.test(path)) headers['X-Region'] = REGION;
     const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
     let data = null; try { data = await res.json(); } catch (e) { }
     if (res.status === 401 || (res.status === 403 && (!data || data.error === 'Staff only.'))) { $('gate').classList.add('on'); $('gate-msg').textContent = res.status === 401 ? 'You are not signed in. Sign in to the game with your Discord account first.' : 'This account has no staff role (Owner, Developer or Tester) in the Discord server.'; throw new Error('auth'); }
@@ -462,7 +499,7 @@ function ask({ title, text = '', ok = 'OK', danger = false, input = null, placeh
 }
 
 // ===================== navigation & refresh =====================
-const TITLES = { dashboard: 'Dashboard', players: 'Live players', world: 'World Mode', accounts: 'Accounts', servers: 'Arena servers', moderation: 'Bans', announce: 'Announcements', icons: 'Icons', staff: 'Staff & roles', settings: 'Settings', activity: 'Activity log' };
+const TITLES = { dashboard: 'Dashboard', players: 'Live players', world: 'World Mode', accounts: 'Accounts', servers: 'Arena servers', moderation: 'Bans', anticheat: 'Anticheat', announce: 'Announcements', icons: 'Icons', staff: 'Staff & roles', settings: 'Settings', activity: 'Activity log' };
 let view = 'dashboard', busy = false;
 function go(v) {
     view = v; document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
@@ -470,10 +507,10 @@ function go(v) {
     history.replaceState({}, '', '#' + v); refresh(true);
 }
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => go(b.dataset.v));
-const LOADERS = { dashboard: loadDashboard, players: loadPlayers, world: loadWorld, accounts: loadAccounts, servers: loadServers, moderation: loadBans, announce: loadChangelogs, icons: loadIcons, staff: loadStaff, settings: loadSettings, activity: loadActivity };
+const LOADERS = { dashboard: loadDashboard, players: loadPlayers, world: loadWorld, accounts: loadAccounts, servers: loadServers, moderation: loadBans, anticheat: loadAnticheat, announce: loadChangelogs, icons: loadIcons, staff: loadStaff, settings: loadSettings, activity: loadActivity };
 async function refresh(force) {
     if (busy && !force) return; busy = true;
-    try { await LOADERS[view](); $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB') + (REGIONS.length > 1 ? ' · ' + ([ 'accounts', 'moderation', 'icons', 'staff' ].includes(view) ? 'all regions (shared)' : regionName()) : ''); } catch (e) { if (e.message !== 'auth') console.error(e); } finally { busy = false; }
+    try { await LOADERS[view](); $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB') + (REGIONS.length > 1 ? ' · ' + ([ 'accounts', 'moderation', 'icons', 'staff' ].includes(view) ? 'all regions (shared)' : view === 'anticheat' ? `cases from every region · live view: ${regionName()}` : regionName()) : ''); } catch (e) { if (e.message !== 'auth') console.error(e); } finally { busy = false; }
 }
 setInterval(() => { if ($('auto').checked && !document.hidden && ['dashboard', 'players', 'world', 'servers'].includes(view)) refresh(); }, 5000);
 setInterval(async () => { try { const p = await api('/api/admin/players'); players = p; $('nav-online').textContent = p.filter(x => x.where !== 'menu').length; } catch (e) { } }, 15000);
@@ -678,6 +715,75 @@ async function saveSettings() {
     await saveConfig({ maintenance_mode: $('c-maint').checked, sandbox_mode: $('c-sandbox').checked, motd: $('c-motd').value.trim(), coin_multiplier: coin, world_score_multiplier: score }); loadSettings();
 }
 async function kickAll() { if (!await ask({ title: 'Kick everyone?', text: 'Every connection is closed. Players can reconnect straight away unless maintenance mode is on.', ok: 'Kick all', danger: true })) return; const r = await api('/api/admin/kick-all', 'POST', {}); toast(`Kicked ${r.kicked} connection${r.kicked === 1 ? '' : 's'}.`, 'good'); }
+
+// ===================== anticheat =====================
+let AC = null;
+const AC_O = { aegis: { name: 'Aegis', ico: 'officer_aegis', role: 'Client integrity officer', does: 'Field of view, overlays, modified game code and hooked browser functions. Asks every client for integrity reports and, now and then, a snapshot of the game canvas for an AI check.' },
+    sentinel: { name: 'Sentinel', ico: 'officer_sentinel', role: 'Behaviour officer', does: 'Proxies and VPNs (residential proxies get the strictest treatment), multiboxing (several games per device, mirrored input, hidden-tab control) and bots (scripted input, inhuman aim, input floods, non-stop play).' } };
+const ACT_PILL = { warn: 'gold', kick: 'gold', ban: 'red', wipe: 'red', observe: '', exempt: '' };
+function sigChips(sig, max = 3) { return Object.entries(sig || {}).slice(0, max).map(([k, v]) => `<span class="sig ${AC && AC.signals[k] ? (AC.signals[k].officer === 'aegis' ? 'a' : 's') : ''}" title="${esc(v.detail || '')}">${esc(AC && AC.signals[k] ? AC.signals[k].why : k)}${v.n > 1 ? ' ×' + v.n : ''}</span>`).join(''); }
+async function loadAnticheat() {
+    const qs = new URLSearchParams({ q: $('ac-q').value.trim(), status: $('ac-st').value, officer: $('ac-of').value });
+    const [d, live, snaps, bans] = await Promise.all([api('/api/admin/anticheat?' + qs), api('/api/admin/anticheat/live').catch(() => null), api('/api/admin/anticheat/snapshots').catch(() => []), api('/api/admin/anticheat/bans')]);
+    AC = d;
+    const cnt = o => { const m = {}; for (const r of d.day.filter(x => x.officer === o)) m[r.action] = r.n; return m; };
+    $('ac-officers').innerHTML = ['aegis', 'sentinel'].map(o => { const c = cnt(o), O = AC_O[o]; return `<div class="card ac-officer">${ico(O.ico)}<div><h3>${O.name}</h3><div class="small muted">${O.role}</div>
+        <div class="small" style="margin-top:6px">${O.does}</div>
+        <div class="ac-counts"><span class="pill">${num(c.warn || 0)} warnings</span><span class="pill gold">${num(c.kick || 0)} kicks</span><span class="pill red">${num((c.ban || 0) + (c.wipe || 0))} bans</span>${c.wipe ? `<span class="pill red">${num(c.wipe)} wipes</span>` : ''}<span class="pill">${num(c.observe || 0)} logged</span><span class="small muted">last 24 h</span></div>
+        <div class="small muted" style="margin-top:6px">${o === 'aegis' ? (d.ai.configured ? `AI snapshot checks: ${esc(d.ai.model)} · ${d.ai.usedThisHour}/${d.cfg.aiPerHour} this hour` : 'AI snapshot checks are off – set ANTHROPIC_API_KEY to turn them on (snapshots are still kept for review).') : `Address checks: ${esc(d.ipProvider)}`}</div></div></div>`; }).join('');
+    const c = d.cfg;
+    $('ac-cfg').innerHTML = `
+      <label>Mode<select class="in" id="acc-mode"><option value="enforce"${c.mode === 'enforce' ? ' selected' : ''}>Enforce – warn, kick and ban automatically</option><option value="observe"${c.mode === 'observe' ? ' selected' : ''}>Observe – only log cases</option></select></label>
+      <label>Staff<select class="in" id="acc-staff"><option value="1"${c.exemptStaff ? ' selected' : ''}>Never punish staff (log only)</option><option value="0"${!c.exemptStaff ? ' selected' : ''}>Treat staff like everyone</option></select></label>
+      <label>Warn at score<input class="in" id="acc-warn" type="number" value="${c.warn}"></label>
+      <label>Kick at score<input class="in" id="acc-kick" type="number" value="${c.kick}"></label>
+      <label>Ban at score <span class="small">(proxies 20% sooner)</span><input class="in" id="acc-ban" type="number" value="${c.ban}"></label>
+      <label>Wipe accounts after this many earlier bans<input class="in" id="acc-wipe" type="number" value="${c.wipeAfterBans}"></label>
+      <label>AI snapshot checks<select class="in" id="acc-ai"><option value="1"${c.ai ? ' selected' : ''}>On${d.ai.configured ? '' : ' (needs ANTHROPIC_API_KEY)'}</option><option value="0"${!c.ai ? ' selected' : ''}>Off</option></select></label>
+      <label>AI checks per hour (cost cap)<input class="in" id="acc-aih" type="number" value="${c.aiPerHour}"></label>
+      <div class="full small muted">Bans escalate: 24 hours → 7 days → permanent. Scores cool down by half every ~12 minutes. Theme and quality-of-life scripts are allowed; only signals tied to cheating raise scores.</div>
+      <div class="full"><button class="btn p" data-perm="settings" onclick="acSaveCfg()">Save settings</button> <button class="btn" data-perm="settings" onclick="acResetCfg()">Defaults</button></div>`;
+    if (live) {
+        $('ac-live-note').textContent = `${regionName() || 'this server'} · ${live.stats.checks} checks · ${live.stats.snaps} snapshots · ${live.stats.ai} AI checks since restart`;
+        $('ac-live').innerHTML = live.players.length ? live.players.map(p => `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.room)}${p.user ? '' : ' · guest'}</div></td>
+          <td class="num">${p.aegis}</td><td class="num">${p.sentinel}</td><td>${p.risk ? `<span class="pill ${p.risk > 1 ? 'red' : 'gold'}" title="${esc(p.riskWhy)}">${p.risk > 1 ? 'high risk' : 'watched'}</span>` : '<span class="small muted">normal</span>'} <span class="small muted">${esc((p.country || '').toUpperCase())}</span></td>
+          <td>${p.signals.map(s => `<span class="sig" title="${esc(s.detail || '')}">${esc(AC.signals[s.k] ? AC.signals[s.k].why : s.k)}</span>`).join('') || '<span class="small muted">–</span>'}</td>
+          <td><button class="btn sm" data-perm="players.mod" onclick="acScan(${p.cid})" title="Ask for an integrity report and a snapshot now">Check now</button></td></tr>`).join('') : '<tr><td colspan="6" class="empty">Nobody is playing in this region.</td></tr>';
+    }
+    $('ac-snap-note').textContent = snaps.length ? `(${regionName() || 'this server'}, kept in memory)` : '';
+    $('ac-snaps').innerHTML = snaps.length ? snaps.map(s => `<div class="ac-snap"><img src="${s.img}" alt="" onclick="acZoom(this.src)"><div><b>${esc(s.name)}</b> · ${esc(s.tank || '')} · ${ago(s.at)}<br>${!s.verdict ? '<span class="muted">not AI-checked</span>' : s.verdict.error ? `<span class="muted">AI error: ${esc(s.verdict.error)}</span>` : s.verdict.cheat ? `<span class="v-bad">Cheat suspected (${Math.round(s.verdict.confidence * 100)}%)</span> ${esc((s.verdict.findings || []).join('; '))}` : `<span class="v-ok">Clean (${Math.round((1 - s.verdict.confidence) * 100)}%)</span>`}${s.overlays ? ` · <span class="v-bad">${s.overlays} overlay(s)</span>` : ''}</div></div>`).join('') : '<div class="empty">No snapshots yet – Aegis takes them every 10–15 minutes per player (2–4 minutes for watched players).</div>';
+    $('ac-cases').innerHTML = d.cases.length ? d.cases.map(k => { const top = Object.entries(k.signals)[0]; return `<tr class="click" onclick="acOpenCase(${k.id})"><td><b>#${k.id}</b></td><td class="small">${ago(k.at)}<div class="muted">${esc(k.region || '')}</div></td>
+        <td>${ico(AC_O[k.officer] ? AC_O[k.officer].ico : 'shield')} ${esc(AC_O[k.officer] ? AC_O[k.officer].name : k.officer)}</td><td><b>${esc(k.username || '?')}</b><div class="small muted">${esc(k.user_id || 'guest')}</div></td>
+        <td>${sigChips(k.signals, 2)}</td><td class="num">${k.score}</td><td><span class="pill ${ACT_PILL[k.action] || ''}">${esc(k.action)}</span>${k.until ? `<div class="small muted">until ${date(k.until)}</div>` : k.action === 'ban' || k.action === 'wipe' ? '<div class="small muted">permanent</div>' : ''}</td>
+        <td><span class="small">${esc(k.status)}</span>${k.hasBackup ? ' <span class="pill" title="A wipe backup can be restored">backup</span>' : ''}</td></tr>`; }).join('') : '<tr><td colspan="8" class="empty">No cases yet.</td></tr>';
+    $('ac-bans').innerHTML = bans.length ? bans.map(b => `<tr><td><b>${esc(b.user_id || 'guest')}</b><div class="small muted">${esc(b.ip_hash || '')}${b.device ? ' · device ' + esc(b.device.slice(0, 8)) : ''}</div></td><td>${esc(b.reason || '')}${b.case_id ? ` <a href="#" onclick="acOpenCase(${b.case_id});return false">#${b.case_id}</a>` : ''}</td>
+        <td>${esc(AC_O[b.officer] ? AC_O[b.officer].name : b.officer || '')}</td><td class="small">${b.until ? date(b.until) : 'permanent'}</td><td style="text-align:right"><button class="btn sm" data-perm="players.mod" onclick="acLift(${b.id})">Lift</button></td></tr>`).join('') : '<tr><td colspan="5" class="empty">No active anticheat bans.</td></tr>';
+}
+async function acSaveCfg() {
+    const v = id => $(id).value;
+    await api('/api/admin/anticheat/config', 'POST', { mode: v('acc-mode'), exemptStaff: v('acc-staff') === '1', warn: +v('acc-warn'), kick: +v('acc-kick'), ban: +v('acc-ban'), wipeAfterBans: +v('acc-wipe'), ai: v('acc-ai') === '1', aiPerHour: +v('acc-aih') });
+    toast('Anticheat settings saved – every region picks them up within a minute.', 'good'); loadAnticheat();
+}
+async function acResetCfg() { if (!await ask({ title: 'Back to the default anticheat settings?', ok: 'Reset' })) return; await api('/api/admin/anticheat/config', 'POST', AC.defaults); toast('Defaults restored.', 'good'); loadAnticheat(); }
+async function acScan(cid) { await api('/api/admin/anticheat/scan/' + cid, 'POST', {}); toast('Aegis is checking that player – refresh in a few seconds.', 'good'); }
+async function acLift(id) { if (!await ask({ title: 'Lift this ban?', ok: 'Lift ban' })) return; await api(`/api/admin/anticheat/bans/${id}/lift`, 'POST', {}); toast('Ban lifted.', 'good'); loadAnticheat(); }
+function acZoom(src) { openDrawer('Snapshot', `<img src="${src}" alt="" style="width:100%;border-radius:8px">`); }
+async function acOpenCase(id) {
+    const k = await api('/api/admin/anticheat/case/' + id), e = k.evidence || {}, O = AC_O[k.officer] || AC_O.aegis, f = (l, v) => `<div><small>${l}</small><b>${v}</b></div>`;
+    const sigs = Object.entries(k.signals || {}).map(([s, v]) => `<tr><td>${esc(AC && AC.signals[s] ? AC.signals[s].why : s)}</td><td class="num">${v.n}</td><td class="num">${v.pts}</td><td class="small muted">${esc(v.detail || '')}</td></tr>`).join('');
+    const rep = e.report ? `<div class="small" style="line-height:1.6">Zoom ${e.report.fov != null ? (+e.report.fov).toFixed(3) : '?'} (base ${e.report.base != null ? (+e.report.base).toFixed(3) : '?'}) on a ${e.report.cw}×${e.report.ch} canvas${e.report.natives && e.report.natives.length ? `<br>Hooked: ${esc(e.report.natives.join(', '))}` : ''}${e.report.globals && e.report.globals.length ? `<br>Replaced game code: ${esc(e.report.globals.join(', '))}` : ''}${e.report.overlays && e.report.overlays.length ? `<br>Overlays: ${esc(e.report.overlays.map(o => o.tag + (o.id ? '#' + o.id : '') + ' ' + o.w + '×' + o.h).join(', '))}` : ''}${e.report.ext && e.report.ext.length ? `<br>External scripts: ${esc(e.report.ext.join(', '))}` : ''}${e.report.untrusted ? `<br>Scripted input events: ${e.report.untrusted}` : ''}</div>` : '<div class="small muted">No integrity report on file.</div>';
+    openDrawer(`<div class="who">${ico(O.ico, 'lg')}<div><b>Case #${k.id} · ${O.name}</b><small>${esc(k.username || '')} · ${esc(k.user_id || 'guest')}</small></div></div>`, `
+      <div class="facts">${f('Action', esc(k.action))}${f('Status', esc(k.status))}${f('Score', k.score)}${f('When', date(k.at))}${f('Region', esc(k.region || ''))}${f('Until', k.until ? date(k.until) : (k.action === 'ban' || k.action === 'wipe') ? 'permanent' : '–')}${f('Connection', k.risk ? (k.risk > 1 ? 'high risk' : 'watched') + (e.riskWhy ? ' – ' + esc(e.riskWhy) : '') : 'normal')}${f('IP · device', esc(k.ip_hash || '') + (k.device ? ' · ' + esc(k.device.slice(0, 8)) : ''))}</div>
+      <div class="dr-sec"><h3>Signals</h3><div class="tbl-wrap"><table><thead><tr><th>Signal</th><th class="num">Times</th><th class="num">Points</th><th>Detail</th></tr></thead><tbody>${sigs || '<tr><td colspan="4" class="empty">–</td></tr>'}</tbody></table></div></div>
+      <div class="dr-sec"><h3>Client report</h3>${rep}</div>
+      ${e.snapshot ? `<div class="dr-sec"><h3>Snapshot</h3><img src="${e.snapshot}" alt="" style="width:100%;border-radius:8px">${e.ai ? `<div class="small" style="margin-top:6px">${e.ai.error ? 'AI error: ' + esc(e.ai.error) : `AI: ${e.ai.cheat ? 'cheat suspected' : 'clean'} (${Math.round((e.ai.confidence || 0) * 100)}% confident) ${esc((e.ai.findings || []).join('; '))}`}</div>` : ''}</div>` : ''}
+      <div class="dr-sec"><h3>Actions</h3><div class="row" style="gap:8px;flex-wrap:wrap">
+        ${k.status !== 'pardoned' ? `<button class="btn" data-perm="players.mod" onclick="acPardon(${k.id})">Pardon – lift its bans</button>` : '<span class="small muted">Pardoned.</span>'}
+        ${k.backup ? `<button class="btn" data-perm="accounts.edit" onclick="acRestoreCase(${k.id}, '${esc(k.backup.region || '')}')">Restore the wiped account</button>` : ''}
+        ${k.user_id ? `<button class="btn" data-perm="accounts.view" onclick="openAccount('${esc(k.user_id)}')">Open account</button>` : ''}</div></div>`);
+}
+async function acPardon(id) { if (!await ask({ title: `Pardon case #${id}?`, text: 'Its bans are lifted straight away in every region.', ok: 'Pardon' })) return; await api(`/api/admin/anticheat/case/${id}/pardon`, 'POST', {}); toast('Pardoned.', 'good'); closeDrawer(); loadAnticheat(); }
+async function acRestoreCase(id, region) { if (!await ask({ title: `Restore the account from case #${id}?`, text: 'Coins, colours, records, achievements and World Mode progress come back.', ok: 'Restore' })) return; await api(`/api/admin/anticheat/case/${id}/restore`, 'POST', {}, region || undefined); toast('Account restored.', 'good'); acOpenCase(id); }
 
 // ===================== icons =====================
 let icons = [];
