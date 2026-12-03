@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description" content="Survive in the vast arena of shapes, players and competition">
     <meta name="theme-color" content="#00b2e1">
+    <!-- phones: full-screen when added to the home screen, no phone-number links, no translucent tap flashes -->
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Ditanks">
+    <meta name="format-detection" content="telephone=no">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="icon" type="image/x-icon" href="/favicon.ico.png">
@@ -123,9 +129,22 @@
 
         @media (max-width: 760px) {
             body { overflow: auto; }
-            #menu-overlay { flex-direction: column; justify-content: flex-start; padding: 16px; }
-            #menu-box, #color-menu { width: min(100%, 380px); }
+            /* the account card sits above the menu (its height is measured into --acc-h) */
+            #menu-overlay { flex-direction: column; justify-content: flex-start; padding: 16px; padding-top: calc(var(--acc-h, 0px) + 18px); box-sizing: border-box; overflow-y: auto; }
+            #menu-box, #color-menu { width: min(100%, 380px); box-sizing: border-box; }
             #account-panel { max-width: calc(100vw - 20px); }
+        }
+        /* short screens (phones held sideways): the menu scrolls instead of being cut off, and gets more compact */
+        @media (max-height: 560px) {
+            #menu-overlay { overflow-y: auto; align-items: flex-start; padding: 10px 0; box-sizing: border-box; }   /* + margin:auto on the box = centred, never clipped */
+            #menu-box { padding: 14px 22px; margin: auto 0; }
+            #menu-box h1 { font-size: 28px; margin: 0 0 6px; }
+            #menu-box input, #menu-box select { margin: 5px auto; }
+            #menu-box .btn { margin: 5px auto; padding: 10px 0; }
+            .mdd { margin: 5px auto; }
+            .mdd .mdd-btn { padding: 7px 35px 7px 10px; }
+            .mdd .mdd-list { max-height: calc(100vh - 140px); overflow-y: auto; }
+            #color-menu { max-height: calc(100vh - 20px); overflow-y: auto; }
         }
 
         #menu-box {
@@ -188,6 +207,76 @@
         #ac-screen .acs-badge b { display: block; font-size: 17px; } #ac-screen .acs-badge small { color: #8ea2b0; }
         #ac-screen h2 { margin: 16px 0 6px; font-size: 20px; } #ac-screen .acs-why { color: #ffcf6b; margin: 0 0 8px; } #ac-screen .acs-note { color: #9fb1bf; font-size: 13px; margin: 6px 0; }
         #ac-screen .acs-ok { margin-top: 10px; padding: 8px 22px; border: 0; border-radius: 6px; background: #3b6fd8; color: #fff; font: bold 14px 'Ubuntu', sans-serif; cursor: pointer; }
+        /* ======================= TOUCH (phones and tablets – html.touch is set by client.js) ======================= */
+        html.touch, html.touch body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+        html.touch #gameCanvas { touch-action: none; }
+        html.touch button, html.touch .mdd-opt, html.touch .stat-bar, html.touch .upgrade-btn, html.touch .square-upgrade { touch-action: manipulation; }
+        html.touch #game-ui, html.touch #touch-ui, html.touch #death-screen { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+        html.touch input, html.touch select { font-size: 16px; }            /* iOS zooms in on smaller form fields */
+        html.touch .slot { width: 16px; height: 16px; }
+        #touch-ui { display: none; }
+        html.touch.t-ingame #touch-ui { display: block; }
+        #touch-ui .t-stick { display: none; position: fixed; z-index: 120; width: calc(var(--t-r, 60px) * 2); height: calc(var(--t-r, 60px) * 2); transform: translate(-50%, -50%);
+            border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); pointer-events: none; --t-r: clamp(44px, 15vmin, 70px); }
+        #touch-ui .t-knob { position: absolute; left: 50%; top: 50%; width: 44%; height: 44%; border-radius: 50%; background: rgba(255,255,255,.75); transform: translate(-50%,-50%); box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+        #touch-ui .t-stick.aim .t-ring { position: absolute; inset: 31%; border-radius: 50%; border: 2px dashed rgba(255,255,255,.45); }
+        #touch-ui .t-stick.aim.firing { border-color: rgba(255,120,120,.8); background: rgba(255,80,80,.14); }
+        #touch-ui .t-stick.aim.firing .t-knob { background: rgba(255,140,140,.9); }
+        #touch-ui .t-hint { position: fixed; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 60; font: bold 12px 'Ubuntu', sans-serif; color: rgba(255,255,255,.55); text-shadow: 0 1px 2px #000; pointer-events: none; }
+        #touch-ui .t-hint.left { left: calc(18px + env(safe-area-inset-left)); } #touch-ui .t-hint.right { right: calc(18px + env(safe-area-inset-right)); }
+        html.t-used #touch-ui .t-hint { display: none; }
+        #t-btns { position: fixed; z-index: 130; right: calc(12px + env(safe-area-inset-right)); bottom: calc(26% + env(safe-area-inset-bottom)); display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; pointer-events: none; }
+        #t-top { position: fixed; z-index: 130; left: calc(100px + env(safe-area-inset-left)); top: calc(8px + env(safe-area-inset-top)); display: flex; gap: 6px; pointer-events: none; }
+        .t-btn { pointer-events: auto; display: flex; align-items: center; gap: 6px; min-width: 48px; height: 46px; padding: 0 12px 0 8px; border-radius: 23px; border: 2px solid rgba(255,255,255,.35);
+            background: rgba(20,26,34,.62); color: #fff; font: bold 13px 'Ubuntu', sans-serif; box-shadow: 0 3px 10px rgba(0,0,0,.3); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); position: relative; }
+        .t-btn .t-ic img.gi { width: 26px; height: 26px; vertical-align: middle; }
+        .t-btn.small { height: 36px; border-radius: 18px; font-size: 12px; } .t-btn.small .t-ic img.gi { width: 20px; height: 20px; }
+        .t-btn.big { height: 58px; border-radius: 29px; padding: 0 18px 0 10px; font-size: 15px; background: rgba(29,111,165,.85); border-color: #9fd8ff; }
+        .t-btn.big .t-ic img.gi { width: 32px; height: 32px; }
+        .t-btn.on { background: rgba(0,178,225,.8); border-color: #bff0ff; }
+        .t-btn.held { background: rgba(255,255,255,.85); color: #111; }
+        .t-btn:active { transform: scale(.95); }
+        .t-badge { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; background: #ff3b30; color: #fff; font: bold 12px/20px 'Ubuntu', sans-serif; font-style: normal; text-align: center; animation: tPulse 1.6s infinite; }
+        @keyframes tPulse { 50% { transform: scale(1.15); } }
+        #t-rotate { display: none; position: fixed; inset: 0; z-index: 8000; background: rgba(8,12,18,.88); align-items: center; justify-content: center; }
+        .t-rot-card { width: min(320px, 86vw); text-align: center; color: #fff; font: 15px/1.4 'Ubuntu', sans-serif; }
+        .t-rot-card .t-rot-ic { font-size: 64px; animation: tRot 2.2s ease-in-out infinite; }
+        @keyframes tRot { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
+        .t-rot-card b { display: block; font-size: 20px; margin: 8px 0; } .t-rot-card p { color: #b6c4d0; margin: 0 0 16px; }
+        .t-rot-card button { padding: 10px 18px; border: 0; border-radius: 8px; background: #2c3a48; color: #fff; font: bold 14px 'Ubuntu', sans-serif; }
+        /* the regular HUD, rearranged around the thumbs */
+        html.touch #exit-btn, html.touch #ig-set-btn { top: calc(6px + env(safe-area-inset-top)); left: calc(6px + env(safe-area-inset-left)); width: 40px; height: 40px; }
+        html.touch #ig-set-btn { left: calc(52px + env(safe-area-inset-left)); }
+        html.touch #scoreboard { top: calc(6px + env(safe-area-inset-top)); right: calc(6px + env(safe-area-inset-right)); width: 230px; padding: 8px 10px; transform: scale(calc(var(--ui-scale) * .78)); }
+        html.touch #scoreboard .sb-entry:nth-child(n+4) { display: none; }          /* folded to the top 3 – tap to unfold */
+        html.touch #scoreboard.t-open .sb-entry:nth-child(n+4) { display: block; }
+        html.touch #sb-title { font-size: 15px; margin-bottom: 6px; }
+        html.touch #minimap { bottom: auto; top: calc(8px + env(safe-area-inset-top)); right: auto; left: 50%; transform: translateX(-50%) scale(calc(var(--ui-scale) * .62)); transform-origin: top center; opacity: .85; }
+        html.touch #lvl-info { bottom: calc(6px + env(safe-area-inset-bottom)); transform: translateX(-50%) scale(calc(var(--ui-scale) * .82)); }
+        html.touch #fps-display { bottom: auto; top: calc(50px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); font-size: 12px; }
+        html.touch #ping-display { display: none; }
+        html.touch #upgrades-panel { top: calc(50px + env(safe-area-inset-top)) !important; left: calc(8px + env(safe-area-inset-left)) !important; transform-origin: top left; zoom: .72; }
+        /* the build sheet (Stats button): bigger rows to tap, under the top-left buttons */
+        html.touch #stats-panel { bottom: auto; top: calc(52px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); transform: none; max-height: calc(100vh - 120px); overflow-y: auto;
+            background: rgba(10,14,20,.55); border-radius: 12px; padding: 6px 8px; z-index: 125; }
+        html.touch #stats-panel:not(.show-panel) { display: none; }
+        html.touch.t-stats-open #upgrades-panel { display: none !important; }   /* one sheet at a time on a small screen */
+        @media (max-height: 430px) { html.touch .stat-bar { padding: 4px 6px; margin: 3px 0; } }
+        html.touch .stat-bar { width: 250px; padding: 7px 6px; margin: 4px 0; }
+        html.touch .stat-name { font-size: 12px; }
+        html.touch #achievement-feed { top: auto; bottom: 70px; }
+        /* World Mode */
+        html.touch #world-chip { top: calc(50px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); transform: scale(.72); transform-origin: top left; }
+        html.touch #wc-phone-btn { right: calc(12px + env(safe-area-inset-right)); bottom: auto; top: calc(56px + env(safe-area-inset-top)); }
+        html.touch #world-prompt { font-size: 15px; }
+        html.touch #world-prompt .wp-btn { min-height: 40px; }
+        #wc-phone { transform: scale(var(--ph-k, 1)); transform-origin: bottom right; }
+        html.touch #wc-phone { right: calc(70px + env(safe-area-inset-right)); }
+        html.touch #wc-phone.open { bottom: calc(8px + env(safe-area-inset-bottom)); }
+        /* the death screen and the officer screens fit small screens */
+        @media (max-width: 520px), (max-height: 520px) {
+            .ds-box { width: min(400px, calc(100vw - 32px)); padding: 20px; box-sizing: border-box; }
+        }
         /* staff title on the account card */
         .staff-badge { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 1px; padding: 1px 8px 1px 4px; border-radius: 10px;
             font: bold 11px 'Ubuntu', sans-serif; letter-spacing: .4px; text-transform: uppercase; color: #fff; }
@@ -397,15 +486,25 @@
            IN-GAME UI (all scale-anchored)
         ============================================= */
         #game-ui { display: none; }
-        #exit-btn {
-            position: absolute; top: 10px; right: 10px;
+        #exit-btn, #ig-set-btn {
+            position: absolute; top: 10px; left: 10px;
             width: 44px; height: 44px;
             background: rgba(100,100,100,0.5); border-radius: 5px;
             cursor: pointer; display: none;
             align-items: center; justify-content: center; z-index: 100;
             transition: background 0.2s;
         }
-        #exit-btn:hover { background: rgba(100,100,100,0.8); }
+        #exit-btn:hover, #ig-set-btn:hover { background: rgba(100,100,100,0.8); }
+        #ig-set-btn { left: 60px; }
+        /* in-game settings: the menu's own Appearance & graphics panel, moved into this window while it's open */
+        #ig-settings { display: none; position: fixed; inset: 0; z-index: 400; background: rgba(0,0,0,.45); align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; }
+        #ig-settings .igs-box { position: relative; max-width: 100%; }
+        #ig-settings #color-menu { display: block !important; max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; max-width: 100%; }
+        #ig-settings .igs-title { margin: 0 0 4px; font: bold 22px 'Ubuntu', sans-serif; color: #333; }
+        #ig-settings .igs-x { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border: 0; border-radius: 6px; background: #555; color: #fff; font: bold 18px sans-serif; cursor: pointer; z-index: 1; }
+        #ig-settings .igs-x:hover { background: #777; }
+        #color-menu .igs-only { display: none; }
+        #ig-settings #color-menu .igs-only { display: block; }
 
         /* Upgrades panel — top-left in-game */
         #upgrades-panel {
@@ -921,14 +1020,23 @@
 <body>
 
 <!-- =============================================
-     EXIT BUTTON (in-game, top-right)
+     LEAVE + SETTINGS BUTTONS (in-game, top-left)
 ============================================= -->
-<div id="exit-btn" onclick="exitGame()">
+<div id="exit-btn" onclick="exitGame()" title="Leave game">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none"
          stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
         <line x1="18" y1="6" x2="6" y2="18"/>
         <line x1="6" y1="6" x2="18" y2="18"/>
     </svg>
+</div>
+<div id="ig-set-btn" onclick="igSettings(true)" title="Settings">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3.2"/>
+        <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/>
+    </svg>
+</div>
+<div id="ig-settings" onclick="if (event.target === this) igSettings(false)">
+    <div class="igs-box" role="dialog" aria-label="Settings"><button class="igs-x" type="button" onclick="igSettings(false)" aria-label="Close settings">✕</button><div id="igs-slot"></div></div>
 </div>
 
 <!-- =============================================
@@ -963,6 +1071,7 @@
 
     <!-- Colour customisation panel -->
     <div id="color-menu">
+        <div class="igs-only igs-title">Settings</div>
         <h3 style="margin-top:0; color:#333;">Appearance</h3>
         <div class="color-row">Background:   <input type="color" id="color-bg"       value="#cdcdcd"></div>
         <div class="color-row">Grid Alpha:   <input type="range" id="color-grid" min="0" max="0.3" step="0.01" value="0.06" style="width:60px"></div>
@@ -987,6 +1096,11 @@
         </div>
         <div id="gfx-desc" class="gfx-desc"></div>
         <label class="gfx-row"><input type="checkbox" id="gfx-fps"> Show FPS</label>
+        <h3 style="margin:14px 0 6px; color:#333;">Touch controls</h3>
+        <div id="touch-pick" class="gfx-pick" role="radiogroup" aria-label="Touch controls">
+            <button type="button" data-t="auto">Auto</button><button type="button" data-t="on">On</button><button type="button" data-t="off">Off</button>
+        </div>
+        <div class="gfx-desc">Auto turns the thumb sticks on for phones and tablets without a mouse.</div>
     </div>
 </div>
 
@@ -1248,7 +1362,7 @@
 <div id="world-task"><span>Working…</span><div class="wt-bar"><i></i></div></div>
 <div id="world-prompt"></div>
 <style>
-#world-chip{display:none;position:fixed;z-index:140;top:14px;left:20px;gap:8px;flex-wrap:wrap;max-width:min(440px,calc(100vw - 90px));pointer-events:none;font-family:'Ubuntu',sans-serif}
+#world-chip{display:none;position:fixed;z-index:140;top:64px;left:20px;gap:8px;flex-wrap:wrap;max-width:min(440px,calc(100vw - 90px));pointer-events:none;font-family:'Ubuntu',sans-serif}
 #world-chip .wc-row{display:flex;align-items:center;gap:9px;background:rgba(14,20,26,.74);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.13);border-radius:11px;padding:6px 12px 6px 10px;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.28)}
 #world-chip .wc-ico{font-size:18px}
 #world-chip small{display:block;font-size:9px;letter-spacing:.09em;color:#9fb4c1;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1370,6 +1484,7 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
 #wc-garage .wcg-b.eq{background:rgba(95,211,138,.18);border-color:rgba(95,211,138,.6);color:#c8f5d9}
 #wc-garage .wcg-b:disabled{cursor:default;opacity:.75}
 #wc-garage .wcg-b.buy:disabled{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#9aa9b2}
+@media (max-height:500px){#wc-garage{padding:6px}#wc-garage .wcg-box{max-height:calc(100vh - 12px);padding:10px 14px 14px}#wc-garage .wcg-note{font-size:12px;margin:6px 0 2px}#wc-garage .wcg-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}#wc-garage .wcg-card{padding:8px}#wc-garage .wcg-card img{width:44px;height:44px}#wc-tut{padding:6px}#wc-tut .wct-box{max-height:calc(100vh - 12px)}#wc-tut .wct-top{padding:10px 14px 6px}}
 #wc-tut{position:fixed;inset:0;z-index:175;display:flex;align-items:center;justify-content:center;background:rgba(4,8,14,.6);padding:16px;box-sizing:border-box;font-family:'Ubuntu',sans-serif}
 #wc-tut .wct-box{width:min(620px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:linear-gradient(180deg,#1a2731,#111a21);border:1px solid rgba(160,200,225,.3);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#e4edf2;overflow:hidden}
 #wc-tut .wct-top{display:flex;align-items:center;gap:12px;padding:16px 18px 10px}
@@ -1447,6 +1562,9 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
 
         function updateScale() {
             const vw = window.innerWidth;
+            // narrow screens stack the account card above the menu: leave room for it
+            const acc = document.getElementById('account-panel');
+            document.documentElement.style.setProperty('--acc-h', acc && acc.offsetParent ? Math.round(acc.getBoundingClientRect().height) + 'px' : '0px');
             const raw = vw / DESIGN_W;
             const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, raw));
             document.documentElement.style.setProperty('--ui-scale', scale.toFixed(4));
@@ -1455,7 +1573,7 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
             // no matter what the viewport width is, and also hide on
             // narrow viewports the same as before.
             const cl = document.getElementById('changelog-panel');
-            if (cl) cl.style.display = (isInGame() || vw < 800) ? 'none' : '';
+            if (cl) cl.style.display = (isInGame() || vw < 800 || window.innerHeight < 560 || document.documentElement.classList.contains('touch') && vw < 1100) ? 'none' : '';
 
             // Hide global leaderboard button when in match to prevent UI overlap
             const glbBtn = document.getElementById('global-leaderboard-btn');
@@ -1464,6 +1582,7 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
 
         updateScale();
         window.addEventListener('resize', updateScale);
+        setTimeout(updateScale, 1200); setTimeout(updateScale, 3500);      // the account card fills in after /api/me answers
 
         // client.js toggles #game-ui's display directly when the player
         // spawns/exits without going through this script, so watch it
@@ -1879,6 +1998,6 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
     }
 
 </script>
-    <script src="/mobile.js"></script>
+    <!-- touch controls are built into client.js now (mobile.js is no longer loaded) -->
 </body>
 </html>
