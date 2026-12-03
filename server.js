@@ -3,6 +3,16 @@
 // the game thread never touches the database (see the DATABASE section below for the main-thread side).
 const __wt = require('worker_threads');
 if (!__wt.isMainThread && __wt.workerData && __wt.workerData.role === 'db') { runDbWorker(__wt.workerData); return; }
+// ...and a third time (role 'vision') for the anticheat's picture analysis, so a snapshot never slows a game tick
+if (!__wt.isMainThread && __wt.workerData && __wt.workerData.role === 'vision') { runVisionWorker(); return; }
+function runVisionWorker() {
+    const { parentPort } = require('worker_threads');
+    const L = aegisVisionLib();
+    parentPort.on('message', m => {
+        let out; try { out = { id: m.id, res: L.analyze(m.job) }; } catch (e) { out = { id: m.id, err: String((e && e.message) || e).slice(0, 200) }; }
+        parentPort.postMessage(out);
+    });
+}
 function runDbWorker(cfg) {
     const { parentPort } = require('worker_threads');
     const Database = require('better-sqlite3');
@@ -1250,7 +1260,8 @@ app.delete('/api/admin/icons/:name', requirePerm('icons'), ah(async (req, res) =
 // ANTICHEAT – two automatic officers
 //   AEGIS    – client integrity: field of view, overlays, modified game code / hooked browser functions. Asks each
 //              client for an integrity report every few minutes and, now and then, a snapshot of the game canvas
-//              (only the game's own picture – never the screen) which an AI model checks for cheat overlays.
+//              (only the game's own picture – never the screen) which Aegis Vision, the AI built into this server,
+//              checks against the game state (zoom, tracers, ESP boxes, faked pictures) – no outside service.
 //              Theme and quality-of-life scripts (CSS, extra buttons, chat tools…) are allowed.
 //   SENTINEL – behaviour: proxies / VPNs (residential proxies get the strictest treatment), multiboxing (several games
 //              from one device, mirrored input, games driven from hidden tabs) and bots (scripted input, inhuman aim,
@@ -1261,17 +1272,16 @@ app.delete('/api/admin/icons/:name', requirePerm('icons'), ah(async (req, res) =
 // Staff (owner / developer / tester) are never punished – their cases are only logged.
 // Settings live in the hub's database (shared by every region); cases and bans too, so a ban covers every region.
 // =====================================================================================================================
-const AC_DEFAULT_CFG = { mode: 'enforce', ai: true, aiPerHour: 30, warn: 35, kick: 60, ban: 90, wipeAfterBans: 2, exemptStaff: true };
+const AC_DEFAULT_CFG = { mode: 'enforce', ai: true, aiPerHour: 600, warn: 35, kick: 60, ban: 90, wipeAfterBans: 2, exemptStaff: true };
 const AC = {
     cfg: { ...AC_DEFAULT_CFG },
     snaps: [],                                   // this region's latest snapshots (memory only – too big for backups)
-    snapSeq: 0, aiBusy: false, aiQueue: [], aiHour: { start: 0, n: 0 },
+    snapSeq: 0, aiHour: { start: 0, n: 0 },
     ipIntel: new Map(),                          // ip -> { risk, why, country, tz, at }
     bans: { user: new Map(), ip: new Map(), device: new Map() },   // active bans: key -> ban row
     stats: { checks: 0, snaps: 0, ai: 0, actions: 0 }
 };
-const AC_AI_KEY = process.env.ANTHROPIC_API_KEY || '';
-const AC_AI_MODEL = process.env.AC_AI_MODEL || 'claude-haiku-5-5';
+const AC_AI_MODEL = 'Aegis Vision 1.0';
 const AC_OFFICERS = {
     aegis: { name: 'Aegis', role: 'Client integrity officer' },
     sentinel: { name: 'Sentinel', role: 'Behaviour officer' }
@@ -1284,6 +1294,7 @@ const AC_SIGNALS = {
     client_hooks:        { o: 'aegis',    why: 'hooked browser functions', serious: false },
     overlay:             { o: 'aegis',    why: 'an overlay drawn over the game', serious: true },
     ai_overlay:          { o: 'aegis',    why: 'cheat overlays seen in a game snapshot', serious: true },
+    snapshot_forged:     { o: 'aegis',    why: 'a faked or blanked game snapshot', serious: true },
     no_integrity_reply:  { o: 'aegis',    why: 'blocking the client checks', serious: false },
     synthetic_input:     { o: 'sentinel', why: 'automated (scripted) input', serious: true },
     multibox_device:     { o: 'sentinel', why: 'several games played from one device at once', serious: false },
@@ -1299,7 +1310,7 @@ const acNow = () => Date.now();
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 async function acLoadConfig() {
-    try { const r = await DB.get("SELECT v FROM ac_config WHERE k='cfg'"); if (r) AC.cfg = { ...AC_DEFAULT_CFG, ...JSON.parse(r.v) }; } catch (e) { }
+    try { const r = await DB.get("SELECT v FROM ac_config WHERE k='cfg'"); if (r) { AC.cfg = { ...AC_DEFAULT_CFG, ...JSON.parse(r.v) }; if (AC.cfg.aiPerHour === 30) AC.cfg.aiPerHour = AC_DEFAULT_CFG.aiPerHour; } } catch (e) { }   // 30 was the old outside-AI cost cap
 }
 async function acLoadBans() {
     try {
@@ -1379,7 +1390,7 @@ async function acMaybeEnforce(client, officer) {
         const action = observe ? (staff ? 'exempt' : 'observe') : wipe ? 'wipe' : level;
         const until = !observe && level === 'ban' && dur ? acNow() + dur : 0;
         const snap = a.lastSnapId ? AC.snaps.find(s => s.id === a.lastSnapId) : null;
-        const evidence = { snapshot: snap ? snap.thumb : null, ai: snap && snap.verdict ? snap.verdict : null, report: a.lastReport, room: client.room ? client.room.id : (client.world ? 'WORLD' : null),
+        const evidence = { snapshot: snap ? (snap.img.length < 260000 ? snap.img : snap.thumb) : null, ai: snap && snap.ai ? snap.ai : null, report: a.lastReport, room: client.room ? client.room.id : (client.world ? 'WORLD' : null),
             region: REGION.name, risk: a.risk, riskWhy: a.riskWhy, tank: client.player && client.player.tankType };
         const signals = Object.fromEntries(top.slice(0, 8).map(([k, s]) => [k, { n: s.n, pts: Math.round(s.pts), detail: s.detail }]));
         const r = await DB.run(`INSERT INTO ac_cases (at, region, officer, user_id, username, ip_hash, device, score, risk, signals, action, until, status, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1571,6 +1582,413 @@ function acSampleAim(client, p, d) {
 }
 function acOnClose(client) { if (client.ac) client.ac.closed = true; }
 
+// ---- Aegis Vision: the anticheat's built-in AI (runs in its own worker thread) ---------------------------------------
+// It looks at a PNG of the game canvas together with what the server knew at that moment (where every shape and tank
+// around the player was) and the client's own numbers (canvas / window sizes, zoom, debug report), and explains what
+// it sees. No outside service: everything below is plain JavaScript.
+//   1. decode the picture, find the background colour (themes are fine) and every object drawn on it
+//   2. place the objects the server knows about on the picture and fit the zoom + offset that explains the most of
+//      them – a client that draws the arena smaller than allowed (an FOV hack) fits at another zoom
+//   3. look for what the game never draws: lines from the player to enemies (tracers), boxes / rings around objects
+//      (ESP), long free lines, a blank or repeated picture, a stretched canvas
+//   4. weigh it all into a verdict with a confidence, a written summary, details and findings with marks to draw
+function aegisVisionLib() {
+    const zlib = require('zlib'), crypto = require('crypto');
+    const VIEW_W = 1843.2;                                   // world units across the screen at zoom 1 (every screen size)
+
+    function decodePng(buf) {
+        if (buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG picture');
+        let pos = 8, w = 0, h = 0, bd = 0, ct = 0, il = 0; const idat = [];
+        while (pos + 8 <= buf.length) {
+            const len = buf.readUInt32BE(pos), type = buf.toString('ascii', pos + 4, pos + 8), d = buf.subarray(pos + 8, pos + 8 + len);
+            if (type === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); bd = d[8]; ct = d[9]; il = d[12]; }
+            else if (type === 'IDAT') idat.push(d);
+            else if (type === 'IEND') break;
+            pos += 12 + len;
+        }
+        if (!w || !h || w * h > 3e6) throw new Error('bad picture size');
+        if (bd !== 8 || il !== 0 || (ct !== 2 && ct !== 6)) throw new Error('unsupported PNG format');
+        const bpp = ct === 6 ? 4 : 3, stride = w * bpp;
+        const raw = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: (stride + 1) * h + 64 });
+        if (raw.length < (stride + 1) * h) throw new Error('truncated PNG');
+        const rgb = new Uint8Array(w * h * 3);
+        let prev = new Uint8Array(stride), cur = new Uint8Array(stride);
+        for (let y = 0; y < h; y++) {
+            const o = y * (stride + 1), f = raw[o];
+            for (let i = 0; i < stride; i++) {
+                const a = i >= bpp ? cur[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
+                let x = raw[o + 1 + i];
+                if (f === 1) x += a; else if (f === 2) x += b; else if (f === 3) x += (a + b) >> 1;
+                else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); x += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+                cur[i] = x & 255;
+            }
+            for (let x = 0, k = y * w * 3; x < w; x++, k += 3) { const s = x * bpp; rgb[k] = cur[s]; rgb[k + 1] = cur[s + 1]; rgb[k + 2] = cur[s + 2]; }
+            const t = prev; prev = cur; cur = t;
+        }
+        return { w, h, rgb };
+    }
+    const hex = (r, g, b) => '#' + [r, g, b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+    const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
+    const fmtK = n => n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+
+    function analyze(job) {
+        const t0 = Date.now();
+        const buf = Buffer.from(String(job.img || ''), 'base64');
+        const { w: W, h: H, rgb } = decodePng(buf);
+        const N = W * H, M = job.meta || {}, V = job.view || null, D = job.dbg || null;
+        const findings = [], details = [], marks = [];
+        const F = { fovDev: 0, tracers: 0, hollow: 0, lines: 0, selfLines: 0, blank: 0, replay: 0, aspect: 0, stretch: 0, odd: 0, nomatch: 0, debug: 0 };
+        const add = (sev, title, text) => findings.push({ sev, title, text });
+        const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
+
+        // ---------- dimensions ----------
+        details.push(['Picture', `${W}×${H} PNG, ${fmtK(buf.length)}`]);
+        if (M.cw && M.ch) {
+            details.push(['Canvas', `${M.cw}×${M.ch} pixels` + (M.cssW ? `, shown at ${Math.round(M.cssW)}×${Math.round(M.cssH)}` : '') + (M.iw ? ` in a ${M.iw}×${M.ih} window` : '') + (M.dpr ? ` @${r2(M.dpr)}×` : '')]);
+            const ia = H / W, ca = M.ch / M.cw;
+            if (Math.abs(ia / ca - 1) > 0.03) { F.aspect = 1; add('bad', 'Picture does not match the canvas', `The picture is ${W}×${H} (shape ${r2(ia)}) but the client says its canvas is ${M.cw}×${M.ch} (shape ${r2(ca)}). A real snapshot always has the canvas's shape – this one was made or edited by something else.`); }
+            if (M.cssW > 50 && M.cssH > 50) {
+                const sa = M.cssH / M.cssW;
+                if (Math.abs(ca / sa - 1) > 0.08) {
+                    F.stretch = Math.min(2, Math.abs(ca / sa - 1) * 4);
+                    const more = ca > sa ? `${Math.round((ca / sa - 1) * 100)}% more of the arena from top to bottom` : `the view squashed`;
+                    add('bad', 'Stretched canvas', `The game canvas draws ${M.cw}×${M.ch} but is shown at ${Math.round(M.cssW)}×${Math.round(M.cssH)}, so the player sees ${more}. The game always sizes its canvas to the window.`);
+                }
+            }
+            if (M.iw && M.cssW && Math.abs(M.cssW / M.iw - 1) > 0.15 && !job.world) add('info', 'Canvas narrower than the window', `The canvas covers ${Math.round(M.cssW)} of the ${M.iw} pixels of the window width.`);
+        }
+        if (job.scr && job.scr[0]) details.push(['Screen', `${job.scr[0]}×${job.scr[1]} @${r2(job.scr[2] || 1)}×`]);
+
+        // ---------- colours: background (the most common colour), foreground mask ----------
+        const hist = new Uint32Array(32768), sums = new Float64Array(32768 * 3);
+        for (let i = 0; i < N; i += 3) { const k = i * 3, key = (rgb[k] >> 3) << 10 | (rgb[k + 1] >> 3) << 5 | (rgb[k + 2] >> 3); hist[key]++; sums[key * 3] += rgb[k]; sums[key * 3 + 1] += rgb[k + 1]; sums[key * 3 + 2] += rgb[k + 2]; }
+        let bk = 0; for (let k = 1; k < 32768; k++) if (hist[k] > hist[bk]) bk = k;
+        const BR = sums[bk * 3] / hist[bk], BG = sums[bk * 3 + 1] / hist[bk], BB = sums[bk * 3 + 2] / hist[bk];
+        const bgShare = hist[bk] / Math.ceil(N / 3);
+        const bgHex = hex(BR, BG, BB), themed = !job.world && Math.hypot(BR - 205, BG - 205, BB - 205) > 12;
+        const d2 = i => { const k = i * 3, a = rgb[k] - BR, b = rgb[k + 1] - BG, c = rgb[k + 2] - BB; return a * a + b * b + c * c; };
+        const FG_T = 34 * 34;
+        const fg = new Uint8Array(N); let fgN = 0;
+        for (let i = 0; i < N; i++) if (d2(i) > FG_T) { fg[i] = 1; fgN++; }
+        // a strong background grid (the Appearance panel's Grid Alpha) draws full-length rows and columns: not objects
+        const gridRow = new Uint8Array(H), gridCol = new Uint8Array(W);
+        if (!job.world) {
+            const rc = new Uint32Array(H), cc = new Uint32Array(W);
+            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (fg[y * W + x]) { rc[y]++; cc[x]++; }
+            for (let y = 0; y < H; y++) if (rc[y] > W * 0.55) gridRow[y] = 1;
+            for (let x = 0; x < W; x++) if (cc[x] > H * 0.55) gridCol[x] = 1;
+            let nr = 0, nc = 0; for (const v of gridRow) nr += v; for (const v of gridCol) nc += v;
+            if (nr + nc) { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if ((gridRow[y] || gridCol[x]) && fg[i]) { fg[i] = 0; fgN--; } } }
+        }
+        details.push(['Colours', job.world ? `World Mode scene, most common colour ${bgHex}` : `background ${bgHex}${themed ? ' (custom theme – allowed)' : ' (default)'} · ${r1(fgN / N * 100)}% of the picture is drawn on`]);
+
+        if (job.prevHash && job.prevHash === hash) { F.replay = 1; add('bad', 'Same picture as last time', 'This snapshot is byte-for-byte identical to the previous one from this player. A live game never draws the exact same frame twice minutes apart – the snapshot is being replayed.'); }
+
+        // ---------- objects: connected areas of drawn pixels ----------
+        const lab = new Int32Array(N).fill(-1), stack = new Int32Array(N), blobs = [];
+        if (!job.world) for (let s = 0; s < N; s++) {
+            if (!fg[s] || lab[s] >= 0) continue;
+            const id = blobs.length; let sp = 0; stack[sp++] = s; lab[s] = id;
+            let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, x0 = W, x1 = 0, y0 = H, y1 = 0, cr = 0, cg = 0, cb = 0;
+            while (sp) {
+                const i = stack[--sp], x = i % W, y = (i - x) / W, k = i * 3;
+                n++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; cr += rgb[k]; cg += rgb[k + 1]; cb += rgb[k + 2];
+                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+                if (x > 0 && fg[i - 1] && lab[i - 1] < 0) { lab[i - 1] = id; stack[sp++] = i - 1; }
+                if (x < W - 1 && fg[i + 1] && lab[i + 1] < 0) { lab[i + 1] = id; stack[sp++] = i + 1; }
+                if (y > 0 && fg[i - W] && lab[i - W] < 0) { lab[i - W] = id; stack[sp++] = i - W; }
+                if (y < H - 1 && fg[i + W] && lab[i + W] < 0) { lab[i + W] = id; stack[sp++] = i + W; }
+            }
+            const cx = sx / n, cy = sy / n, vxx = sxx / n - cx * cx, vyy = syy / n - cy * cy, vxy = sxy / n - cx * cy;
+            const tr = vxx + vyy, det = vxx * vyy - vxy * vxy, disc = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+            const l1 = tr / 2 + disc, l2 = Math.max(0, tr / 2 - disc);
+            blobs.push({ id, n, cx, cy, x0, x1, y0, y1, bw: x1 - x0 + 1, bh: y1 - y0 + 1, rad: Math.sqrt(n / Math.PI), col: [cr / n, cg / n, cb / n],
+                len: Math.sqrt(12 * l1), wid: Math.sqrt(12 * l2), ang: Math.atan2(2 * vxy, vxx - vyy) / 2, used: false });
+        }
+        const big = blobs.filter(b => b.n >= 4 && b.n < N * 0.25);
+
+        // ---------- blank picture ----------
+        const fgShare = fgN / N;
+        let inView = 0;
+        if (V && !job.world) for (const e of V.ents) if (e[0] === 's' || e[0] === 't') inView++;
+        if (!job.world && fgShare < 0.0015 && inView >= 4) { F.blank = 1; add('bad', 'Empty picture', `Nothing is drawn on the picture, but the server had ${inView} objects around this player. The canvas was blanked or the snapshot was faked.`); }
+        if (job.world && bgShare > 0.985) { F.blank = 1; add('bad', 'Empty picture', 'The World Mode picture is a single colour – the canvas was blanked or the snapshot was faked.'); }
+
+        // ---------- place what the server knows on the picture and fit the zoom ----------
+        let fit = null;
+        if (V && !job.world && !F.blank) {
+            const ppw = W / (VIEW_W * (V.mul || 1));                       // picture pixels per world unit at the allowed zoom
+            const C = [W / 2, H / 2];
+            const sent = e => !V.vd || (Math.abs(e[1]) < V.vd * 0.97 && Math.abs(e[2]) < (e[0] === 't' ? V.vdy : V.vd) * 0.97);   // what the client was sent
+            const preds = V.ents.filter(e => (e[0] === 's' || e[0] === 't') && sent(e)).map(e => ({ k: e[0], dx: e[1], dy: e[2], r: e[3], enemy: !!e[4] }))
+                .sort((a, b) => (a.dx * a.dx + a.dy * a.dy) - (b.dx * b.dx + b.dy * b.dy)).slice(0, 90);
+            const cand = big.filter(b => b.n >= 5).sort((a, b) => b.n - a.n).slice(0, 350);
+            const OMAX = Math.max(12, Math.round(W * 0.06)), BIN = 4, NB = Math.ceil(2 * OMAX / BIN) + 1;
+            const votes = new Uint16Array(NB * NB), last = new Int32Array(NB * NB);
+            const ks = []; for (let k = 0.4; k <= 1.65; k *= 1.02) ks.push(k); ks.push(1);
+            const tally = [];
+            for (const k of ks) {
+                votes.fill(0); last.fill(-1);
+                let best = 0, bi = 0;
+                for (let i = 0; i < preds.length; i++) {
+                    const p = preds[i], px = C[0] + p.dx * ppw * k, py = C[1] + p.dy * ppw * k, rp = p.r * ppw * k;
+                    if (px < -OMAX || py < -OMAX || px > W + OMAX || py > H + OMAX) continue;
+                    for (const b of cand) {
+                        const ox = b.cx - px; if (ox > OMAX || ox < -OMAX) continue;
+                        const oy = b.cy - py; if (oy > OMAX || oy < -OMAX) continue;
+                        if (b.rad < rp * 0.3 - 1 || b.rad > rp * 2.4 + 3) continue;
+                        const idx = Math.round((oy + OMAX) / BIN) * NB + Math.round((ox + OMAX) / BIN);
+                        if (last[idx] === i) continue; last[idx] = i;
+                        if (++votes[idx] > best) { best = votes[idx]; bi = idx; }
+                    }
+                }
+                tally.push({ k, votes: best, ox: (bi % NB) * BIN - OMAX, oy: Math.floor(bi / NB) * BIN - OMAX });
+            }
+            // refine the best few: how many objects really sit where they should
+            const refine = t => {
+                let m = 0, total = 0; const hit = [];
+                for (const p of preds) {
+                    const px = C[0] + p.dx * ppw * t.k + t.ox, py = C[1] + p.dy * ppw * t.k + t.oy, rp = p.r * ppw * t.k;
+                    const inside = px > rp && py > rp && px < W - rp && py < H - rp;
+                    const tol = Math.max(3.5, rp * 0.5); let bb = null, bd = tol * tol;
+                    for (const b of cand) { const dx = b.cx - px, dy = b.cy - py, dd = dx * dx + dy * dy; if (dd < bd && b.rad > rp * 0.3 - 1 && b.rad < rp * 2.4 + 3) { bd = dd; bb = b; } }
+                    if (bb) { m++; total++; hit.push([p, bb, px, py, rp]); } else if (inside) { total++; hit.push([p, null, px, py, rp]); }
+                }
+                return { ...t, matched: m, total, hit };
+            };
+            tally.sort((a, b) => b.votes - a.votes || Math.abs(a.k - 1) - Math.abs(b.k - 1));
+            const tops = tally.slice(0, 4).map(refine);
+            const at1 = refine(tally.filter(t => t.k === 1).sort((a, b) => b.votes - a.votes)[0]);
+            tops.sort((a, b) => b.matched - a.matched || Math.abs(a.k - 1) - Math.abs(b.k - 1));
+            let best = tops[0];
+            // the normal zoom wins unless another zoom explains clearly more of the picture
+            if (!(best.matched >= 6 && Math.abs(best.k - 1) > 0.08 && best.matched >= at1.matched * 1.5 + 2)) best = at1.matched >= best.matched * 0.8 ? at1 : best;
+            fit = best; fit.ppw = ppw * fit.k; fit.C = [C[0] + fit.ox, C[1] + fit.oy];
+            const zoom = 1 / fit.k;
+            const support = fit.matched >= 5 && fit.matched >= fit.total * 0.35;
+            details.push(['Objects', `${preds.length} shapes and tanks near the player on the server · ${fit.total} inside the picture · ${fit.matched} found where they belong`]);
+            details.push(['Measured zoom', support ? `${zoom.toFixed(2)}× the allowed view (fit on ${fit.matched} objects, offset ${fit.ox >= 0 ? '+' : ''}${fit.ox}, ${fit.oy >= 0 ? '+' : ''}${fit.oy} px)` : `not enough objects to measure (${fit.matched} matched)`]);
+            details.push(['Allowed view', `${Math.round(VIEW_W * (V.mul || 1))}×${Math.round(VIEW_W * (V.mul || 1) * H / W)} world units` + (V.mul && V.mul !== 1 ? ` (tank FOV ×${r2(V.mul)})` : '')]);
+            if (support && Math.abs(fit.k - 1) > 0.08) {
+                F.fovDev = Math.abs(zoom - 1);
+                add('bad', zoom > 1 ? 'Zoomed out beyond the allowed view' : 'Zoomed in closer than normal',
+                    `${fit.matched} objects line up only if the arena is drawn at ${r2(fit.k)}× the normal size: the player sees ${zoom > 1 ? Math.round((zoom - 1) * 100) + '% further than' : 'less than'} a ${job.tank || 'tank'} may. At the normal zoom only ${at1.matched} objects line up.`);
+                marks.push({ t: 'bad', type: 'rect', x: fit.C[0] - W * fit.k / 2, y: fit.C[1] - H * fit.k / 2, w: W * fit.k, h: H * fit.k, label: 'allowed view' });
+            } else if (support) add('ok', 'Normal zoom', `${fit.matched} of the ${fit.total} objects in the picture sit exactly where the server has them at the allowed zoom.`);
+            if (!support && fit.total >= 8 && cand.length >= 8) { F.nomatch = 1; add('warn', 'Picture does not match the game', `The server had ${fit.total} objects in this player's view but only ${fit.matched} could be found in the picture. It may be old, edited, or drawn by a different program.`); }
+            for (const [p, b, px, py, rp] of fit.hit) {
+                if (b) { b.used = true; marks.push({ t: 'ok', type: 'circle', x: b.cx, y: b.cy, r: Math.max(3, rp) }); }
+                else marks.push({ t: 'miss', type: 'circle', x: px, y: py, r: Math.max(3, rp) });
+            }
+            const missing = fit.hit.filter(h => !h[1]).length;
+            if (support && missing > Math.max(4, fit.total * 0.3)) add('info', 'Objects not drawn', `${missing} objects the server sent are not in the picture (hidden by a mod, or covered by something).`);
+
+            // ---------- everything the server knows explains a part of the picture ----------
+            const all = V.ents.map(e => ({ k: e[0], x: fit.C[0] + e[1] * fit.ppw, y: fit.C[1] + e[2] * fit.ppw, r: Math.max(2, e[3] * fit.ppw), enemy: !!e[4], ff: !!e[5] }));
+            const self = { x: fit.C[0] + (V.sdx || 0) * fit.ppw, y: fit.C[1] + (V.sdy || 0) * fit.ppw, r: Math.max(3, (V.selfR || 20) * fit.ppw) };
+            const explained = b => {
+                if (Math.hypot(b.cx - self.x, b.cy - self.y) < self.r * 3.2 + 10) return true;
+                if (b.cy > self.y && b.cy < self.y + self.r * 4 + 30 && Math.abs(b.cx - self.x) < W * 0.25) return true;   // text under your own tank
+                for (const e of all) {
+                    const dx = b.cx - e.x, dy = b.cy - e.y, rr = e.r * (e.k === 't' ? 3.2 : 1.8) + 6;
+                    if (dx * dx + dy * dy < rr * rr) return true;
+                }
+                return false;
+            };
+            // round, filled blobs are bullets and effects that moved since the server's look (cheats draw lines, boxes and text)
+            const compact = b => b.n / (b.bw * b.bh) > 0.55 && Math.max(b.bw, b.bh) / Math.min(b.bw, b.bh) < 1.6;
+            const odd = big.filter(b => !b.used && b.n >= 25 && !compact(b) && !explained(b));
+            let oddArea = 0; for (const b of odd) oddArea += b.n;
+
+            // ---------- thin strokes: what lines, outlines and text are made of ----------
+            // a thin stroke is a ridge: different from the pixels 3 px away on both sides, which match each other
+            // (works on any background, also inside a tinted area; filled shapes and their outlines are not ridges)
+            const cd = (i, j) => { const a = rgb[i * 3] - rgb[j * 3], b = rgb[i * 3 + 1] - rgb[j * 3 + 1], c = rgb[i * 3 + 2] - rgb[j * 3 + 2]; return a * a + b * b + c * c; };
+            const RT = 24 * 24, RS = 18 * 18, thin = new Uint8Array(N);
+            const dirs = [[3, 0], [0, 3], [2, 2], [2, -2]];
+            for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {
+                const i = y * W + x;
+                for (const [ox, oy] of dirs) {
+                    const l = i - oy * W - ox, r = i + oy * W + ox;
+                    if (cd(i, l) > RT && cd(i, r) > RT && cd(l, r) < RS) { thin[i] = 1; break; }
+                }
+                if (gridRow[y] || gridCol[x] || gridRow[y - 1] || gridRow[y + 1] || gridCol[x - 1] || gridCol[x + 1]) thin[i] = 0;
+            }
+            {   // fainter grids show up as long thin rows / columns only
+                const rt = new Uint32Array(H), ct = new Uint32Array(W);
+                for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (thin[y * W + x]) { rt[y]++; ct[x]++; }
+                const gr = new Uint8Array(H), gc = new Uint8Array(W);
+                for (let y = 0; y < H; y++) if (rt[y] > W * 0.35) gr[y] = 1;
+                for (let x = 0; x < W; x++) if (ct[x] > H * 0.35) gc[x] = 1;
+                for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (gr[y] || gc[x] || (y > 0 && gr[y - 1]) || gr[y + 1] || (x > 0 && gc[x - 1]) || gc[x + 1]) thin[y * W + x] = 0;
+            }
+            const isThin = (x, y) => { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && thin[y * W + x] === 1; };
+            // the server's tanks moved a little since its look: snap each to the tank-sized object nearest to it
+            const tanks = all.filter(e => e.k === 't').map(e => {
+                let bb = null, bd = Math.pow(Math.max(40, e.r * 3), 2);
+                for (const b of big) { if (b.rad < e.r * 0.5 || b.rad > e.r * 3) continue; const dx = b.cx - e.x, dy = b.cy - e.y, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; bb = b; } }
+                return bb ? { ...e, x: bb.cx, y: bb.cy, blob: bb } : e;
+            });
+            const nearTank = (x, y, pad) => tanks.find(t => Math.hypot(t.x - x, t.y - y) < t.r * 2 + (pad || 30));
+
+            // lines that start at the player: count thin pixels by direction from the player's tank (a Hough vote)
+            const NBA = 720, cnt = new Uint16Array(NBA), tmn = new Float32Array(NBA).fill(1e9), tmx = new Float32Array(NBA);
+            const tS = self.r * 2.4 + 6;
+            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+                if (!thin[y * W + x]) continue;
+                const dx = x - self.x, dy = y - self.y, t = Math.hypot(dx, dy); if (t < tS) continue;
+                const k = Math.floor((Math.atan2(dy, dx) + Math.PI) / (2 * Math.PI) * NBA) % NBA;
+                cnt[k]++; if (t < tmn[k]) tmn[k] = t; if (t > tmx[k]) tmx[k] = t;
+            }
+            // candidate directions, then walk each one out from the tank: a drawn line is one continuous stroke
+            // (a row of bullets is dots with gaps, a box edge does not start at the tank)
+            const cands = [];
+            for (let k = 0; k < NBA; k++) { const c = cnt[(k + NBA - 1) % NBA] + cnt[k] + cnt[(k + 1) % NBA]; if (c >= 30 && tmn[k] <= tS + 25) cands.push({ k, c }); }
+            cands.sort((p, q) => q.c - p.c);
+            const isFg = (x, y) => { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && fg[y * W + x] === 1; };
+            const walk = ang => {
+                const ux = Math.cos(ang), uy = Math.sin(ang); let a0 = -1, last = -1, hits = 0, over = 0, overRun = 0, open = 0;
+                for (let t = tS; t < W + H; t += 1) {
+                    const x = self.x + ux * t, y = self.y + uy * t; if (x < 3 || y < 3 || x > W - 4 || y > H - 4) break;
+                    let hit = false; for (const o of [0, -1, 1, -2, 2]) if (isThin(x - uy * o, y + ux * o)) { hit = true; break; }
+                    if (hit) { if (a0 < 0) { if (t > tS + 25) break; a0 = t; } last = t; hits++; overRun = 0; if (!isFg(x - uy * 4, y + ux * 4) && !isFg(x + uy * 4, y - ux * 4)) open++; }
+                    else if (a0 >= 0 && fg[Math.round(y) * W + Math.round(x)] && overRun < 40) { over++; overRun++; last = t; }   // crossing an object
+                    else if (a0 >= 0 && t - last > 6) break;
+                }
+                return a0 < 0 ? null : { a0, a1: last, hits, cov: hits / Math.max(1, last - a0 + 1 - over), all: hits / Math.max(1, last - a0 + 1), open: open / Math.max(1, hits), ux, uy };
+            };
+            const keep = [];
+            for (const c of cands.slice(0, 60)) {
+                if (keep.some(q => Math.min(Math.abs(q.k - c.k), NBA - Math.abs(q.k - c.k)) <= 6)) continue;
+                let best = null;
+                for (let d = -1.5; d <= 1.5; d += 0.15) { const w = walk((c.k + 0.5 + d) / NBA * 2 * Math.PI - Math.PI); if (w && w.cov >= 0.6 && (!best || w.hits > best.hits)) best = w; }
+                if (best && best.a1 - best.a0 >= 50 && best.cov >= 0.6 && best.all >= 0.45 && best.hits >= 35 && best.open >= 0.5) keep.push({ k: c.k, ...best });   // through open arena, not along a stream of bullets
+            }
+            let toEnemy = 0, toThing = 0;
+            for (const r of keep.slice(0, 24)) {
+                const ex = self.x + r.ux * r.a1, ey = self.y + r.uy * r.a1;
+                const tk = nearTank(ex, ey, 40), en = tk && tk.enemy;
+                if (en) toEnemy++; else toThing++;
+                marks.push({ t: 'bad', type: 'line', x1: self.x + r.ux * r.a0, y1: self.y + r.uy * r.a0, x2: ex, y2: ey, label: en ? 'tracer' : 'line' });
+            }
+            F.tracers = keep.length ? Math.min(4, toEnemy + toThing * 0.6) : 0;
+            if (keep.length) add('bad', toEnemy ? 'Lines from the player to enemies' : 'Lines drawn out of the player',
+                `${keep.length} thin straight line${keep.length > 1 ? 's start' : ' starts'} at this player's tank` + (toEnemy ? ` – ${toEnemy} end${toEnemy > 1 ? '' : 's'} on an enemy tank` : '') + (toThing ? `${toEnemy ? ', ' : ' – '}${toThing} lead${toThing > 1 ? '' : 's'} elsewhere (aim or prediction lines)` : '') + `. The game never draws lines from a tank; cheats call these "tracers".`);
+
+            // outlined boxes: two matching vertical strokes joined by a horizontal one (ESP boxes)
+            const hr = [], vr = [];
+            for (let y = 0; y < H; y++) { let x0 = -1, gap = 0; for (let x = 0; x <= W; x++) { const on = x < W && thin[y * W + x]; if (on) { if (x0 < 0) x0 = x; gap = 0; } else if (x0 >= 0 && ++gap > 2) { const x1 = x - gap; if (x1 - x0 >= 12) hr.push({ y, x0, x1 }); x0 = -1; gap = 0; } } }
+            for (let x = 0; x < W; x++) { let y0 = -1, gap = 0; for (let y = 0; y <= H; y++) { const on = y < H && thin[y * W + x]; if (on) { if (y0 < 0) y0 = y; gap = 0; } else if (y0 >= 0 && ++gap > 2) { const y1 = y - gap; if (y1 - y0 >= 12) vr.push({ x, y0, y1 }); y0 = -1; gap = 0; } } }
+            const boxes = [], minBox = Math.max(14, self.r * 1.5);           // an ESP box is bigger than a tank body
+            if (hr.length < 3000 && vr.length < 3000) for (let i = 0; i < vr.length; i++) for (let j = 0; j < vr.length; j++) {
+                const A = vr[i], B = vr[j]; const dx = B.x - A.x;
+                if (dx < minBox || dx > 360 || A.y1 - A.y0 < minBox || Math.abs(A.y0 - B.y0) > 5 || Math.abs(A.y1 - B.y1) > 5) continue;
+                const y0 = Math.min(A.y0, B.y0), y1 = Math.max(A.y1, B.y1);
+                let inn = 0, area = 0;                                         // an outline is empty inside (text is not)
+                for (let y = y0 + 3; y < y1 - 3; y += 2) for (let x = A.x + 3; x < B.x - 3; x += 2) { area++; if (thin[y * W + x]) inn++; }
+                if (!area || inn / area > 0.12) continue;
+                const joined = hr.some(h => (Math.abs(h.y - y0) <= 3 || Math.abs(h.y - y1) <= 3) && Math.min(h.x1, B.x) - Math.max(h.x0, A.x) >= dx * 0.7);
+                if (!joined || boxes.some(q => Math.abs(q.x - A.x) < 6 && Math.abs(q.y - y0) < 6 && Math.abs(q.w - dx) < 8)) continue;
+                boxes.push({ x: A.x, y: y0, w: dx, h: y1 - y0 });
+            }
+            for (const q of boxes.slice(0, 12)) {
+                const inside = all.filter(e => e.x > q.x && e.x < q.x + q.w && e.y > q.y && e.y < q.y + q.h);
+                const nT = inside.filter(e => e.k === 't').length;
+                marks.push({ t: 'bad', type: 'rect', x: q.x, y: q.y, w: q.w, h: q.h, label: 'box' });
+                q.what = nT ? nT + ' tank' + (nT > 1 ? 's' : '') : inside.length ? inside.length + ' object' + (inside.length > 1 ? 's' : '') : 'an empty spot';
+            }
+            if (boxes.length) { F.hollow += Math.min(3, boxes.length); add('bad', 'Boxes drawn around objects', `${boxes.length} rectangle outline${boxes.length > 1 ? 's' : ''} (around ${boxes.slice(0, 4).map(q => q.what).join(', ')}). The game never outlines anything – this is how ESP cheats mark targets.`); }
+
+            // rings around tanks (a force field's dashed ring is the game's own)
+            let rings = 0;
+            for (const t of tanks) {
+                if (t.ff || boxes.some(q => t.x > q.x && t.x < q.x + q.w && t.y > q.y && t.y < q.y + q.h)) continue;
+                for (let rr = Math.max(8, t.r * 1.4); rr < t.r * 4.5 + 10; rr += 1) {
+                    let on = 0; for (let k = 0; k < 90; k++) { const a = k / 90 * 2 * Math.PI; if (isThin(t.x + Math.cos(a) * rr, t.y + Math.sin(a) * rr)) on++; }
+                    if (on >= 60) { rings++; marks.push({ t: 'bad', type: 'circle', x: t.x, y: t.y, r: rr, label: 'ring' }); break; }
+                }
+            }
+            if (rings) { F.hollow += Math.min(3, rings); add('bad', 'Rings drawn around tanks', `${rings} tank${rings > 1 ? 's have' : ' has'} a thin circle drawn around ${rings > 1 ? 'them' : 'it'} that the game does not draw (target markers).`); }
+
+            // other outlines that enclose something (boxes or rings not caught above)
+            for (const b of big) {
+                if (b.bw < minBox || b.bh < minBox || b.n < 30 || b.n / (b.bw * b.bh) > 0.3) continue;
+                if (boxes.some(q => Math.abs(q.x - b.x0) < 8 && Math.abs(q.y - b.y0) < 8)) continue;
+                let edge = 0, ring = 0; const ex = (b.x0 + b.x1) / 2, ey = (b.y0 + b.y1) / 2, ax = b.bw / 2, ay = b.bh / 2;
+                for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) {
+                    if (lab[y * W + x] !== b.id) continue;
+                    if (x - b.x0 < 3 || b.x1 - x < 3 || y - b.y0 < 3 || b.y1 - y < 3) edge++;
+                    const q = Math.hypot((x - ex) / ax, (y - ey) / ay); if (q > 0.8 && q < 1.12) ring++;
+                }
+                const corner = (cx, cy) => { for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++) if (x >= 0 && y >= 0 && x < W && y < H && lab[y * W + x] === b.id) return 1; return 0; };
+                const corners = corner(b.x0, b.y0) + corner(b.x1, b.y0) + corner(b.x0, b.y1) + corner(b.x1, b.y1);
+                const isBox = edge / b.n > 0.78 && corners >= 3, isRing = !isBox && corners <= 1 && ring / b.n > 0.8;
+                if (!isBox && !isRing) continue;
+                if (Math.hypot(ex - self.x, ey - self.y) < self.r * 0.6 && Math.max(ax, ay) < self.r * 4) continue;      // your own shield bubble
+                const inside = all.filter(e => Math.abs(e.x - ex) < ax * 0.8 && Math.abs(e.y - ey) < ay * 0.8 && e.k !== 'b');
+                if (!inside.length || (isRing && inside.some(e => e.ff))) continue;                                  // fading bullets and shapes leave empty rings
+                F.hollow += inside.length ? 1 : 0.5; b.used = true;
+                marks.push({ t: 'bad', type: isBox ? 'rect' : 'ellipse', x: b.x0, y: b.y0, w: b.bw, h: b.bh, label: isBox ? 'box' : 'ring' });
+                add('bad', isBox ? 'Box drawn around an object' : 'Ring drawn around an object', `A ${isBox ? 'rectangle' : 'circle'} outline ${b.bw}×${b.bh} px in ${hex(...b.col)} ${inside.length ? 'surrounds ' + inside.length + ' object' + (inside.length > 1 ? 's' : '') : 'sits on an empty area'}. The game never outlines objects.`);
+            }
+
+            // long free lines anywhere else
+            for (const b of big) {
+                if (b.used || b.len < 50 || b.wid > 3.5 || b.n / b.len > 4.5) continue;
+                F.lines++; b.used = true;
+                const hx = Math.cos(b.ang) * b.len / 2, hy = Math.sin(b.ang) * b.len / 2;
+                marks.push({ t: 'bad', type: 'line', x1: b.cx - hx, y1: b.cy - hy, x2: b.cx + hx, y2: b.cy + hy, label: 'line' });
+                if (F.lines === 1) add('warn', 'Long straight line', `A ${Math.round(b.len)} px straight line in ${hex(...b.col)} is drawn on the arena where the game draws none (aim or prediction lines look like this).`);
+            }
+            // your own tank grown into a web of strokes that the ray count above did not explain
+            const sb = (() => { const i = Math.round(self.y) * W + Math.round(self.x); return i >= 0 && i < N && lab[i] >= 0 ? blobs[lab[i]] : null; })();
+            if (!keep.length && sb && sb.n < N * 0.25 && Math.max(sb.bw, sb.bh) > self.r * 8 + 30 && sb.n / (sb.bw * sb.bh) < 0.2) {
+                F.selfLines = 1; sb.used = true; marks.push({ t: 'bad', type: 'rect', x: sb.x0, y: sb.y0, w: sb.bw, h: sb.bh, label: 'attached lines' });
+                add('bad', 'Lines attached to the player', `Thin structures reach ${Math.round(Math.max(sb.bw, sb.bh) / 2)} px out of this player's own tank (a tank is ${Math.round(self.r * 2)} px wide here).`);
+            }
+            if (keep.length && sb && Math.max(sb.bw, sb.bh) > self.r * 8) sb.used = true;
+            for (const q of boxes) for (const b of big) if (!b.used && b.cx >= q.x - 3 && b.cx <= q.x + q.w + 3 && b.cy >= q.y - 3 && b.cy <= q.y + q.h + 3 && (b.x0 <= q.x + 3 || b.x1 >= q.x + q.w - 3 || b.y0 <= q.y + 3 || b.y1 >= q.y + q.h - 3)) b.used = true;
+            const oddLeft = odd.filter(b => !b.used);
+            F.odd = Math.min(1, oddLeft.reduce((s, b) => s + b.n, 0) / Math.max(1, fgN) * 4);
+            for (const b of oddLeft.slice(0, 15)) marks.push({ t: 'odd', type: 'rect', x: b.x0, y: b.y0, w: b.bw, h: b.bh });
+            if (oddLeft.length) add(oddLeft.length > 6 ? 'warn' : 'info', 'Things the server does not know about', `${oddLeft.length} drawn area${oddLeft.length > 1 ? 's' : ''} (${r1(oddArea / N * 100)}% of the picture) match nothing the server had there. Effects, text and mods can cause a few; many is unusual.`);
+            if (!findings.some(f => f.sev === 'bad' || f.sev === 'warn')) add('ok', 'Nothing drawn over the game', 'No lines, boxes, rings or markers that the game does not draw itself.');
+        } else if (job.world) {
+            add('info', 'World Mode picture', 'The object-by-object check runs in the arenas. In World Mode the picture, the canvas sizes and the debug data are checked.');
+        }
+
+        // ---------- debug data from the client ----------
+        if (D) {
+            const parts = [];
+            const expBase = M.cw ? VIEW_W / M.cw : 0;
+            if (expBase && Number.isFinite(D.base)) { const ok = Math.abs(D.base / expBase - 1) < 0.05; parts.push(`base zoom ${(+D.base).toFixed(3)} ${ok ? '✓' : '✗ (expected ' + expBase.toFixed(3) + ')'}`); if (!ok) { F.debug += 1.5; add('bad', 'Zoom number changed', `The client's base zoom is ${(+D.base).toFixed(3)}, but a ${M.cw} px wide canvas must use ${expBase.toFixed(3)}.`); } }
+            const g = D.globals || [], nv = D.natives || [], ov = D.overlays || [], ex = D.ext || [];
+            parts.push(`${g.length} game function${g.length === 1 ? '' : 's'} replaced`, `${nv.length} browser function${nv.length === 1 ? '' : 's'} hooked`, `${ov.length} overlay${ov.length === 1 ? '' : 's'}`, `${ex.length} outside script${ex.length === 1 ? '' : 's'}`, `${D.untrusted || 0} scripted input events`);
+            details.push(['Debug data', parts.join(' · ')]);
+            if (g.length) { F.debug += 1.5; add('bad', 'Game code replaced', `These game functions were swapped for other code: ${g.slice(0, 6).join(', ')}. Zoom hacks and ESP do this.`); }
+            if (nv.length) { F.debug += nv.some(n => /WebSocket|toString|dispatchEvent/.test(n)) ? 1 : 0.4; add(nv.some(n => /WebSocket|toString|dispatchEvent/.test(n)) ? 'bad' : 'warn', 'Browser functions hooked', `Hooked: ${nv.slice(0, 6).join(', ')}. Drawing hooks (ctx.*) are used by both theme mods and overlays; WebSocket / toString / dispatchEvent hooks are not needed by themes.`); }
+            if (ov.length) { F.debug += 1; add('bad', 'Overlay over the game', `${ov.map(o => `${o.tag}${o.id ? '#' + o.id : ''} ${o.w}×${o.h}`).slice(0, 3).join(', ')} covers the game and lets clicks through – the usual way to draw ESP on top.`); }
+            if (ex.length) add('info', 'Outside scripts', `Loaded from other sites: ${ex.slice(0, 4).join(', ')}. Theme and quality-of-life mods are allowed; this is only noted.`);
+            if ((D.untrusted || 0) > 30) { F.debug += 0.8; add('warn', 'Scripted input', `${D.untrusted} key or mouse events were made by a script, not by a person.`); }
+            if (D.hidden) add('info', 'Hidden tab', 'The game tab was in the background when the snapshot was taken.');
+        }
+
+        // ---------- the verdict: a small logistic model over everything above ----------
+        const z = -4.2 + 14 * Math.max(0, F.fovDev - 0.05) + 4.5 * F.tracers + 4.5 * Math.min(3, F.hollow) + 1.3 * Math.min(3, F.lines) + 3.2 * F.selfLines
+            + 6 * F.blank + 6 * F.replay + 5 * F.aspect + 2.5 * F.stretch + 1.6 * F.odd + 1.8 * F.nomatch + 2.4 * Math.min(3, F.debug);
+        const p = 1 / (1 + Math.exp(-z));
+        const verdict = p >= 0.8 ? 'cheat' : p >= 0.5 ? 'suspicious' : 'clean';
+        const bad = findings.filter(f => f.sev === 'bad'), warn = findings.filter(f => f.sev === 'warn');
+        let summary = job.world ? `World Mode picture, ${W}×${H}. ` : `Arena picture (${job.mode || 'arena'}${job.tank ? ', ' + job.tank : ''}), ${W}×${H} from a ${M.cw || '?'}×${M.ch || '?'} canvas. `;
+        if (fit && !job.world) summary += fit.matched >= 5 ? `${fit.matched} of the ${fit.total} objects the server had in view were found in their places at ${(1 / fit.k).toFixed(2)}× zoom. ` : `Too few objects matched the game state (${fit.matched}). `;
+        summary += bad.length ? `Cheat signs: ${bad.map(f => f.title.toLowerCase()).join('; ')}.` : warn.length ? `Unusual: ${warn.map(f => f.title.toLowerCase()).join('; ')}.` : 'Nothing that the game does not draw itself.';
+        details.push(['Analysis', `Aegis Vision 1.0 · ${Date.now() - t0} ms`]);
+        return { model: 'Aegis Vision 1.0', verdict, p: r2(p), confidence: r2(verdict === 'clean' ? 1 - p : p), summary, details, findings, marks: marks.slice(0, 160).map(m => { const o = {}; for (const k in m) o[k] = typeof m[k] === 'number' ? Math.round(m[k] * 10) / 10 : m[k]; return o; }),
+            size: [W, H], hash, features: Object.fromEntries(Object.entries(F).map(([k, v]) => [k, r2(v)])), fov: fit ? { k: r2(fit.k), matched: fit.matched, total: fit.total } : null, ms: Date.now() - t0 };
+    }
+    return { analyze, decodePng };
+}
+
 // ---- Aegis: integrity reports and snapshots ------------------------------------------------------------------------
 function acRequestCheck(client) {
     const a = acState(client), n = crypto.randomBytes(6).toString('hex');
@@ -1580,8 +1998,40 @@ function acRequestCheck(client) {
 }
 function acRequestSnap(client) {
     const a = acState(client), n = crypto.randomBytes(6).toString('hex');
-    a.snapPending = { n, at: acNow() };
+    a.snapPending = { n, at: acNow(), view: acSnapView(client) };
     wsSendObj(client.ws, { type: 'ac_snap', n });
+}
+// what the server knows around the player right now – the client draws its picture within a few frames of this
+function acSnapView(client) {
+    const p = client.player, room = client.room;
+    if (!p || p.markedForDeletion || !room || client.world || room.mode === 'WORLD' || !room.grid) return null;
+    const mul = tankViewMul(p), f = viewFocus(p, mul), R = 1250 * mul, ents = [];
+    const enemyOf = e => !(e.team && e.team === p.team && room.mode !== 'FFA');
+    room.grid.eachIn(f.x, f.y, R, 'entities', e => {
+        if (e === p || e.markedForDeletion) return;
+        const t = isTankType(e.type); if (t && e.opacity != null && e.opacity < 0.5) return;
+        ents.push([t ? 't' : 's', Math.round(e.x - f.x), Math.round(e.y - f.y), Math.round(e.radius || 20), t && enemyOf(e) ? 1 : 0, t && e.getPowerupActive && e.getPowerupActive('forceField') ? 1 : 0]);
+    });
+    room.grid.eachIn(f.x, f.y, R, 'bullets', b => { if (ents.length < 600) ents.push(['b', Math.round(b.x - f.x), Math.round(b.y - f.y), Math.round(b.r || 8), 0]); });
+    room.grid.eachIn(f.x, f.y, R, 'drones', d => { if (ents.length < 700 && !d.markedForDeletion) ents.push(['d', Math.round(d.x - f.x), Math.round(d.y - f.y), Math.round(d.radius || 10), 0]); });
+    return { mul, vd: VIEW_DISTANCE * mul, vdy: VIEW_DISTANCE * mul / 1.8, sdx: Math.round(p.x - f.x), sdy: Math.round(p.y - f.y), selfR: p.radius || 20, scoped: !!f.scoped, ents };
+}
+// ---- Aegis Vision worker: started on the first snapshot, stopped after 5 idle minutes (it holds ~20 MB) ----
+const AV = { worker: null, seq: 0, wait: new Map(), idleT: null };
+function avStop() { if (AV.worker) { const w = AV.worker; AV.worker = null; w.terminate().catch(() => { }); } for (const [, r] of AV.wait) r.reject(new Error('vision worker stopped')); AV.wait.clear(); }
+function avRun(job) {
+    return new Promise((resolve, reject) => {
+        if (!AV.worker) {
+            AV.worker = new Worker(__filename, { workerData: { role: 'vision' }, resourceLimits: { maxOldGenerationSizeMb: 128 } });
+            AV.worker.on('message', m => { const r = AV.wait.get(m.id); if (!r) return; AV.wait.delete(m.id); clearTimeout(r.t); m.err ? r.reject(new Error(m.err)) : r.resolve(m.res); });
+            AV.worker.on('error', e => { console.error('[Aegis Vision]', e.message); avStop(); });
+            AV.worker.on('exit', () => { AV.worker = null; });
+        }
+        const id = ++AV.seq;
+        AV.wait.set(id, { resolve, reject, t: setTimeout(() => { if (AV.wait.delete(id)) reject(new Error('analysis took too long')); }, 20000) });
+        AV.worker.postMessage({ id, job });
+        clearTimeout(AV.idleT); AV.idleT = setTimeout(() => { if (!AV.wait.size) avStop(); }, 5 * 60000);
+    });
 }
 const AC_HARD_NATIVES = new Set(['WebSocket.send', 'Function.toString', 'EventTarget.dispatchEvent']);
 function acOnReport(client, d) {
@@ -1610,56 +2060,42 @@ function acOnReport(client, d) {
 function acOnSnap(client, d) {
     const a = acState(client);
     if (!a.snapPending || d.n !== a.snapPending.n) return;
-    a.snapPending = null;
+    const pend = a.snapPending; a.snapPending = null;
     const img = String(d.img || '');
-    if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > 400000) return;
-    const user = client.dbId ? Users.get(client.dbId) : null;
+    const png = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(img), jpg = !png && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img);
+    if ((!png && !jpg) || img.length > 480000) return;
+    const user = client.dbId ? Users.get(client.dbId) : null, room = client.room;
     const snap = { id: ++AC.snapSeq, at: acNow(), cid: client.cid, user: client.dbId || null, name: (client.player && client.player.name) || (user && user.username) || 'Player',
-        img, thumb: String(d.thumb || '').slice(0, 30000), w: +d.w || 0, h: +d.h || 0, tank: client.player && client.player.tankType, room: client.room ? client.room.id : (client.world ? 'WORLD' : ''),
-        score: Math.round(a.score.aegis), overlays: (d.overlays || 0), verdict: null };
-    if (!/^data:image\/jpeg;base64,/.test(snap.thumb)) snap.thumb = null;
+        img, thumb: String(d.thumb || '').slice(0, 30000), w: +d.w || 0, h: +d.h || 0, tank: client.player && client.player.tankType, room: room ? room.id : (client.world ? 'WORLD' : ''),
+        score: Math.round(a.score.aegis), overlays: (d.overlays || 0), ai: null };
+    if (!/^data:image\/(jpeg|png);base64,/.test(snap.thumb)) snap.thumb = null;
     AC.snaps.push(snap); if (AC.snaps.length > 30) AC.snaps.shift();
     a.lastSnapId = snap.id; AC.stats.snaps++;
-    if (AC_AI_KEY && AC.cfg.ai) { AC.aiQueue.push({ snap, client }); if (AC.aiQueue.length > 10) AC.aiQueue.shift(); acAiPump(); }
-}
-const AC_AI_PROMPT = `You are Aegis, the anticheat inspector of the browser game Ditanks (a diep.io-style top-down tank shooter).
-You get one downscaled frame of the game canvas. Decide whether a cheat overlay or a cheat view is visible.
-NORMAL game picture: grey grid background; round coloured tanks with grey rectangular barrels; coloured polygons (squares, triangles, pentagons);
-bullets (circles); triangular drones; name tags and health bars above tanks; a minimap in a bottom corner; a leaderboard/scoreboard panel
-top-right; a score/level bar at the bottom; stat bars bottom-left; tank upgrade icons top-left; chat text; spawn-shield countdown text;
-in World Mode: roads, buildings, cars, trees, a phone, a map and job/prompt panels. All of that is fine, and so are colour themes / reskins.
-CHEAT signs: lines or arrows drawn from the player to other tanks (tracers/ESP), boxes or circles around enemies, aim prediction dots or
-crosshairs that are not part of the game, text listing enemy health/distance, debug info overlays, an extra radar/minimap showing enemies,
-or the whole view zoomed out far beyond normal (tanks and shapes tiny, huge area visible).
-Answer with ONLY a JSON object: {"cheat": true|false, "confidence": 0.0-1.0, "findings": ["short description", ...]}`;
-async function acAiPump() {
-    if (AC.aiBusy || !AC.aiQueue.length) return;
+    if (!png) { snap.ai = { error: 'Old game client – sent a JPEG, which Aegis Vision does not analyse.' }; return; }
+    if (!AC.cfg.ai) { snap.ai = { error: 'Vision checks are turned off in the settings.' }; return; }
     const now = acNow();
     if (now - AC.aiHour.start > 3600000) AC.aiHour = { start: now, n: 0 };
-    if (AC.aiHour.n >= AC.cfg.aiPerHour) return;
-    AC.aiBusy = true;
-    const { snap, client } = AC.aiQueue.shift();
-    try {
-        AC.aiHour.n++; AC.stats.ai++;
-        const r = await fetch('https://api.anthropic.com/v1/messages', {
-            method: 'POST', signal: AbortSignal.timeout(30000),
-            headers: { 'content-type': 'application/json', 'x-api-key': AC_AI_KEY, 'anthropic-version': '2023-06-01' },
-            body: JSON.stringify({ model: AC_AI_MODEL, max_tokens: 300, system: AC_AI_PROMPT, messages: [{ role: 'user', content: [
-                { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: snap.img.split(',')[1] } },
-                { type: 'text', text: `Player tank: ${snap.tank || 'unknown'} in ${snap.room || 'arena'}. Is a cheat visible?` }] }] })
-        });
-        const j = await r.json();
-        if (!r.ok) throw new Error((j && j.error && j.error.message) || 'HTTP ' + r.status);
-        const text = (j.content || []).map(c => c.text || '').join('');
-        const m = /\{[\s\S]*\}/.exec(text), v = m ? JSON.parse(m[0]) : null;
-        if (!v) throw new Error('unreadable answer');
-        snap.verdict = { cheat: !!v.cheat, confidence: Math.max(0, Math.min(1, +v.confidence || 0)), findings: (v.findings || []).slice(0, 5).map(String), model: AC_AI_MODEL };
-        if (snap.verdict.cheat && client && !client.closed) {
-            const pts = snap.verdict.confidence >= 0.8 ? 45 : snap.verdict.confidence >= 0.6 ? 15 : 0;
-            if (pts) acSignal(client, 'ai_overlay', pts, snap.verdict.findings.join('; '));
+    if (AC.aiHour.n >= AC.cfg.aiPerHour) { snap.ai = { error: `Hourly limit of ${AC.cfg.aiPerHour} vision checks reached.` }; return; }
+    AC.aiHour.n++;
+    const m = d.meta && typeof d.meta === 'object' ? d.meta : {}, num = v => Number.isFinite(+v) ? +v : 0;
+    const dbg = d.dbg && typeof d.dbg === 'object' ? { base: num(d.dbg.base), fov: num(d.dbg.fov), untrusted: num(d.dbg.untrusted), hidden: !!d.dbg.hidden,
+        natives: (d.dbg.natives || []).slice(0, 12).map(String), globals: (d.dbg.globals || []).slice(0, 12).map(String), ext: (d.dbg.ext || []).slice(0, 6).map(x => String(x).slice(0, 120)),
+        overlays: (d.dbg.overlays || []).slice(0, 6).map(o => ({ tag: String(o.tag || '').slice(0, 10), id: String(o.id || '').slice(0, 30), w: num(o.w), h: num(o.h) })) } : null;
+    const job = { img: img.slice(img.indexOf(',') + 1), world: !!client.world || !pend.view, mode: room ? room.mode : 'WORLD', tank: snap.tank,
+        meta: { cw: num(m.cw), ch: num(m.ch), iw: num(m.iw), ih: num(m.ih), dpr: num(m.dpr), cssW: num(m.cssW), cssH: num(m.cssH) },
+        view: pend.view, dbg, scr: a.scr, prevHash: a.lastSnapHash || '' };
+    AC.stats.ai++;
+    avRun(job).then(res => {
+        snap.ai = res; a.lastSnapHash = res.hash;
+        if (client.closed) return;
+        const bad = res.findings.filter(f => f.sev === 'bad').map(f => f.title).join('; ');
+        if (res.features.blank || res.features.replay || res.features.aspect) acSignal(client, 'snapshot_forged', 45, `Aegis Vision: ${bad}`);
+        else if (res.features.fovDev > 0.12 && res.fov && res.fov.matched >= 6) acSignal(client, 'fov_modified', 50, `Aegis Vision measured ${(1 / res.fov.k).toFixed(2)}× the allowed view on ${res.fov.matched} objects`);
+        if (res.verdict !== 'clean' && !(res.features.blank || res.features.replay || res.features.aspect)) {
+            const pts = res.p >= 0.9 ? 45 : res.p >= 0.8 ? 30 : res.p >= 0.6 ? 12 : 0;
+            if (pts) acSignal(client, 'ai_overlay', pts, `Aegis Vision ${Math.round(res.p * 100)}%: ${bad || res.summary}`);
         }
-    } catch (e) { snap.verdict = { error: String(e.message || e).slice(0, 160) }; }
-    finally { AC.aiBusy = false; if (AC.aiQueue.length) setTimeout(acAiPump, 1500); }
+    }).catch(e => { snap.ai = { error: String(e.message || e).slice(0, 160) }; });
 }
 
 // ---- the officers' patrol: every 5 s ------------------------------------------------------------------------------
@@ -1705,7 +2141,7 @@ setInterval(() => {
         }
         if (a.nextSnap && now >= a.nextSnap && !a.snapPending) {
             const hot = a.risk > 0 || a.foreign || a.score.aegis > 15;
-            if (hot || (AC_AI_KEY && AC.cfg.ai)) acRequestSnap(c);
+            if (hot || AC.cfg.ai) acRequestSnap(c);
             a.nextSnap = now + (hot ? rnd(120000, 240000) : rnd(600000, 900000));
         }
         if (a.snapPending && now - a.snapPending.at > 20000) a.snapPending = null;
@@ -1724,7 +2160,6 @@ setInterval(() => {
             if (moving >= 15 && same / moving > 0.9) for (const c of [list[i], list[j]]) acSignal(c, 'mirrored_input', 25, `moves ${Math.round(same / moving * 100)}% in step with another player on the same connection`);
         }
     }
-    acAiPump();
 }, 5000);
 setInterval(() => { acLoadBans(); acLoadConfig(); }, 60000);
 
@@ -1739,7 +2174,7 @@ app.get('/api/admin/anticheat', requireAdmin, ah(async (req, res) => {
     const day = await DB.all('SELECT officer, action, COUNT(*) n FROM ac_cases WHERE at > ? GROUP BY officer, action', since);
     const bans = await DB.get('SELECT COUNT(*) n FROM ac_bans WHERE lifted=0 AND (until=0 OR until>?)', acNow());
     res.json({ cfg: AC.cfg, defaults: AC_DEFAULT_CFG, officers: AC_OFFICERS, signals: Object.fromEntries(Object.entries(AC_SIGNALS).map(([k, v]) => [k, { officer: v.o, why: v.why, serious: v.serious }])),
-        ai: { configured: !!AC_AI_KEY, model: AC_AI_MODEL, usedThisHour: AC.aiHour.n }, ipProvider: process.env.IPQS_KEY ? 'IPQualityScore (residential proxies)' : 'ip-api.com (VPNs, proxies, datacentres)',
+        ai: { configured: true, model: AC_AI_MODEL, usedThisHour: AC.aiHour.n }, ipProvider: process.env.IPQS_KEY ? 'IPQualityScore (residential proxies)' : 'ip-api.com (VPNs, proxies, datacentres)',
         day, activeBans: bans ? bans.n : 0, cases: cases.map(c => ({ ...c, signals: JSON.parse(c.signals || '{}') })) });
 }));
 app.get('/api/admin/anticheat/case/:id', requireAdmin, ah(async (req, res) => {
@@ -1769,7 +2204,7 @@ app.post('/api/admin/anticheat/config', requirePerm('settings'), ah(async (req, 
     if (typeof b.ai === 'boolean') c.ai = b.ai;
     if (typeof b.exemptStaff === 'boolean') c.exemptStaff = b.exemptStaff;
     for (const k of ['warn', 'kick', 'ban']) if (Number.isFinite(+b[k])) c[k] = Math.max(10, Math.min(400, Math.round(+b[k])));
-    if (Number.isFinite(+b.aiPerHour)) c.aiPerHour = Math.max(0, Math.min(600, Math.round(+b.aiPerHour)));
+    if (Number.isFinite(+b.aiPerHour)) c.aiPerHour = Math.max(0, Math.min(5000, Math.round(+b.aiPerHour)));
     if (Number.isFinite(+b.wipeAfterBans)) c.wipeAfterBans = Math.max(1, Math.min(10, Math.round(+b.wipeAfterBans)));
     if (!(c.warn < c.kick && c.kick < c.ban)) return res.status(400).json({ error: 'Thresholds must go up: warn < kick < ban.' });
     AC.cfg = c; await DB.run("INSERT OR REPLACE INTO ac_config (k, v) VALUES ('cfg', ?)", JSON.stringify(c));
@@ -1786,10 +2221,10 @@ app.get('/api/admin/anticheat/live', requireAdmin, (req, res) => {
             nextCheck: a.nextCheck ? Math.max(0, a.nextCheck - acNow()) : null, lastReport: a.lastReport ? acNow() - a.lastReport.at : null });
     }
     list.sort((x, y) => (y.aegis + y.sentinel) - (x.aegis + x.sentinel));
-    res.json({ region: REGION.id, players: list.slice(0, 60), stats: AC.stats, ai: { configured: !!AC_AI_KEY, queue: AC.aiQueue.length, usedThisHour: AC.aiHour.n } });
+    res.json({ region: REGION.id, players: list.slice(0, 60), stats: AC.stats, ai: { configured: true, model: AC_AI_MODEL, queue: AV.wait.size, usedThisHour: AC.aiHour.n } });
 });
 app.get('/api/admin/anticheat/snapshots', requireAdmin, (req, res) => {
-    res.json(AC.snaps.slice().reverse().map(s => ({ id: s.id, at: s.at, name: s.name, user: s.user, tank: s.tank, room: s.room, score: s.score, img: s.img, verdict: s.verdict, overlays: s.overlays })));
+    res.json(AC.snaps.slice().reverse().map(s => ({ id: s.id, at: s.at, name: s.name, user: s.user, tank: s.tank, room: s.room, score: s.score, img: s.img, ai: s.ai, overlays: s.overlays, w: s.w, h: s.h })));
 });
 app.post('/api/admin/anticheat/scan/:cid', requirePerm('players.mod'), (req, res) => {
     const c = [...allClients].find(x => x.cid === +req.params.cid && !x.closed);
@@ -2503,7 +2938,7 @@ app.use((req, res, next) => {
 // ===================== HTTP & WEBSOCKET SERVER =====================
 
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, maxPayload: 512 * 1024 });     // the largest real message (an anticheat snapshot) is ~150 KB
+const wss = new WebSocket.Server({ server, maxPayload: 512 * 1024 });     // the largest real message (an anticheat snapshot PNG) is kept under ~360 KB by the client
 
 // ===================== GAME CLASSES =====================
 
@@ -9051,6 +9486,8 @@ setInterval(() => {
 // ===================== WEBSOCKET CONNECTION HANDLER =====================
 
 wss.on('connection', (ws, req) => {
+    // a socket error (e.g. a message over maxPayload) must only drop that connection – unhandled, it would stop the server
+    ws.on('error', e => { try { ws.terminate(); } catch (x) { } });
     const rawIp = ((DEPLOY.trustProxy && req.headers['x-forwarded-for']) || req.socket.remoteAddress || '').split(',')[0].trim().replace(/^::ffff:/, '');
     const ipHash = rawIp
 
