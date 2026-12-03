@@ -49,6 +49,13 @@ function runDbWorker(cfg) {
                 scorer_name TEXT, scorer_is_bot INTEGER DEFAULT 0, scorer_account_id TEXT, scorer_account_name TEXT,
                 killer_name TEXT, killer_is_bot INTEGER DEFAULT 0, killer_account_id TEXT, killer_account_name TEXT, created_at INTEGER);
             CREATE INDEX IF NOT EXISTS idx_leaderboard_mode_score ON leaderboard_scores(mode, score DESC);
+            CREATE TABLE IF NOT EXISTS ac_cases (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, region TEXT, officer TEXT, user_id TEXT, username TEXT, ip_hash TEXT, device TEXT,
+                score INTEGER, risk INTEGER, signals TEXT, action TEXT, until INTEGER, status TEXT, evidence TEXT, backup TEXT);
+            CREATE INDEX IF NOT EXISTS idx_ac_cases_user ON ac_cases(user_id, at);
+            CREATE TABLE IF NOT EXISTS ac_bans (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ip_hash TEXT, device TEXT, until INTEGER, reason TEXT, officer TEXT,
+                case_id INTEGER, at INTEGER, lifted INTEGER DEFAULT 0, ip_until INTEGER);
+            CREATE TABLE IF NOT EXISTS ac_ipintel (ip TEXT PRIMARY KEY, data TEXT, at INTEGER);
+            CREATE TABLE IF NOT EXISTS ac_config (k TEXT PRIMARY KEY, v TEXT);
         `);
         // Migrations run after every CREATE TABLE above, since they ALTER tables that must already exist.
         for (const q of MIGRATIONS = [
@@ -278,7 +285,12 @@ const REGION = {
         return u.replace(/\/+$/, '');
     }
 };
-REGION.isHub = !REGION.hubUrl;
+// HUB_URL pointing at this very server (e.g. the same variables pasted into both services) also means "I am the hub".
+const hostOf = u => { try { return new URL(/^[a-z]+:\/\//i.test(u) ? u : 'https://' + u).host.toLowerCase(); } catch (e) { return ''; } };
+const OWN_HOSTS = new Set([process.env.RAILWAY_PUBLIC_DOMAIN, process.env.RAILWAY_STATIC_URL, process.env.PUBLIC_URL].filter(Boolean).map(hostOf).filter(Boolean));
+if (!IS_RAILWAY) for (const h of ['localhost', '127.0.0.1']) OWN_HOSTS.add(`${h}:${DEPLOY.port}`);
+REGION.isHub = !REGION.hubUrl || OWN_HOSTS.has(hostOf(REGION.hubUrl));
+if (REGION.isHub && REGION.hubUrl) console.log(`[Region] HUB_URL (${REGION.hubUrl}) is this server's own address, so this server is the hub.`);
 if (!REGION.isHub && !REGION.key) { console.error('[Region] HUB_URL is set but HUB_KEY is missing – a region server needs the hub\'s secret.'); process.exit(1); }
 if (!REGION.isHub) DEPLOY.discordBot = false;                 // only the hub runs the Discord bot (backups, leaderboard)
 const hubKeyOk = req => !!REGION.key && req.get('x-hub-key') === REGION.key;
@@ -907,8 +919,15 @@ function regionHeartbeat() {
 async function waitForHub() {
     if (REGION.isHub) return;
     for (let i = 0; ; i++) {
-        try { const r = await fetch(REGION.hubUrl + '/api/ping', { signal: AbortSignal.timeout(5000) }); if (r.ok) { console.log('[Region] data hub reachable.'); return; } } catch (e) { }
-        if (i % 5 === 0) console.log(`[Region] waiting for the data hub at ${REGION.hubUrl}…`);
+        try {
+            const r = await fetch(REGION.hubUrl + '/api/ping', { signal: AbortSignal.timeout(5000) });
+            if (r.ok) {
+                const j = await r.json().catch(() => ({}));
+                if (j.id === REGION.id) console.error(`[Region] the hub also uses REGION_ID="${REGION.id}" – give every server its own REGION_ID.`);
+                console.log('[Region] data hub reachable.'); return;
+            }
+        } catch (e) { }
+        if (i % 5 === 0) console.log(`[Region] waiting for the data hub at ${REGION.hubUrl}… (if THIS server should be the hub, remove HUB_URL from its variables)`);
         await new Promise(r => setTimeout(r, 2000));
     }
 }
@@ -1094,6 +1113,8 @@ const DEFAULT_ICONS = {
     copy: ['UI', 'Copy link', '<rect x="8" y="3" width="12" height="14" rx="2" fill="#dfe6ee"/><rect x="4" y="7" width="12" height="14" rx="2" fill="#fff"/><path d="M7 12h6M7 15.5h6" stroke="#9aa4ad"/>'],
     graphics: ['UI', 'Graphics', '<rect x="2.5" y="4" width="19" height="13" rx="1.8" fill="#34495e"/><path d="M4.5 15l4.5-5.5 3.5 4 2.5-2.5 4.5 4z" fill="#5ecb7a" stroke="none"/><circle cx="16.5" cy="8" r="1.6" fill="#ffd23d" stroke="none"/><path d="M8 20.5h8M12 17v3.5"/>'],
     keyboard: ['UI', 'Controls', '<rect x="1.5" y="6" width="21" height="12.5" rx="2" fill="#dfe6ee"/><g fill="#5b6670" stroke="none"><rect x="4" y="8.5" width="2.2" height="2.2"/><rect x="7.6" y="8.5" width="2.2" height="2.2"/><rect x="11.2" y="8.5" width="2.2" height="2.2"/><rect x="14.8" y="8.5" width="2.2" height="2.2"/><rect x="18" y="8.5" width="2.2" height="2.2"/><rect x="5.5" y="12" width="2.2" height="2.2"/><rect x="16.3" y="12" width="2.2" height="2.2"/><rect x="7" y="15.3" width="10" height="1.8"/></g>'],
+    officer_aegis: ['Anticheat', 'Aegis (client integrity officer)', '<path d="M12 2.2l8.5 3.2v6.3c0 5.2-3.7 9.2-8.5 10.3-4.8-1.1-8.5-5.1-8.5-10.3V5.4z" fill="#3b6fd8"/><path d="M5.6 11.6s2.6-4.2 6.4-4.2 6.4 4.2 6.4 4.2-2.6 4.2-6.4 4.2-6.4-4.2-6.4-4.2z" fill="#fff" stroke="none"/><circle cx="12" cy="11.6" r="2.4" fill="#f5c542" stroke="none"/><circle cx="12" cy="11.6" r="1" fill="#2a2a2a" stroke="none"/>'],
+    officer_sentinel: ['Anticheat', 'Sentinel (behaviour officer)', '<circle cx="12" cy="12" r="9.5" fill="#20303f"/><circle cx="12" cy="12" r="6.2" fill="none" stroke="#3ddc97" stroke-width="1.1"/><circle cx="12" cy="12" r="3" fill="none" stroke="#3ddc97" stroke-width="1.1"/><path d="M12 12L18.5 6.2" stroke="#3ddc97" stroke-width="1.8"/><path d="M12 12l6.6-5.9A9.5 9.5 0 0 1 21.5 12z" fill="#3ddc97" opacity=".35" stroke="none"/><circle cx="16.4" cy="14.6" r="1.3" fill="#ff5d73" stroke="none"/>'],
     user: ['UI', 'Player', '<circle cx="12" cy="8" r="4" fill="#7fc0ff"/><path d="M4 20.5a8 8 0 0 1 16 0z" fill="#7fc0ff"/>'],
     // ---- game modes
     mode_ffa: ['Modes', 'Free For All', '<g stroke-width="3.8"><path d="M4 4l11 11M20 4L9 15M12.5 17.5l5-5M6.5 12.5l5 5M16 16l4 4M8 16l-4 4"/></g><g stroke="#dfe6ee" stroke-width="1.8"><path d="M4 4l11 11M20 4L9 15"/></g><g stroke="#f5c542" stroke-width="1.8"><path d="M12.5 17.5l5-5M6.5 12.5l5 5"/></g><g stroke="#8a5a2b" stroke-width="1.8"><path d="M16 16l4 4M8 16l-4 4"/></g>'],
@@ -1224,6 +1245,559 @@ app.delete('/api/admin/icons/:name', requirePerm('icons'), ah(async (req, res) =
     audit(req, 'icon:reset', name);
     res.json({ ok: true, src: iconDataUri(name) });
 }));
+
+// =====================================================================================================================
+// ANTICHEAT – two automatic officers
+//   AEGIS    – client integrity: field of view, overlays, modified game code / hooked browser functions. Asks each
+//              client for an integrity report every few minutes and, now and then, a snapshot of the game canvas
+//              (only the game's own picture – never the screen) which an AI model checks for cheat overlays.
+//              Theme and quality-of-life scripts (CSS, extra buttons, chat tools…) are allowed.
+//   SENTINEL – behaviour: proxies / VPNs (residential proxies get the strictest treatment), multiboxing (several games
+//              from one device, mirrored input, games driven from hidden tabs) and bots (scripted input, inhuman aim,
+//              modified input rates, non-stop farming).
+// Each officer keeps a suspicion score per player that slowly cools down. Crossing the thresholds warns, then kicks,
+// then bans (24 h → 7 days → permanent); a repeat offender with serious cheating also has the account wiped (a backup is
+// kept in the case so staff can restore it). Everything is recorded as a case in the admin panel's Anticheat page.
+// Staff (owner / developer / tester) are never punished – their cases are only logged.
+// Settings live in the hub's database (shared by every region); cases and bans too, so a ban covers every region.
+// =====================================================================================================================
+const AC_DEFAULT_CFG = { mode: 'enforce', ai: true, aiPerHour: 30, warn: 35, kick: 60, ban: 90, wipeAfterBans: 2, exemptStaff: true };
+const AC = {
+    cfg: { ...AC_DEFAULT_CFG },
+    snaps: [],                                   // this region's latest snapshots (memory only – too big for backups)
+    snapSeq: 0, aiBusy: false, aiQueue: [], aiHour: { start: 0, n: 0 },
+    ipIntel: new Map(),                          // ip -> { risk, why, country, tz, at }
+    bans: { user: new Map(), ip: new Map(), device: new Map() },   // active bans: key -> ban row
+    stats: { checks: 0, snaps: 0, ai: 0, actions: 0 }
+};
+const AC_AI_KEY = process.env.ANTHROPIC_API_KEY || '';
+const AC_AI_MODEL = process.env.AC_AI_MODEL || 'claude-haiku-5-5';
+const AC_OFFICERS = {
+    aegis: { name: 'Aegis', role: 'Client integrity officer' },
+    sentinel: { name: 'Sentinel', role: 'Behaviour officer' }
+};
+// what each signal means, which officer raises it, and whether it counts as "serious" (wipe-worthy for repeat offenders)
+const AC_SIGNALS = {
+    fov_modified:        { o: 'aegis',    why: 'a modified field of view', serious: true },
+    aim_outside_view:    { o: 'aegis',    why: 'aiming outside your field of view', serious: true },
+    game_code_modified:  { o: 'aegis',    why: 'modified game code', serious: true },
+    client_hooks:        { o: 'aegis',    why: 'hooked browser functions', serious: false },
+    overlay:             { o: 'aegis',    why: 'an overlay drawn over the game', serious: true },
+    ai_overlay:          { o: 'aegis',    why: 'cheat overlays seen in a game snapshot', serious: true },
+    no_integrity_reply:  { o: 'aegis',    why: 'blocking the client checks', serious: false },
+    synthetic_input:     { o: 'sentinel', why: 'automated (scripted) input', serious: true },
+    multibox_device:     { o: 'sentinel', why: 'several games played from one device at once', serious: false },
+    mirrored_input:      { o: 'sentinel', why: 'mirrored input across several games (multiboxing)', serious: true },
+    hidden_tab_control:  { o: 'sentinel', why: 'controlling a game from a hidden tab', serious: true },
+    aim_lock:            { o: 'sentinel', why: 'inhumanly precise aim (aimbot)', serious: true },
+    input_flood:         { o: 'sentinel', why: 'a modified input rate', serious: false },
+    marathon:            { o: 'sentinel', why: 'non-stop play like a bot', serious: false },
+    shared_ip_swarm:     { o: 'sentinel', why: 'many players from one connection', serious: false }
+};
+const AC_RISK_MUL = [1, 1.3, 1.6];               // none / VPN-datacenter-unusual / residential proxy-Tor
+const acNow = () => Date.now();
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+async function acLoadConfig() {
+    try { const r = await DB.get("SELECT v FROM ac_config WHERE k='cfg'"); if (r) AC.cfg = { ...AC_DEFAULT_CFG, ...JSON.parse(r.v) }; } catch (e) { }
+}
+async function acLoadBans() {
+    try {
+        const rows = await DB.all('SELECT * FROM ac_bans WHERE lifted=0 AND (until=0 OR until>?)', acNow());
+        const B = { user: new Map(), ip: new Map(), device: new Map() };
+        for (const b of rows) { if (b.user_id) B.user.set(b.user_id, b); if (b.ip_hash && (b.ip_until || 0) > acNow()) B.ip.set(b.ip_hash, b); if (b.device) B.device.set(b.device, b); }
+        AC.bans = B;
+    } catch (e) { }
+}
+function acBanFor(client) {
+    const B = AC.bans, now = acNow(), live = b => b && !b.lifted && (!b.until || b.until > now);
+    const u = client.dbId && B.user.get(client.dbId); if (live(u)) return u;
+    const d = client.ac && client.ac.did && B.device.get(client.ac.did); if (live(d)) return d;
+    const i = B.ip.get(client.ipHash); if (live(i) && (i.ip_until || 0) > now) return i;
+    return null;
+}
+const acDur = ms => !ms ? 'permanently' : ms >= 86400000 * 2 ? `for ${Math.round(ms / 86400000)} days` : ms >= 3600000 ? `for ${Math.round(ms / 3600000)} hours` : `for ${Math.max(1, Math.round(ms / 60000))} minutes`;
+// tell a banned client why, then close the connection
+function acRejectBanned(client, b) {
+    const left = b.until ? b.until - acNow() : 0;
+    wsSendObj(client.ws, { type: 'ac_action', officer: b.officer || 'sentinel', action: 'ban', reason: b.reason || 'cheating', until: b.until || 0, left, caseId: b.case_id || null });
+    setTimeout(() => { try { client.ws.close(4010, `${AC_OFFICERS[b.officer] ? AC_OFFICERS[b.officer].name : 'Anticheat'}: banned ${acDur(left)}`); } catch (e) { } }, 150);
+}
+function acState(client) {
+    if (!client.ac) client.ac = { did: '', tz: '', scr: null, risk: 0, riskWhy: '', score: { aegis: 0, sentinel: 0 }, sig: {}, warnedAt: 0, pending: null, missed: 0,
+        nextCheck: 0, nextSnap: 0, inN: 0, aimOut: 0, aimIn: 0, hidTrans: 0, lastBits: -1, lastActive: 0, playSince: 0, moveHist: [], aimErr: [], aimTick: 0,
+        foreign: false, lastReport: null, lastSnapId: 0, enforcing: false, kicked: 0, caseLevel: '' };
+    return client.ac;
+}
+// add suspicion: pts for one officer (multiplied by the connection's risk), remembered per signal for the case file
+function acSignal(client, key, pts, detail) {
+    const S = AC_SIGNALS[key]; if (!S || !client || client.closed) return;
+    const a = acState(client), mul = AC_RISK_MUL[a.risk] || 1;
+    a.score[S.o] = Math.min(400, a.score[S.o] + pts * mul);
+    const s = a.sig[key] || (a.sig[key] = { n: 0, pts: 0, first: acNow(), last: 0, detail: '' });
+    s.n++; s.pts += pts * mul; s.last = acNow(); if (detail) s.detail = String(detail).slice(0, 240);
+    acMaybeEnforce(client, S.o);
+}
+function acIsStaff(client) {
+    if (!client.dbId) return false;
+    const u = Users.get(client.dbId); return !!staffRoleCached(client.dbId, u && u.username);
+}
+function acTopSignals(a, officer) {
+    return Object.entries(a.sig).filter(([k]) => !officer || AC_SIGNALS[k].o === officer).sort((x, y) => y[1].pts - x[1].pts);
+}
+// warn / kick / ban (+ wipe) once a score crosses the thresholds
+async function acMaybeEnforce(client, officer) {
+    const a = acState(client), cfg = AC.cfg, score = a.score[officer];
+    const banAt = cfg.ban * (a.risk === 2 ? 0.8 : a.risk === 1 ? 0.9 : 1);          // proxies get banned sooner
+    let level = score >= banAt ? 'ban' : score >= cfg.kick ? 'kick' : score >= cfg.warn ? 'warn' : '';
+    if (!level || a.enforcing) return;
+    const rank = { '': 0, warn: 1, kick: 2, ban: 3 };
+    if (level === 'warn' && (acNow() - a.warnedAt < 600000)) return;
+    if (rank[level] <= rank[a.caseLevel] && level !== 'warn') return;
+    a.enforcing = true;
+    try {
+        const top = acTopSignals(a, officer), main = top[0] ? AC_SIGNALS[top[0][0]].why : 'suspicious activity';
+        const user = client.dbId ? Users.get(client.dbId) : null, name = (client.player && client.player.name) || (user && user.username) || 'Player';
+        const staff = cfg.exemptStaff && acIsStaff(client);
+        const observe = cfg.mode !== 'enforce' || staff;
+        // repeat offenders: earlier kicks / bans on this account or device
+        let prior = { kick: 0, ban: 0 };
+        try {
+            const rows = await DB.all(`SELECT action, COUNT(*) n FROM ac_cases WHERE status != 'pardoned' AND at > ? AND action IN ('kick','ban','wipe')
+                AND ((user_id IS NOT NULL AND user_id = ?) OR (device != '' AND device = ?)) GROUP BY action`, acNow() - 180 * 86400000, client.dbId || '-', a.did || '-');
+            for (const r of rows) { if (r.action === 'kick') prior.kick = r.n; else prior.ban += r.n; }
+        } catch (e) { }
+        if (level === 'kick') {
+            const recentKicks = a.kicked + prior.kick;
+            if (recentKicks >= 2) level = 'ban';                                   // third strike in a row: ban
+        }
+        let dur = 0, wipe = false;
+        if (level === 'ban') {
+            dur = prior.ban === 0 ? 86400000 : prior.ban === 1 ? 7 * 86400000 : 0;
+            wipe = !!client.dbId && prior.ban >= cfg.wipeAfterBans && top.some(([k]) => AC_SIGNALS[k].serious);
+        }
+        const action = observe ? (staff ? 'exempt' : 'observe') : wipe ? 'wipe' : level;
+        const until = !observe && level === 'ban' && dur ? acNow() + dur : 0;
+        const snap = a.lastSnapId ? AC.snaps.find(s => s.id === a.lastSnapId) : null;
+        const evidence = { snapshot: snap ? snap.thumb : null, ai: snap && snap.verdict ? snap.verdict : null, report: a.lastReport, room: client.room ? client.room.id : (client.world ? 'WORLD' : null),
+            region: REGION.name, risk: a.risk, riskWhy: a.riskWhy, tank: client.player && client.player.tankType };
+        const signals = Object.fromEntries(top.slice(0, 8).map(([k, s]) => [k, { n: s.n, pts: Math.round(s.pts), detail: s.detail }]));
+        const r = await DB.run(`INSERT INTO ac_cases (at, region, officer, user_id, username, ip_hash, device, score, risk, signals, action, until, status, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            acNow(), REGION.id, officer, client.dbId || null, name, client.ipHash || '', a.did || '', Math.round(score), a.risk, JSON.stringify(signals), action, until,
+            observe ? 'logged' : 'enforced', JSON.stringify(evidence));
+        const caseId = r && r.id != null ? Number(r.id) : null;
+        a.caseLevel = level === 'warn' ? a.caseLevel : level;
+        AC.stats.actions++;
+        console.log(`[Anticheat] ${AC_OFFICERS[officer].name}: ${action} ${name} (${client.dbId || 'guest'}) – ${main} – score ${Math.round(score)} – case #${caseId}`);
+        if (observe) { if (level === 'warn') a.warnedAt = acNow(); return; }
+        const O = AC_OFFICERS[officer].name;
+        if (level === 'warn') {
+            a.warnedAt = acNow();
+            wsSendObj(client.ws, { type: 'ac_notice', officer, level: 'warn', caseId,
+                message: officer === 'aegis' ? `Your game client looks modified (${main}). Turn off scripts that change the view or draw over the game – theme and quality-of-life mods are fine.`
+                    : `Unusual activity on your connection (${main}). Play one game at a time and without automation.` });
+            return;
+        }
+        if (level === 'kick') a.kicked++;
+        if (level === 'ban') {
+            const row = { user_id: client.dbId || null, ip_hash: client.ipHash || '', device: a.did || '', until, reason: main, officer, case_id: caseId, at: acNow(), lifted: 0,
+                // the address is only banned for guests and repeat offenders (homes, schools and mobile networks share
+                // addresses), and never for more than a week
+                ip_until: (!client.dbId || prior.ban >= 1) ? acNow() + Math.min(dur || 7 * 86400000, 7 * 86400000) : 0 };
+            await DB.run('INSERT INTO ac_bans (user_id, ip_hash, device, until, reason, officer, case_id, at, ip_until) VALUES (?,?,?,?,?,?,?,?,?)',
+                row.user_id, row.ip_hash, row.device, row.until, row.reason, officer, caseId, row.at, row.ip_until);
+            if (row.user_id) AC.bans.user.set(row.user_id, row); if (row.device) AC.bans.device.set(row.device, row); if (row.ip_hash && row.ip_until) AC.bans.ip.set(row.ip_hash, row);
+        }
+        wsSendObj(client.ws, { type: 'ac_action', officer, action: wipe ? 'wipe' : level, reason: main, until, left: until ? until - acNow() : 0, caseId });
+        setTimeout(() => { try { client.ws.close(4010, `${O}: ${level === 'kick' ? 'kicked' : 'banned ' + acDur(dur)} – ${main}`); } catch (e) { } }, 200);
+        if (client.player) client.player.markedForDeletion = true;
+        // every other game from the same device / account goes too
+        if (level === 'ban') for (const c of allClients) if (c !== client && ((client.dbId && c.dbId === client.dbId) || (a.did && c.ac && c.ac.did === a.did))) acRejectBanned(c, { officer, reason: main, until, case_id: caseId });
+        if (wipe) setTimeout(() => acWipe(client.dbId, caseId).catch(e => console.error('[Anticheat] wipe failed', e.message)), 2500);   // after the disconnect saved
+    } catch (e) { console.error('[Anticheat] enforcement failed', e.message); }
+    finally { a.enforcing = false; }
+}
+// Account wipe: coins, colours, records, achievements and this region's World Mode progress. A full backup goes into
+// the case so staff can restore it.
+async function acWipe(userId, caseId) {
+    if (!userId) return;
+    const user = await DB.get('SELECT coins, unlocked_colors, selected_color, high_score, kills FROM users WHERE id=?', userId);
+    const world = await DB.get('SELECT * FROM world_players WHERE user_id=?', userId);
+    const houses = (await DB.all('SELECT id FROM world_houses WHERE owner_id=?', userId)).map(h => h.id);
+    const ach = await DB.all('SELECT achievement_id, unlocked_at FROM user_achievements_v2 WHERE user_id=?', userId);
+    await DB.run('UPDATE ac_cases SET backup=? WHERE id=?', JSON.stringify({ region: REGION.id, user, world, houses, ach, at: acNow() }), caseId);
+    await DB.tx([
+        ['UPDATE users SET coins=0, unlocked_colors=?, selected_color=?, high_score=0, kills=0 WHERE id=?', ['["#ffffff"]', '#ffffff', userId]],
+        ['DELETE FROM world_players WHERE user_id=?', [userId]],
+        ['UPDATE world_houses SET owner_id=NULL, purchased_at=NULL WHERE owner_id=?', [userId]],
+        ['DELETE FROM user_achievements_v2 WHERE user_id=?', [userId]]
+    ]);
+    const r = Users.map.get(userId); if (r) Object.assign(r, { coins: 0, unlocked_colors: '["#ffffff"]', selected_color: '#ffffff', high_score: 0, kills: 0 });
+    for (const [hid, o] of houseOwner) if (o.owner_id === userId) houseOwner.delete(hid);
+    parkedCars.delete(userId);
+    console.log(`[Anticheat] account ${userId} wiped (case #${caseId}, backup kept)`);
+}
+async function acRestore(caseId) {
+    const c = await DB.get('SELECT user_id, backup FROM ac_cases WHERE id=?', caseId);
+    if (!c || !c.backup) throw new Error('This case has no wipe backup.');
+    const b = JSON.parse(c.backup);
+    if (b.region !== REGION.id) throw new Error(`Restore it from the ${b.region} region.`);
+    const list = [];
+    if (b.user) list.push(['UPDATE users SET coins=coins+?, unlocked_colors=?, selected_color=?, high_score=MAX(high_score,?), kills=kills+? WHERE id=?',
+        [b.user.coins || 0, b.user.unlocked_colors || '["#ffffff"]', b.user.selected_color || '#ffffff', b.user.high_score || 0, b.user.kills || 0, c.user_id]]);
+    if (b.world) { const cols = Object.keys(b.world); list.push([`INSERT OR REPLACE INTO world_players (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(k => b.world[k])]); }
+    for (const h of b.houses || []) list.push(['UPDATE world_houses SET owner_id=?, purchased_at=? WHERE id=? AND owner_id IS NULL', [c.user_id, acNow(), h]]);
+    for (const x of b.ach || []) list.push(['INSERT OR IGNORE INTO user_achievements_v2 (user_id, achievement_id, unlocked_at) VALUES (?,?,?)', [c.user_id, x.achievement_id, x.unlocked_at]]);
+    list.push(["UPDATE ac_cases SET backup=NULL, status='restored' WHERE id=?", [caseId]]);
+    await DB.tx(list);
+    const cached = Users.map.get(c.user_id); if (cached) { const row = await DB.get('SELECT * FROM users WHERE id=?', c.user_id); if (row) Object.assign(cached, row); }
+    if (WL) for (const h of b.houses || []) if (!houseOwner.has(h)) houseOwner.set(h, { owner_id: c.user_id, name: 'Resident', purchased_at: acNow() });
+}
+
+// ---- Sentinel: who is on the other end of the connection -----------------------------------------------------------
+// IPQS_KEY (ipqualityscore.com) recognises residential proxies; without it the free ip-api.com check finds VPNs,
+// proxies and datacentres. Results are cached for a week.
+const acIpQueue = []; let acIpBusy = false;
+function acIpLookup(client, ip) {
+    const local = !ip || /^(127\.|10\.|192\.168\.|::1|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+    if (local) return;
+    const hit = AC.ipIntel.get(ip);
+    if (hit && acNow() - hit.at < 7 * 86400000) return acApplyIntel(client, hit);
+    acIpQueue.push({ client, ip }); acIpPump();
+}
+async function acIpPump() {
+    if (acIpBusy) return; acIpBusy = true;
+    try {
+        while (acIpQueue.length) {
+            const { client, ip } = acIpQueue.shift();
+            let intel = AC.ipIntel.get(ip);
+            if (!intel) {
+                try { const row = await DB.get('SELECT data, at FROM ac_ipintel WHERE ip=?', ip); if (row && acNow() - row.at < 7 * 86400000) intel = { ...JSON.parse(row.data), at: row.at }; } catch (e) { }
+            }
+            if (!intel) {
+                intel = await acIpFetch(ip).catch(() => null);
+                if (intel) { intel.at = acNow(); DB.w('INSERT OR REPLACE INTO ac_ipintel (ip, data, at) VALUES (?,?,?)', ip, JSON.stringify(intel), intel.at); }
+                await new Promise(r => setTimeout(r, process.env.IPQS_KEY ? 200 : 1500));   // ip-api.com allows 45 lookups a minute
+            }
+            if (intel) {
+                if (AC.ipIntel.size > 20000) AC.ipIntel.clear();
+                AC.ipIntel.set(ip, intel);
+                for (const c of allClients) if (c.ipHash === ip) acApplyIntel(c, intel);
+            }
+            if (acIpQueue.length > 200) acIpQueue.splice(0, acIpQueue.length - 200);
+        }
+    } finally { acIpBusy = false; }
+}
+async function acIpFetch(ip) {
+    if (process.env.IPQS_KEY) {
+        const r = await fetch(`https://ipqualityscore.com/api/json/ip/${process.env.IPQS_KEY}/${encodeURIComponent(ip)}?strictness=1&allow_public_access_points=true`, { signal: AbortSignal.timeout(6000) });
+        const d = await r.json(); if (!d || d.success === false) throw new Error('ipqs');
+        const residential = !!d.proxy && /residential/i.test(d.connection_type || '') && !d.vpn;
+        const risk = d.tor || residential || d.fraud_score >= 90 ? 2 : (d.proxy || d.vpn || d.fraud_score >= 75 || /data center/i.test(d.connection_type || '')) ? 1 : 0;
+        return { risk, why: d.tor ? 'Tor exit' : residential ? 'residential proxy' : d.vpn ? 'VPN' : d.proxy ? 'proxy' : /data center/i.test(d.connection_type || '') ? 'datacentre' : d.fraud_score >= 75 ? `fraud score ${d.fraud_score}` : '',
+            country: String(d.country_code || 'xx').toLowerCase(), tz: d.timezone || '', isp: d.ISP || '', src: 'ipqs' };
+    }
+    const r = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,countryCode,timezone,isp,proxy,hosting,mobile`, { signal: AbortSignal.timeout(6000) });
+    const d = await r.json(); if (!d || d.status !== 'success') throw new Error('ip-api');
+    // a proxy flag on an address that is neither a datacentre nor mobile is most likely a residential proxy
+    const risk = d.proxy && !d.hosting && !d.mobile ? 2 : (d.proxy || d.hosting) ? 1 : 0;
+    return { risk, why: d.proxy && !d.hosting && !d.mobile ? 'residential proxy' : d.proxy ? 'proxy / VPN' : d.hosting ? 'datacentre' : '',
+        country: String(d.countryCode || 'xx').toLowerCase(), tz: d.timezone || '', isp: d.isp || '', src: 'ip-api' };
+}
+function acTzOffset(tz) { try { const s = new Date().toLocaleString('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }); const m = /GMT([+-]\d+)(?::(\d+))?/.exec(s); return m ? +m[1] + (m[2] ? Math.sign(+m[1]) * m[2] / 60 : 0) : 0; } catch (e) { return null; } }
+function acApplyIntel(client, intel) {
+    const a = acState(client);
+    if (intel.country) client.country = intel.country;
+    let risk = intel.risk || 0, why = intel.why || '';
+    // the browser's clock zone far from the address's zone: the connection is being relayed
+    if (a.tz && intel.tz) { const o1 = acTzOffset(a.tz), o2 = acTzOffset(intel.tz); if (o1 != null && o2 != null && Math.abs(o1 - o2) > 2.5) { risk = Math.max(risk, intel.risk ? 2 : 1); why = (why ? why + ', ' : '') + `clock in ${a.tz} but address in ${intel.tz}`; } }
+    if (risk > a.risk) { a.risk = risk; a.riskWhy = why; a.nextCheck = Math.min(a.nextCheck || Infinity, acNow() + rnd(10000, 30000)); }
+}
+
+// ---- per-connection hooks ------------------------------------------------------------------------------------------
+function acOnConnect(client) {
+    acState(client);
+    const b = acBanFor(client); if (b) { acRejectBanned(client, b); return false; }
+    acIpLookup(client, client.ipHash);
+    return true;
+}
+function acOnHello(client, d) {
+    const a = acState(client);
+    a.did = String(d.did || '').replace(/[^\w-]/g, '').slice(0, 64);
+    a.tz = String(d.tz || '').slice(0, 64);
+    a.scr = Array.isArray(d.scr) ? d.scr.slice(0, 3).map(Number) : null;
+    const b = acBanFor(client); if (b) return acRejectBanned(client, b);
+    const intel = AC.ipIntel.get(client.ipHash); if (intel) acApplyIntel(client, intel);
+}
+function acOnAuth(client) { const b = acBanFor(client); if (b) acRejectBanned(client, b); }
+function acOnSpawn(client) {
+    const a = acState(client), now = acNow();
+    if (!a.playSince) a.playSince = now;
+    if (!a.nextCheck) a.nextCheck = now + rnd(20000, 50000);
+    if (!a.nextSnap) a.nextSnap = now + rnd(60000, 180000);
+}
+// called for every input packet – keep it O(1)
+function acOnInput(client, p, d) {
+    const a = client.ac || acState(client), now = acNow();
+    a.inN++;
+    const bits = (d.up ? 1 : 0) | (d.down ? 2 : 0) | (d.left ? 4 : 0) | (d.right ? 8 : 0) | (d.shooting ? 16 : 0);
+    if (bits || d.angle !== a.lastAngle) a.lastActive = now;
+    // key changes while the tab is hidden can't come from a person at the keyboard
+    if (d.hidden && a.lastBits >= 0 && bits !== a.lastBits) a.hidTrans++;
+    a.lastBits = bits; a.lastAngle = d.angle; a.lastHidden = !!d.hidden;
+    // Aegis: the mouse can't be further from the tank than the edge of the screen (the view is ~1843 units wide at
+    // every screen size, × the tank's FOV). Touch aim and World Mode use other camera rules.
+    if (!d.touch && !client.world && client.room && !client.room.isSandbox && Number.isFinite(d.mouseX)) {
+        const lim = 921.6 * tankViewMul(p) * 1.35 + (d.scope && p.tankType === 'Predator' ? SCOPE_DIST * tankViewMul(p) + 300 : 0);
+        if (Math.abs(d.mouseX - p.x) > lim) a.aimOut++; else a.aimIn++;
+    }
+    // Sentinel: aim precision while shooting at a moving enemy (sampled – every 6th packet)
+    if (d.shooting && !client.world && client.room && (++a.aimTick % 6 === 0)) acSampleAim(client, p, d);
+}
+function acSampleAim(client, p, d) {
+    const room = client.room; if (!room.grid) return;
+    let best = null, bd = 900 * 900;
+    room.grid.eachIn(p.x, p.y, 900, 'entities', e => {
+        if (e === p || e.markedForDeletion || !isTankType(e.type) || (e.team && e.team === p.team && room.mode !== 'FFA')) return;
+        const dx = e.x - p.x, dy = e.y - p.y, d2 = dx * dx + dy * dy; if (d2 > 300 * 300 && d2 < bd) { bd = d2; best = e; }
+    });
+    if (!best) return;
+    const dx = best.x - p.x, dy = best.y - p.y, dist = Math.sqrt(bd);
+    const vx = best.vx || 0, vy = best.vy || 0, lateral = Math.abs((vx * dy - vy * dx) / dist);
+    if (lateral < 1.5) return;                                                             // only targets moving across the line of fire count
+    const err = Math.abs(Math.atan2(Math.sin(d.angle - Math.atan2(dy, dx)), Math.cos(d.angle - Math.atan2(dy, dx))));
+    if (err > 0.35) return;                                                                // not aiming at this one at all
+    const A = client.ac.aimErr; A.push(err); if (A.length > 80) A.shift();
+}
+function acOnClose(client) { if (client.ac) client.ac.closed = true; }
+
+// ---- Aegis: integrity reports and snapshots ------------------------------------------------------------------------
+function acRequestCheck(client) {
+    const a = acState(client), n = crypto.randomBytes(6).toString('hex');
+    a.pending = { n, at: acNow(), kind: 'check' };
+    AC.stats.checks++;
+    wsSendObj(client.ws, { type: 'ac_req', n });
+}
+function acRequestSnap(client) {
+    const a = acState(client), n = crypto.randomBytes(6).toString('hex');
+    a.snapPending = { n, at: acNow() };
+    wsSendObj(client.ws, { type: 'ac_snap', n });
+}
+const AC_HARD_NATIVES = new Set(['WebSocket.send', 'Function.toString', 'EventTarget.dispatchEvent']);
+function acOnReport(client, d) {
+    const a = acState(client);
+    if (!a.pending || d.n !== a.pending.n) return;
+    a.pending = null; a.missed = 0;
+    const r = d.r || {}, p = client.player;
+    a.lastReport = { at: acNow(), fov: r.fov, base: r.base, cw: r.cw, ch: r.ch, natives: (r.natives || []).slice(0, 12), globals: (r.globals || []).slice(0, 12),
+        overlays: (r.overlays || []).slice(0, 6), ext: (r.ext || []).slice(0, 6), untrusted: r.untrusted || 0, ver: r.ver };
+    // field of view: the client's own numbers must match what its tank allows (arena only)
+    if (p && !client.world && r.cw > 200 && Number.isFinite(r.fov) && Number.isFinite(r.base)) {
+        const base = 1843.2 / r.cw, exp = base * tankViewMul(p);
+        if (Math.abs(r.base / base - 1) > 0.05) acSignal(client, 'fov_modified', 50, `base zoom ${(+r.base).toFixed(3)} instead of ${base.toFixed(3)}`);
+        else if (r.fov > exp * 1.18 && r.fovT > exp * 1.18) acSignal(client, 'fov_modified', 50, `zoom ${(+r.fov).toFixed(3)} with a ${p.tankType} (max ${exp.toFixed(3)})`);
+    }
+    if (r.globals && r.globals.length) acSignal(client, 'game_code_modified', 40, 'replaced: ' + r.globals.slice(0, 6).join(', '));
+    if (r.natives && r.natives.length) {
+        const hard = r.natives.filter(n => AC_HARD_NATIVES.has(n));
+        acSignal(client, 'client_hooks', hard.length ? 30 : 12, 'hooked: ' + r.natives.slice(0, 6).join(', '));
+    }
+    if (r.overlays && r.overlays.length) acSignal(client, 'overlay', 35, r.overlays.slice(0, 3).map(o => `${o.tag}${o.id ? '#' + o.id : ''} ${o.w}×${o.h}`).join(', '));
+    if (r.untrusted > 30) acSignal(client, 'synthetic_input', 30, `${r.untrusted} scripted key / mouse events`);
+    a.foreign = !!((r.ext && r.ext.length) || (r.natives && r.natives.length) || (r.overlays && r.overlays.length));
+    if (a.foreign) a.nextSnap = Math.min(a.nextSnap, acNow() + rnd(5000, 20000));          // something unusual: take a look
+}
+function acOnSnap(client, d) {
+    const a = acState(client);
+    if (!a.snapPending || d.n !== a.snapPending.n) return;
+    a.snapPending = null;
+    const img = String(d.img || '');
+    if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > 400000) return;
+    const user = client.dbId ? Users.get(client.dbId) : null;
+    const snap = { id: ++AC.snapSeq, at: acNow(), cid: client.cid, user: client.dbId || null, name: (client.player && client.player.name) || (user && user.username) || 'Player',
+        img, thumb: String(d.thumb || '').slice(0, 30000), w: +d.w || 0, h: +d.h || 0, tank: client.player && client.player.tankType, room: client.room ? client.room.id : (client.world ? 'WORLD' : ''),
+        score: Math.round(a.score.aegis), overlays: (d.overlays || 0), verdict: null };
+    if (!/^data:image\/jpeg;base64,/.test(snap.thumb)) snap.thumb = null;
+    AC.snaps.push(snap); if (AC.snaps.length > 30) AC.snaps.shift();
+    a.lastSnapId = snap.id; AC.stats.snaps++;
+    if (AC_AI_KEY && AC.cfg.ai) { AC.aiQueue.push({ snap, client }); if (AC.aiQueue.length > 10) AC.aiQueue.shift(); acAiPump(); }
+}
+const AC_AI_PROMPT = `You are Aegis, the anticheat inspector of the browser game Ditanks (a diep.io-style top-down tank shooter).
+You get one downscaled frame of the game canvas. Decide whether a cheat overlay or a cheat view is visible.
+NORMAL game picture: grey grid background; round coloured tanks with grey rectangular barrels; coloured polygons (squares, triangles, pentagons);
+bullets (circles); triangular drones; name tags and health bars above tanks; a minimap in a bottom corner; a leaderboard/scoreboard panel
+top-right; a score/level bar at the bottom; stat bars bottom-left; tank upgrade icons top-left; chat text; spawn-shield countdown text;
+in World Mode: roads, buildings, cars, trees, a phone, a map and job/prompt panels. All of that is fine, and so are colour themes / reskins.
+CHEAT signs: lines or arrows drawn from the player to other tanks (tracers/ESP), boxes or circles around enemies, aim prediction dots or
+crosshairs that are not part of the game, text listing enemy health/distance, debug info overlays, an extra radar/minimap showing enemies,
+or the whole view zoomed out far beyond normal (tanks and shapes tiny, huge area visible).
+Answer with ONLY a JSON object: {"cheat": true|false, "confidence": 0.0-1.0, "findings": ["short description", ...]}`;
+async function acAiPump() {
+    if (AC.aiBusy || !AC.aiQueue.length) return;
+    const now = acNow();
+    if (now - AC.aiHour.start > 3600000) AC.aiHour = { start: now, n: 0 };
+    if (AC.aiHour.n >= AC.cfg.aiPerHour) return;
+    AC.aiBusy = true;
+    const { snap, client } = AC.aiQueue.shift();
+    try {
+        AC.aiHour.n++; AC.stats.ai++;
+        const r = await fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST', signal: AbortSignal.timeout(30000),
+            headers: { 'content-type': 'application/json', 'x-api-key': AC_AI_KEY, 'anthropic-version': '2023-06-01' },
+            body: JSON.stringify({ model: AC_AI_MODEL, max_tokens: 300, system: AC_AI_PROMPT, messages: [{ role: 'user', content: [
+                { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: snap.img.split(',')[1] } },
+                { type: 'text', text: `Player tank: ${snap.tank || 'unknown'} in ${snap.room || 'arena'}. Is a cheat visible?` }] }] })
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error((j && j.error && j.error.message) || 'HTTP ' + r.status);
+        const text = (j.content || []).map(c => c.text || '').join('');
+        const m = /\{[\s\S]*\}/.exec(text), v = m ? JSON.parse(m[0]) : null;
+        if (!v) throw new Error('unreadable answer');
+        snap.verdict = { cheat: !!v.cheat, confidence: Math.max(0, Math.min(1, +v.confidence || 0)), findings: (v.findings || []).slice(0, 5).map(String), model: AC_AI_MODEL };
+        if (snap.verdict.cheat && client && !client.closed) {
+            const pts = snap.verdict.confidence >= 0.8 ? 45 : snap.verdict.confidence >= 0.6 ? 15 : 0;
+            if (pts) acSignal(client, 'ai_overlay', pts, snap.verdict.findings.join('; '));
+        }
+    } catch (e) { snap.verdict = { error: String(e.message || e).slice(0, 160) }; }
+    finally { AC.aiBusy = false; if (AC.aiQueue.length) setTimeout(acAiPump, 1500); }
+}
+
+// ---- the officers' patrol: every 5 s ------------------------------------------------------------------------------
+setInterval(() => {
+    const now = acNow(), devices = new Map(), ips = new Map();
+    for (const c of allClients) {
+        if (c.closed || !c.ac) continue;
+        const a = c.ac, p = c.player, playing = p && !p.markedForDeletion;
+        // scores cool down (half-life ≈ 12 minutes)
+        a.score.aegis *= 0.995; a.score.sentinel *= 0.995;
+        if (!playing) { a.inN = 0; a.aimOut = a.aimIn = 0; a.hidTrans = 0; continue; }
+        const active = now - a.lastActive < 10000;
+        // input rate: the client sends at most ~60 packets a second
+        if (a.inN > 5 * 140) acSignal(c, 'input_flood', 10, `${Math.round(a.inN / 5)} inputs a second`);
+        a.inN = 0;
+        // aim outside the screen, sustained
+        // (inputs are only sent when they change, plus a keep-alive every 250 ms – so ≥ 20 packets is a sustained 5 s)
+        if (a.aimOut >= 20 && a.aimOut > (a.aimIn + a.aimOut) * 0.7) acSignal(c, 'aim_outside_view', 15, `${a.aimOut} aim points beyond the edge of the view in 5 s`);
+        a.aimOut = a.aimIn = 0;
+        if (a.hidTrans > 6) acSignal(c, 'hidden_tab_control', 15, `${a.hidTrans} key changes while the tab was hidden`);
+        a.hidTrans = 0;
+        // aimbot: consistently near-perfect aim at moving targets
+        if (a.aimErr.length >= 40) {
+            const s = a.aimErr.slice().sort((x, y) => x - y), med = s[s.length >> 1], p90 = s[Math.floor(s.length * 0.9)];
+            if (med < 0.012 && p90 < 0.03) { acSignal(c, 'aim_lock', 20, `median aim error ${(med * 57.3).toFixed(2)}° over ${s.length} shots at moving targets`); a.aimErr.length = 0; }
+        }
+        // non-stop play
+        if (active && a.playSince && now - a.playSince > 8 * 3600000 && (!a.marathonAt || now - a.marathonAt > 3600000)) { a.marathonAt = now; acSignal(c, 'marathon', 10, `${Math.round((now - a.playSince) / 3600000)} hours without a break`); }
+        if (!active && now - a.lastActive > 20 * 60000) a.playSince = now;
+        // movement history for multibox mirroring (one sample per patrol)
+        a.moveHist.push(a.lastBits & 15); if (a.moveHist.length > 24) a.moveHist.shift();
+        if (active) {
+            if (a.did) { if (!devices.has(a.did)) devices.set(a.did, []); devices.get(a.did).push(c); }
+            const roomKey = c.ipHash + '|' + (c.room ? c.room.id : c.world ? 'W' : '');
+            if (!ips.has(roomKey)) ips.set(roomKey, []); ips.get(roomKey).push(c);
+        }
+        // Aegis schedule
+        if (a.pending && now - a.pending.at > 15000) { a.pending = null; if (active && !a.lastHidden) { a.missed++; if (a.missed >= 2) acSignal(c, 'no_integrity_reply', 15, `${a.missed} integrity checks unanswered`); } }
+        if (!a.pending && a.nextCheck && now >= a.nextCheck) {
+            acRequestCheck(c);
+            const hot = a.risk > 0 || a.score.aegis > 20 || a.score.sentinel > 20;
+            a.nextCheck = now + (hot ? rnd(45000, 100000) : rnd(150000, 300000));
+        }
+        if (a.nextSnap && now >= a.nextSnap && !a.snapPending) {
+            const hot = a.risk > 0 || a.foreign || a.score.aegis > 15;
+            if (hot || (AC_AI_KEY && AC.cfg.ai)) acRequestSnap(c);
+            a.nextSnap = now + (hot ? rnd(120000, 240000) : rnd(600000, 900000));
+        }
+        if (a.snapPending && now - a.snapPending.at > 20000) a.snapPending = null;
+    }
+    // several active games from one browser at the same time
+    for (const [did, list] of devices) if (list.length > 1) for (const c of list) acSignal(c, 'multibox_device', 12, `${list.length} games open on this device`);
+    // many active players from one connection in one room: compare their movement for mirrored input
+    for (const [, list] of ips) {
+        if (list.length < 2) continue;
+        if (list.length >= 4) for (const c of list) acSignal(c, 'shared_ip_swarm', 4, `${list.length} players from this connection in one game`);
+        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+            const A = list[i].ac.moveHist, B = list[j].ac.moveHist, n = Math.min(A.length, B.length);
+            if (n < 20) continue;
+            let moving = 0, same = 0;
+            for (let k = 1; k <= n; k++) { const x = A[A.length - k], y = B[B.length - k]; if (x || y) { moving++; if (x === y) same++; } }
+            if (moving >= 15 && same / moving > 0.9) for (const c of [list[i], list[j]]) acSignal(c, 'mirrored_input', 25, `moves ${Math.round(same / moving * 100)}% in step with another player on the same connection`);
+        }
+    }
+    acAiPump();
+}, 5000);
+setInterval(() => { acLoadBans(); acLoadConfig(); }, 60000);
+
+// ---- admin API ------------------------------------------------------------------------------------------------------
+app.get('/api/admin/anticheat', requireAdmin, ah(async (req, res) => {
+    const since = acNow() - 86400000, q = String(req.query.q || '').trim(), status = String(req.query.status || ''), officer = String(req.query.officer || '');
+    const where = ['1=1'], args = [];
+    if (q) { where.push('(username LIKE ? OR user_id LIKE ? OR ip_hash LIKE ? OR CAST(id AS TEXT) = ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`, q.replace('#', '')); }
+    if (status) { where.push('status = ?'); args.push(status); }
+    if (officer) { where.push('officer = ?'); args.push(officer); }
+    const cases = await DB.all(`SELECT id, at, region, officer, user_id, username, ip_hash, device, score, risk, signals, action, until, status, backup IS NOT NULL AS hasBackup FROM ac_cases WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 150`, ...args);
+    const day = await DB.all('SELECT officer, action, COUNT(*) n FROM ac_cases WHERE at > ? GROUP BY officer, action', since);
+    const bans = await DB.get('SELECT COUNT(*) n FROM ac_bans WHERE lifted=0 AND (until=0 OR until>?)', acNow());
+    res.json({ cfg: AC.cfg, defaults: AC_DEFAULT_CFG, officers: AC_OFFICERS, signals: Object.fromEntries(Object.entries(AC_SIGNALS).map(([k, v]) => [k, { officer: v.o, why: v.why, serious: v.serious }])),
+        ai: { configured: !!AC_AI_KEY, model: AC_AI_MODEL, usedThisHour: AC.aiHour.n }, ipProvider: process.env.IPQS_KEY ? 'IPQualityScore (residential proxies)' : 'ip-api.com (VPNs, proxies, datacentres)',
+        day, activeBans: bans ? bans.n : 0, cases: cases.map(c => ({ ...c, signals: JSON.parse(c.signals || '{}') })) });
+}));
+app.get('/api/admin/anticheat/case/:id', requireAdmin, ah(async (req, res) => {
+    const c = await DB.get('SELECT * FROM ac_cases WHERE id=?', +req.params.id); if (!c) return res.status(404).json({ error: 'No such case.' });
+    const bans = await DB.all('SELECT * FROM ac_bans WHERE case_id=?', c.id);
+    res.json({ ...c, signals: JSON.parse(c.signals || '{}'), evidence: JSON.parse(c.evidence || '{}'), backup: c.backup ? JSON.parse(c.backup) : null, bans });
+}));
+app.post('/api/admin/anticheat/case/:id/pardon', requirePerm('players.mod'), ah(async (req, res) => {
+    const id = +req.params.id, c = await DB.get('SELECT id, user_id, device, ip_hash FROM ac_cases WHERE id=?', id); if (!c) return res.status(404).json({ error: 'No such case.' });
+    await DB.tx([["UPDATE ac_bans SET lifted=1 WHERE case_id=?", [id]], ["UPDATE ac_cases SET status='pardoned' WHERE id=?", [id]]]);
+    await acLoadBans(); audit(req, 'anticheat:pardon', `case #${id}`);
+    res.json({ ok: true });
+}));
+app.post('/api/admin/anticheat/case/:id/restore', requirePerm('accounts.edit'), ah(async (req, res) => {
+    try { await acRestore(+req.params.id); audit(req, 'anticheat:restore', `case #${req.params.id}`); res.json({ ok: true }); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+}));
+app.post('/api/admin/anticheat/bans/:id/lift', requirePerm('players.mod'), ah(async (req, res) => {
+    await DB.run('UPDATE ac_bans SET lifted=1 WHERE id=?', +req.params.id); await acLoadBans(); audit(req, 'anticheat:unban', `ban #${req.params.id}`); res.json({ ok: true });
+}));
+app.get('/api/admin/anticheat/bans', requireAdmin, ah(async (req, res) => {
+    res.json(await DB.all('SELECT * FROM ac_bans WHERE lifted=0 AND (until=0 OR until>?) ORDER BY id DESC LIMIT 200', acNow()));
+}));
+app.post('/api/admin/anticheat/config', requirePerm('settings'), ah(async (req, res) => {
+    const b = req.body || {}, c = { ...AC.cfg };
+    if (['enforce', 'observe'].includes(b.mode)) c.mode = b.mode;
+    if (typeof b.ai === 'boolean') c.ai = b.ai;
+    if (typeof b.exemptStaff === 'boolean') c.exemptStaff = b.exemptStaff;
+    for (const k of ['warn', 'kick', 'ban']) if (Number.isFinite(+b[k])) c[k] = Math.max(10, Math.min(400, Math.round(+b[k])));
+    if (Number.isFinite(+b.aiPerHour)) c.aiPerHour = Math.max(0, Math.min(600, Math.round(+b.aiPerHour)));
+    if (Number.isFinite(+b.wipeAfterBans)) c.wipeAfterBans = Math.max(1, Math.min(10, Math.round(+b.wipeAfterBans)));
+    if (!(c.warn < c.kick && c.kick < c.ban)) return res.status(400).json({ error: 'Thresholds must go up: warn < kick < ban.' });
+    AC.cfg = c; await DB.run("INSERT OR REPLACE INTO ac_config (k, v) VALUES ('cfg', ?)", JSON.stringify(c));
+    audit(req, 'anticheat:config', JSON.stringify(c)); res.json({ ok: true, cfg: c });
+}));
+// region-specific: what this region's officers see right now
+app.get('/api/admin/anticheat/live', requireAdmin, (req, res) => {
+    const list = [];
+    for (const c of allClients) {
+        if (!c.ac || c.closed) continue; const a = c.ac, u = c.dbId ? Users.get(c.dbId) : null;
+        if (!c.player && a.score.aegis < 1 && a.score.sentinel < 1) continue;
+        list.push({ cid: c.cid, name: (c.player && c.player.name) || (u && u.username) || 'Player', user: c.dbId || null, aegis: Math.round(a.score.aegis), sentinel: Math.round(a.score.sentinel),
+            risk: a.risk, riskWhy: a.riskWhy, country: c.country, room: c.room ? c.room.id : c.world ? 'WORLD' : '', signals: acTopSignals(a).slice(0, 4).map(([k, s]) => ({ k, n: s.n, detail: s.detail })),
+            nextCheck: a.nextCheck ? Math.max(0, a.nextCheck - acNow()) : null, lastReport: a.lastReport ? acNow() - a.lastReport.at : null });
+    }
+    list.sort((x, y) => (y.aegis + y.sentinel) - (x.aegis + x.sentinel));
+    res.json({ region: REGION.id, players: list.slice(0, 60), stats: AC.stats, ai: { configured: !!AC_AI_KEY, queue: AC.aiQueue.length, usedThisHour: AC.aiHour.n } });
+});
+app.get('/api/admin/anticheat/snapshots', requireAdmin, (req, res) => {
+    res.json(AC.snaps.slice().reverse().map(s => ({ id: s.id, at: s.at, name: s.name, user: s.user, tank: s.tank, room: s.room, score: s.score, img: s.img, verdict: s.verdict, overlays: s.overlays })));
+});
+app.post('/api/admin/anticheat/scan/:cid', requirePerm('players.mod'), (req, res) => {
+    const c = [...allClients].find(x => x.cid === +req.params.cid && !x.closed);
+    if (!c || !c.player) return res.status(404).json({ error: 'That player is not in a game.' });
+    acState(c); acRequestCheck(c); acRequestSnap(c); audit(req, 'anticheat:scan', (c.player && c.player.name) || String(c.cid));
+    res.json({ ok: true });
+});
+
 
 
 // ===================== ROUTING =====================
@@ -1742,7 +2316,6 @@ app.get('/api/admin/world', requireAdmin, (req, res) => {
 });
 app.post('/api/admin/world/regenerate', requirePerm('world.edit'), (req, res) => {
     if (req.body.confirm !== 'REGENERATE') return res.status(400).json({ error: 'Type REGENERATE to confirm.' });
-    if (!WL) return res.status(400).json({ error: 'The world is still loading.' });
     worldRegenerate(); audit(req, 'world:regenerate', 'seed ' + WSEED); res.json({ success: true, seed: WSEED });
 });
 app.post('/api/admin/world/company', requirePerm('world.edit'), (req, res) => {
@@ -1930,7 +2503,7 @@ app.use((req, res, next) => {
 // ===================== HTTP & WEBSOCKET SERVER =====================
 
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ server, maxPayload: 512 * 1024 });     // the largest real message (an anticheat snapshot) is ~150 KB
 
 // ===================== GAME CLASSES =====================
 
@@ -4155,9 +4728,10 @@ function updateRoom(room) {
 
 // ===================== GAME TICK =====================
 
-// Rooms nobody is watching (no connections for EMPTY_ROOM_GRACE) are simulated at a quarter of the rate: the bots keep
-// living, but an idle server uses a fraction of the CPU. The first player to connect brings the room back to full speed.
-const EMPTY_ROOM_GRACE = 30000, EMPTY_ROOM_EVERY = 4;
+// Rooms nobody is watching use (almost) no CPU: after EMPTY_ROOM_GRACE without a single connection (players or menu
+// spectators) they run at a quarter of the rate, and after EMPTY_ROOM_FREEZE they stop completely. The first person
+// to connect brings the room straight back to full speed, bots and all.
+const EMPTY_ROOM_GRACE = 20000, EMPTY_ROOM_EVERY = 4, EMPTY_ROOM_FREEZE = 60000;
 let gameTickN = 0;
 setInterval(() => { 
     gameTickN++;
@@ -4166,6 +4740,7 @@ setInterval(() => {
         if (room.tickSalt === undefined) room.tickSalt = Math.floor(Math.random() * EMPTY_ROOM_EVERY);   // spread the idle rooms over different ticks
         if (room.clients.length) room.emptySince = 0;
         else if (!room.emptySince) room.emptySince = now;
+        if (room.emptySince && now - room.emptySince > EMPTY_ROOM_FREEZE) continue;
         if (room.emptySince && now - room.emptySince > EMPTY_ROOM_GRACE && (gameTickN + (room.tickSalt || 0)) % EMPTY_ROOM_EVERY) continue;
         updateRoom(room);
     }
@@ -6272,7 +6847,31 @@ function rectDist(x, y, r) { const dx = Math.max(r.x - x, 0, x - (r.x + r.w)), d
 // worldInit (once, at startup): read the seed, build the layout (pure CPU work), migrate old saves, then load company
 // levels, house ownership and parked cars – every database step awaited from the worker.
 let WORLD_READY = null;
-function ensureWorld() { return WORLD_READY || (WORLD_READY = worldInit()); }
+function ensureWorld() { return WORLD_READY || (WORLD_READY = worldInit().catch(e => { WORLD_READY = null; throw e; })); }
+// ---- World Mode memory -------------------------------------------------------------------------------------------
+// The world layout and everything derived from it is ~300 MB. It is built when the first player joins World Mode and
+// released after WORLD_IDLE_UNLOAD_MIN minutes (default 20) with nobody in it. Everything that matters is already in
+// the database (players save on leaving, houses / companies / cars save as they change), so the next join rebuilds it.
+const WORLD_IDLE_UNLOAD_MS = Math.max(0, +(process.env.WORLD_IDLE_UNLOAD_MIN ?? 20)) * 60000;
+let worldEmptySince = 0;
+function worldUnload() {
+    if (!WL || worldClients.size || taxiRides.size) return false;
+    traffic.length = 0; peds.length = 0;
+    worldRoom.entities = []; worldRoom.bullets = []; worldRoom.drones = [];
+    for (const k of Object.keys(interiorRooms)) delete interiorRooms[k];
+    houseOwner.clear(); parkedCars.clear(); junctionMap.clear(); roadNodes.clear(); pcarKeys.clear(); lineRoads.clear();
+    AIR_DUR.clear(); AIR_NET = null; AIR_SLOTS.clear(); AIR_OCC.clear(); AIR_HORIZON = 0; AIR_SLOT_LOG = [];
+    companyState.clear(); interiorDefs.clear(); fieldLastActive.clear();
+    WL = null; WORLD_READY = null; worldEmptySince = 0;
+    console.log('[World] nobody has played World Mode for a while – released its memory (it rebuilds on the next join).');
+    return true;
+}
+setInterval(() => {
+    if (!WL || !WORLD_IDLE_UNLOAD_MS) return;
+    if (worldClients.size || taxiRides.size) { worldEmptySince = 0; return; }
+    if (!worldEmptySince) worldEmptySince = Date.now();
+    else if (Date.now() - worldEmptySince > WORLD_IDLE_UNLOAD_MS) worldUnload();
+}, 30000);
 async function worldInit() {
     let row = await DB.get('SELECT seed, layout_version FROM world_meta WHERE id=1');
     if (!row) {
@@ -6378,6 +6977,11 @@ async function worldMigrateLayout(fromVersion) {
 // New seed: the layout is rebuilt here and now (no gap without a world); the database catches up in one transaction.
 function worldRegenerate() {
     const seed = crypto.randomInt(1, 0x7fffffff);
+    if (!WL) {                                          // not loaded right now: just change the seed; the next join builds it
+        DB.wtx([['DELETE FROM world_meta WHERE id=1'], ['DELETE FROM world_houses'], ['UPDATE world_players SET car_x=NULL, car_y=NULL, car_a=NULL'],
+            ['INSERT INTO world_meta(id,seed,created_at,layout_version) VALUES(1,?,?,?)', [seed, Date.now(), WORLD_LAYOUT_VERSION]]]);
+        WSEED = seed; WORLD_READY = null; return;
+    }
     DB.wtx([['DELETE FROM world_meta WHERE id=1'], ['DELETE FROM world_houses'], ['UPDATE world_players SET car_x=NULL, car_y=NULL, car_a=NULL'],
         ['INSERT INTO world_meta(id,seed,created_at,layout_version) VALUES(1,?,?,?)', [seed, Date.now(), WORLD_LAYOUT_VERSION]]]);
     for (const c of [...worldClients]) sendWorld(c, 'world_reload');
@@ -6623,6 +7227,7 @@ function worldGoto(client, scene, x, y) {
     if (scene === 'ext' && WL) { const pos = { x, y }; layoutPushOut(WL, pos, ent.radius); ent.x = pos.x; ent.y = pos.y; }
     room.entities.push(ent); room.clients.push(client);
     client.room = room; client.player = ent; client.spectatingId = null;
+    acOnSpawn(client);
     w.scene = scene; w.dead = false; w.task = null; w.promptKey = null; w.invulnerableUntil = Date.now() + 2500;
     if (ent) { ent.shieldUntil = w.invulnerableUntil; ent.shieldBreakOnInput = false; }   // (it used to be set but never checked)
     if (scene === 'ext') w.ext = { x: ent.x, y: ent.y };
@@ -8456,19 +9061,11 @@ wss.on('connection', (ws, req) => {
 
     let client = { ws: ws, player: null, room: null, spectatingId: null, ipHash: ipHash, country: 'xx', cid: ++clientSeq, connectedAt: Date.now() };
     allClients.add(client);
+    if (!acOnConnect(client)) { allClients.delete(client); client.closed = true; return; }   // banned by an officer
     if (GameConfig.motd) wsSendObj(ws, { type: 'broadcast', msgType: 'motd', message: GameConfig.motd });
     if (GameConfig.maintenance) wsSendObj(ws, { type: 'broadcast', msgType: 'maintenance', message: 'Maintenance mode is on – new games cannot be started for now.' });
 
-    if (rawIp && !rawIp.includes('127.0.0.1') && !rawIp.includes('::1') && !rawIp.startsWith('192.168.')) {
-        fetch(`http://ip-api.com/json/${rawIp}?fields=status,countryCode`)
-            .then(res => res.json())
-            .then(data => {
-                if (data.status === 'success') {
-                    client.country = data.countryCode.toLowerCase();
-                }
-            })
-            .catch(err => console.error("GeoIP lookup failed:", err));
-    }
+    // the country flag comes from Sentinel's address check (acIpLookup), which also spots proxies and VPNs
 
     ws.on('message', (message, isBinary) => {
     let data;
@@ -8501,7 +9098,9 @@ wss.on('connection', (ws, req) => {
                         angle: view.getFloat32(2, true),
                         mouseX: view.getFloat32(6, true),
                         mouseY: view.getFloat32(10, true),
-                        acted: buffer.byteLength > 14 ? !!(view.getUint8(14) & 1) : false   // moved the mouse / pressed a key since spawning
+                        acted: buffer.byteLength > 14 ? !!(view.getUint8(14) & 1) : false,   // (old spawn-shield flag, unused)
+                        hidden: buffer.byteLength > 14 ? !!(view.getUint8(14) & 2) : false,  // the game's tab is hidden
+                        touch: buffer.byteLength > 14 ? !!(view.getUint8(14) & 4) : false    // aiming by touch (mobile)
                     };
 
                     break;
@@ -8525,6 +9124,9 @@ wss.on('connection', (ws, req) => {
     if (!data) return;
 
 
+        if (data.type === 'ac_hello') { acOnHello(client, data); return; }
+        if (data.type === 'ac_res') { acOnReport(client, data); return; }
+        if (data.type === 'ac_snap_res') { acOnSnap(client, data); return; }
         if (data.type === 'world_join') { afterAuth(client, () => worldJoin(client)); return; }
         if (data.type && data.type.startsWith('world_') && data.type !== 'world_join') { worldHandle(client,data); return; }
         if(data.type === 'ping') {
@@ -8585,6 +9187,7 @@ wss.on('connection', (ws, req) => {
             }
             
             client.player = new Entity(room, px, py, 'tank', data.name || "Unnamed", team, true, ws);
+            acOnSpawn(client);
             if (room.mode !== 'WORLD' && !room.isSandbox) giveSpawnShield(client.player, PLAYER_SPAWN_SHIELD_MS, true);   // every public arena
             if (sandboxMode && !room.isSandbox) {            // a private sandbox always starts you at level 1
                 client.player.addXP(SANDBOX_SPAWN_SCORE);
@@ -8607,6 +9210,7 @@ wss.on('connection', (ws, req) => {
             if (p.shieldBreakOnInput && p.shieldUntil > Date.now() && Date.now() - (p.shieldFrom || 0) > SHIELD_GRACE_MS &&
                 (data.up || data.down || data.left || data.right || data.shooting || data.repel)) dropShield(p);
             p.inputs = data;
+            acOnInput(client, p, data);
         }
         else if (data.type === 'upgradeStat' && client.player && !client.player.markedForDeletion) {
             let i = data.statIndex;
@@ -8636,6 +9240,7 @@ wss.on('connection', (ws, req) => {
                 if (client.dbId !== user.id) { Users.unref(client.dbId); Users.ref(user.id); }
                 client.dbId = user.id;
                 staffRole(user.id, user.username).catch(() => {});      // warms the staff cache (maintenance bypass)
+                acOnAuth(client);
                 if (client.player) client.player.nameColor = user.selected_color;
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: user }));
             }).catch(err => console.error('[Auth]', err.message)).finally(() => { if (client.authP === p) client.authPending = false; });
@@ -8666,7 +9271,7 @@ wss.on('connection', (ws, req) => {
     });
 
     ws.on('close', () => {
-        client.closed = true; allClients.delete(client);
+        client.closed = true; allClients.delete(client); acOnClose(client);
         if (client.world) { worldOnDisconnect(client); }
         if (client.dbId) Users.unref(client.dbId);
         if (client.player) {
@@ -9259,11 +9864,14 @@ async function serverStart() {
     await DB.op('seedAchievements', ACHIEVEMENTS);
     await loadGameConfig();
     await loadIcons();
+    await acLoadConfig(); await acLoadBans();
     for (const r of await DB.all('SELECT ip_hash FROM banned_ips_v2')) bannedIps.add(r.ip_hash);
     for (const [id, mode] of DEFAULT_ROOMS) rooms[id] = new Room(id, mode, { ...(ROOM_DEFAULTS[mode] || {}), ...((await loadLobbyConfig(id)) || {}) });
 
-    await ensureWorld();
-    console.log(`[Startup] Database and world ready in ${Date.now() - t0} ms.`);
+    // World Mode is built when the first player enters it (and released again when nobody has used it for a while),
+    // so a server that is only running arenas doesn't hold its ~300 MB. WORLD_PRELOAD=true builds it at startup.
+    if (process.env.WORLD_PRELOAD === 'true') await ensureWorld();
+    console.log(`[Startup] Database ready in ${Date.now() - t0} ms${WL ? ' (world built)' : ' (World Mode loads on first use)'}.`);
     if (DEPLOY.discordBot) discordLogin(); else console.log('[Discord] bot not started (local mode – set LOCAL_DISCORD_BOT=true to run it here too)');
     server.listen(DEPLOY.port, DEPLOY.host, () => {
         console.log(`server is live – ${DEPLOY.target} mode on ${DEPLOY.host}:${DEPLOY.port} (${REGION.isHub ? DEPLOY.baseUrl : REGION.publicUrl}) – region ${REGION.name}${REGION.isHub ? ' [hub]' : ''}`);
