@@ -147,6 +147,15 @@
             #color-menu { max-height: calc(100vh - 20px); overflow-y: auto; }
         }
 
+        /* ad slots (public/ads.js): hidden unless ads are set up; the label only shows once an ad has really loaded */
+        .ad-slot { display: none; text-align: center; line-height: 0; }
+        .ad-slot.on { display: block; }
+        .ad-slot::before { content: 'Advertisement'; display: block; font: 11px/14px sans-serif; color: #ccc; margin-bottom: 3px; visibility: hidden; }
+        .ad-slot:has(ins[data-ad-status="filled"])::before { visibility: visible; }
+        .ad-slot ins[data-ad-status="unfilled"] { display: none !important; }
+        #ad-menu { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 1; }
+        @media (max-width: 760px), (max-height: 640px) { #ad-menu { position: static; transform: none; margin: 14px auto 0; } }
+        #ad-death { margin-top: 30px; }
         #menu-box {
             background: #eee; padding: 30px; border-radius: 10px;
             border: 5px solid #555; text-align: center;
@@ -1108,8 +1117,9 @@
         </div>
 
         <button id="settings-btn" type="button" onclick="toggleSettings()"><span data-ico="palette"></span> Appearance &amp; graphics</button>
-        <div class="legal-links"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a></div>
+        <div class="legal-links"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a><span class="ads-privacy" style="display:none"> · <a href="#" onclick="Ads.privacy();return false">Privacy &amp; cookie settings</a></span></div>
     </div>
+    <div id="ad-menu" class="ad-slot"></div>
 
     <!-- Colour customisation panel -->
     <div id="color-menu">
@@ -1181,6 +1191,7 @@
         <div class="ds-stat">Level: <span id="ds-level"></span></div>
         <div class="ds-stat">Time Alive: <span id="ds-time"></span></div>
         <button class="btn" onclick="continueToMenu()" style="margin-top:20px;">Continue</button>
+        <div id="ad-death" class="ad-slot"></div>
     </div>
 </div>
 
@@ -1589,6 +1600,7 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
      SCRIPTS
 ============================================= -->
 <script src="/icons.js"></script>
+<script src="/ads.js"></script>
 <script src="/client.js"></script>
 <script>
     /* -----------------------------------------------
