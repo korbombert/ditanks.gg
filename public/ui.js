@@ -1,0 +1,501 @@
+// =====================================================================================================================
+// DITANKS UI – menu, windows and screens around the game (loaded after client.js, which it builds on):
+//   account card (avatar, coins, region), shop, achievements, profile & statistics, leaderboard with filters,
+//   changelog list, settings tabs, the death summary, notices, first-game hints, hotkeys, Discord button and the
+//   height-aware mobile scoreboard. Functions client.js calls by name (openShop, openAchievements, fetchLeaderboard…)
+//   are replaced here, so the game code keeps calling the same names.
+// =====================================================================================================================
+(function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmt = n => Math.floor(Number(n) || 0).toLocaleString();
+    const icon = n => (window.ico ? window.ico(n) : '');
+    const LS = {
+        get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+    };
+    const SITE = window.SITE_CFG || {};
+    const isTouch = () => document.documentElement.classList.contains('touch');
+    const inGame = () => { const g = $('game-ui'); return !!g && getComputedStyle(g).display !== 'none'; };
+    const menuOpen = () => { const m = $('menu-overlay'); return !!m && m.style.display !== 'none' && getComputedStyle(m).display !== 'none'; };
+    const deathOpen = () => { const d = $('death-screen'); return !!d && d.style.display === 'flex'; };
+    const dur = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`; };
+    const MODE_COLORS = { FFA: '#3fd3d6', '2TDM': '#69c944', '4TDM': '#e2484d', MAZE: '#e3c33a', SANDBOX: '#8a4be6', TAG: '#4a7be0' };
+    const UI = window.UI = {};
+    // client.js keeps these in top-level let / const (shared by name between scripts, but not on window)
+    const prof = () => (typeof myProfile !== 'undefined' ? myProfile : null);
+
+    // ---------- options (Settings → Gameplay) ----------
+    const OPTS = { hints: 1, toasts: 1, 'confirm-exit': 1, 'big-names': 0 };
+    const opt = k => LS.get('opt_' + k, String(OPTS[k] ? 1 : 0)) === '1';
+    function applyOpts() { window.UI_NAME_SCALE = opt('big-names') ? 1.3 : 1; }
+    for (const k of Object.keys(OPTS)) {
+        const el = $('opt-' + k); if (!el) continue;
+        el.checked = opt(k);
+        el.addEventListener('change', () => { LS.set('opt_' + k, el.checked ? '1' : '0'); applyOpts(); });
+    }
+    applyOpts();
+
+    // ---------- notices ----------
+    UI.toast = function (html, kind, ms) {
+        if (!opt('toasts') && kind !== 'force') return;
+        const box = $('ui-toasts'); if (!box) return;
+        const t = document.createElement('div'); t.className = 'ui-toast ' + (kind || ''); t.innerHTML = html; box.appendChild(t);
+        while (box.children.length > 4) box.firstChild.remove();
+        setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 260); }, ms || 2200);
+    };
+
+    // ---------- windows ----------
+    const MODALS = ['shop-modal', 'achievements-modal', 'leaderboard-modal', 'profile-modal', 'help-modal', 'full-changelog-modal'];
+    const backdrop = document.createElement('div'); backdrop.id = 'ui-backdrop'; document.body.appendChild(backdrop);
+    const isOpen = id => { const m = $(id); return !!m && m.style.display === 'block'; };
+    function openModal(id) {
+        for (const m of MODALS) if (m !== id && $(m)) $(m).style.display = 'none';
+        const el = $(id); if (!el) return; el.style.display = 'block'; el.scrollTop = 0; backdrop.classList.add('on');
+    }
+    function closeModal(id) { const el = $(id); if (el) el.style.display = 'none'; if (!MODALS.some(isOpen)) backdrop.classList.remove('on'); }
+    UI.open = openModal; UI.close = closeModal;
+    backdrop.addEventListener('click', () => MODALS.forEach(closeModal));
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        const open = MODALS.filter(isOpen);
+        if (open.length) { open.forEach(closeModal); e.stopImmediatePropagation(); e.preventDefault(); }
+    }, true);
+
+    // ---------- name colours (plain, two-tone, animated) in the page ----------
+    // nameStyleAttr (client.js) gives the class / style for a colour id; this wraps a name in it
+    UI.nameHtml = (text, color, cls) => { const a = window.nameStyleAttr ? nameStyleAttr(color) : { cls: '', style: `color:${color || '#fff'}` }; return `<span class="${cls || ''} ${a.cls}" style="${a.style}">${esc(text)}</span>`; };
+
+    // ---------- account card ----------
+    const avatarColor = s => { let h = 0; for (const ch of String(s || '?')) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 50%)`; };
+    function setAvatar(wrap, img, fb, url, name) {
+        if (!wrap) return;
+        fb.textContent = (String(name || '?').trim()[0] || '?').toUpperCase();
+        wrap.style.background = avatarColor(name);
+        if (!url) { wrap.classList.add('no-img'); return; }
+        img.onerror = () => wrap.classList.add('no-img');
+        img.onload = () => { wrap.classList.remove('no-img'); wrap.style.background = '#dfe4e8'; };
+        if (img.getAttribute('src') !== url) img.src = url; else if (img.complete && img.naturalWidth) img.onload();
+    }
+    const isSub = p => !!p && (p.sub_until || 0) > Date.now();
+    UI.account = function () {
+        const p = prof(); if (!p) return;
+        setAvatar($('acc-avatar'), $('ui-pfp'), $('ui-pfp-fallback'), p.pfp, p.username);
+        $('ui-coins').textContent = fmt(p.coins);
+        $('ui-sub').style.display = isSub(p) ? '' : 'none';
+        const nameEl = $('ui-username'); nameEl.textContent = p.username || 'Player';
+        updateAchCount();
+        if (isOpen('shop-modal')) renderShop();
+        // spot new unlocks (from the shop) for a notice
+        let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
+        if (UI._lastUnlocked) for (const c of un) if (!UI._lastUnlocked.includes(c)) { const it = catalogue().find(i => i.id === c); if (it) UI.toast(`${icon('palette')} Unlocked ${UI.nameHtml(it.name, it.id, 'nm-toast')}`, 'good', 2600); }
+        UI._lastUnlocked = un;
+        if (UI._lastColor && UI._lastColor !== p.selected_color) { const it = catalogue().find(i => i.id === p.selected_color); UI.toast(`${icon('check')} Name colour: ${it ? esc(it.name) : 'White'}`, 'good'); }
+        UI._lastColor = p.selected_color;
+    };
+    const _updateAccountUI = window.updateAccountUI;
+    window.updateAccountUI = function () { try { _updateAccountUI && _updateAccountUI(); } catch (e) { console.error(e); } UI.account(); };
+    function updateAchCount() {
+        const el = $('ach-count'); if (!el) return;
+        const total = typeof achievementsData !== 'undefined' ? achievementsData.length : 0;
+        const got = typeof unlockedAchievements !== 'undefined' ? unlockedAchievements.length : 0;
+        el.textContent = total ? `${got}/${total}` : '';
+    }
+
+    // region picker lives in the account card (logged-in players only); guests get the closest region automatically
+    const _renderRegionPick = window.renderRegionPick;
+    window.renderRegionPick = function () {
+        _renderRegionPick && _renderRegionPick();
+        const box = $('acc-region'); if (!box) return;
+        const many = typeof REGIONS !== 'undefined' && REGIONS.length > 1;
+        box.style.display = many ? '' : 'none';
+        // a small button – globe + short code (EU, NA…); the list keeps the full names and pings
+        const btn = box.querySelector('.mdd-btn'), r = typeof gameRegion !== 'undefined' ? gameRegion : null;
+        if (many && btn && r) {
+            const code = String(r.id || '').toUpperCase().slice(0, 4), ping = typeof regionPing !== 'undefined' && regionPing.has(r.id) ? regionPing.get(r.id) + ' ms' : '';
+            btn.innerHTML = icon('globe') + `<span class="rg-code">${esc(code)}</span>`;
+            btn.title = `Region: ${r.name}${ping ? ' · ' + ping : ''}`;
+            btn.setAttribute('aria-label', `Region: ${r.name}`);
+        }
+    };
+
+    // ---------- settings: one window with tabs (menu and in game) ----------
+    window.toggleSettings = function () { igSettings(); };
+    document.querySelectorAll('#color-menu .set-tab').forEach(t => t.addEventListener('click', () => {
+        document.querySelectorAll('#color-menu .set-tab').forEach(x => x.classList.toggle('on', x === t));
+        document.querySelectorAll('#color-menu .set-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === t.dataset.pane));
+        LS.set('setTab', t.dataset.pane);
+    }));
+    { const last = LS.get('setTab', ''); const t = last && document.querySelector(`#color-menu .set-tab[data-pane="${last}"]`); if (t) t.click(); }
+    // the in-game window has its own close button; give the menu's copy one too (it's the same window)
+    {
+        const ov = $('ig-settings'); if (ov) ov.addEventListener('click', e => { if (e.target === ov) igSettings(false); });
+        if (ov && !ov.querySelector('.igs-x')) { const x = document.createElement('button'); x.className = 'igs-x'; x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Close settings'); x.onclick = () => igSettings(false); ov.querySelector('.igs-box').appendChild(x); }
+    }
+
+    // ---------- shop ----------
+    let CATALOGUE = null;
+    const catalogue = () => (CATALOGUE && CATALOGUE.colors) || (typeof shopItems !== 'undefined' && shopItems.colors) || [];
+    fetch('/api/shop').then(r => r.ok ? r.json() : null).then(c => { if (c && c.colors) { CATALOGUE = c; if (isOpen('shop-modal')) renderShop(); } }).catch(() => { });
+    let shopTab = 'colors', previewColor = null;
+    window.openShop = function () { if (!prof()) { UI.toast(`${icon('lock')} Log in to use the shop`, 'bad'); return; } shopTab = 'colors'; previewColor = null; openModal('shop-modal'); renderShop(); };
+    window.openLibrary = window.openShop;
+    window.switchTab = function (tab, btn) {
+        shopTab = tab;
+        document.querySelectorAll('.shop-tab').forEach(b => b.classList.toggle('active', btn ? b === btn : (b.getAttribute('onclick') || '').includes(tab)));
+        renderShop();
+    };
+    window.renderShopContent = () => renderShop();
+    function shopSend(type, id) {
+        if (typeof ws === 'undefined' || !ws || ws.readyState !== 1) { UI.toast('Not connected – try again in a moment.', 'bad'); return; }
+        wsSendObj({ type, category: 'colors', itemId: id });
+    }
+    function setPreview(color) {
+        const p = prof() || {};
+        const name = ($('nameInput') && $('nameInput').value.trim()) || p.username || 'Tank';
+        const el = $('shop-preview-name'); if (!el) return;
+        const a = window.nameStyleAttr ? nameStyleAttr(color || p.selected_color || '#ffffff') : { cls: '', style: '' };
+        el.className = a.cls; el.setAttribute('style', a.style + (a.cls ? ';text-shadow:none;filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000)' : ''));
+        el.textContent = name;
+    }
+    function renderShop() {
+        const box = $('shop-content'), p = prof(); if (!box || !p) return;
+        $('shop-coins').textContent = fmt(p.coins);
+        setPreview(previewColor);
+        if (shopTab !== 'colors') {
+            box.innerHTML = `<div class="shop-note">${icon('tank')} Tank skins are on the way – they'll show up here first. Coins you save now will work for them.</div>`;
+            return;
+        }
+        let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
+        const sub = isSub(p), items = catalogue();
+        const card = it => {
+            const eq = (p.selected_color || '#ffffff') === it.id, owned = it.id === '#ffffff' || (it.sub ? sub : un.includes(it.id));
+            let btn;
+            if (eq) btn = `<button class="ui-btn grey sm" disabled>Equipped</button>`;
+            else if (owned) btn = `<button class="ui-btn sm" data-act="equip" data-id="${esc(it.id)}">Equip</button>`;
+            else if (it.sub) btn = `<button class="ui-btn gold sm" disabled>${icon('lock')} Subscribers</button>`;
+            else { const ok = (p.coins || 0) >= it.cost; btn = `<button class="ui-btn green sm" data-act="buy" data-id="${esc(it.id)}" data-cost="${it.cost}" ${ok ? '' : 'disabled title="Not enough coins"'}>${icon('coin')} ${fmt(it.cost)}</button>`; }
+            const a = window.nameStyleAttr ? nameStyleAttr(it.id) : { cls: '', style: `color:${it.id}` };
+            return `<div class="shop-card${eq ? ' equipped' : ''}" data-id="${esc(it.id)}"><span class="sc-name ${a.cls ? 'nm-fancy ' + a.cls : ''}" style="${a.style}">${esc(it.name)}</span>${owned && !eq && !it.sub ? '<span class="sc-owned">Owned</span>' : ''}${btn}</div>`;
+        };
+        const sec = (title, note, list) => list.length ? `<div class="shop-section"><div class="shop-section-head"><b>${title}</b><small>${note}</small></div><div class="shop-grid">${list.map(card).join('')}</div></div>` : '';
+        box.innerHTML =
+            sec('Classic', '5,000 coins each', [{ id: '#ffffff', name: 'White', cost: 0, tier: 'classic' }, ...items.filter(i => i.tier === 'classic')]) +
+            sec('Exotic', '12,500 coins · two-tone gradients', items.filter(i => i.tier === 'exotic')) +
+            `<div class="shop-section"><div class="shop-section-head"><b>Animated</b><small>${sub ? 'included with your subscription' : 'subscriber-only'}</small></div>` +
+            `<div class="shop-note${sub ? ' sub-on' : ''}">${sub ? `★ Subscription active until ${new Date(p.sub_until).toLocaleDateString()} – every animated colour is yours.` : '★ Animated and shiny names come with the Ditanks subscription, which is coming soon.'}</div>` +
+            `<div class="shop-grid">${items.filter(i => i.tier === 'animated').map(card).join('')}</div></div>`;
+    }
+    document.addEventListener('click', e => {
+        const b = e.target.closest('#shop-content [data-act]'); if (!b) return;
+        const id = b.dataset.id;
+        if (b.dataset.act === 'equip') { shopSend('equip_item', id); return; }
+        if (b.dataset.act === 'buy') {
+            const cost = +b.dataset.cost;
+            if (cost >= 10000 && !b.dataset.sure) {                                     // big purchases ask once
+                b.dataset.sure = '1'; b.innerHTML = 'Confirm?'; b.classList.replace('green', 'gold');
+                setTimeout(() => { if (b.isConnected) renderShop(); }, 3000); return;
+            }
+            shopSend('buy_item', id);
+        }
+    });
+    document.addEventListener('mouseover', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && c.dataset.id !== previewColor) { previewColor = c.dataset.id; setPreview(previewColor); } });
+    document.addEventListener('mouseout', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && !c.contains(e.relatedTarget)) { previewColor = null; setPreview(null); } });
+
+    // ---------- achievements ----------
+    window.openAchievements = function () {
+        const list = $('achievement-list'); if (!list) return;
+        const all = typeof achievementsData !== 'undefined' ? achievementsData : [], got = typeof unlockedAchievements !== 'undefined' ? unlockedAchievements : [];
+        const byId = new Map(got.map(a => [a.id || a.achievement_id, a]));
+        const B = typeof ACHIEVEMENT_BADGES !== 'undefined' ? ACHIEVEMENT_BADGES : {};
+        const sorted = [...all].sort((a, b) => (byId.has(b.id) ? 1 : 0) - (byId.has(a.id) ? 1 : 0));
+        list.innerHTML = sorted.map(a => {
+            const u = byId.get(a.id), when = u && u.unlocked_at ? new Date(u.unlocked_at).toLocaleDateString() : '';
+            return `<div class="achievement-card${u ? ' unlocked' : ''}"><div class="achievement-badge">${B[a.badge] || B.star || ''}${u ? '' : `<span class="ach-lock">${icon('lock')}</span>`}</div>
+                <div class="achievement-info"><div class="achievement-name">${esc(a.name)}</div><div class="achievement-desc">${esc(a.description)}</div>${when ? `<div class="achievement-date">Unlocked ${esc(when)}</div>` : ''}</div></div>`;
+        }).join('') || '<div class="empty-note">No achievements yet.</div>';
+        const n = all.filter(a => byId.has(a.id)).length;
+        $('ach-bar-fill').style.width = (all.length ? n / all.length * 100 : 0) + '%';
+        $('ach-progress-text').textContent = `${n} / ${all.length} unlocked`;
+        openModal('achievements-modal');
+    };
+    window.closeAchievements = () => closeModal('achievements-modal');
+    window.showAchievementPopup = function (a) {
+        if (!a) return;
+        try { if (typeof unlockedAchievements !== 'undefined' && !unlockedAchievements.some(x => (x.id || x.achievement_id) === a.id)) unlockedAchievements.push({ ...a, unlocked_at: Date.now() }); } catch (e) { }
+        updateAchCount();
+        const feed = $('achievement-feed'); if (!feed) return;
+        const B = typeof ACHIEVEMENT_BADGES !== 'undefined' ? ACHIEVEMENT_BADGES : {};
+        const el = document.createElement('div'); el.className = 'achievement-popup';
+        el.innerHTML = `<div class="achievement-badge">${B[a.badge] || ''}</div><div><div class="ap-label">Achievement unlocked</div><div class="ap-name">${esc(a.name)}</div><div class="ap-desc">${esc(a.description)}</div></div>`;
+        feed.appendChild(el); setTimeout(() => el.remove(), 5000);
+    };
+
+    // ---------- leaderboard ----------
+    let lbBusy = 0;
+    window.openLeaderboard = function () {
+        const ms = $('leaderboard-mode');
+        if (ms && ms.options.length <= 1) for (const m of (typeof MODE_ORDER !== 'undefined' ? MODE_ORDER : ['FFA', '2TDM', '4TDM', 'MAZE'])) if (m !== 'SANDBOX') ms.add(new Option(MODE_LABELS[m] || m, m));
+        openModal('leaderboard-modal'); window.fetchLeaderboard();
+    };
+    window.fetchLeaderboard = async function () {
+        const tb = $('leaderboard-tbody'); if (!tb) return;
+        const mode = $('leaderboard-mode').value || 'all', tank = $('leaderboard-tank').value, players = $('leaderboard-players').checked;
+        const my = ++lbBusy;
+        tb.innerHTML = '<tr><td colspan="6" class="empty-note">Loading…</td></tr>';
+        let d;
+        try { d = await (await fetch(`/api/scores?mode=${encodeURIComponent(mode)}${tank ? '&tank=' + encodeURIComponent(tank) : ''}${players ? '&players=1' : ''}`, { cache: 'no-store' })).json(); }
+        catch (e) { if (my === lbBusy) tb.innerHTML = '<tr><td colspan="6" class="empty-note">Couldn\'t load the leaderboard.</td></tr>'; return; }
+        if (my !== lbBusy) return;
+        const ts = $('leaderboard-tank'), keep = ts.value;
+        ts.innerHTML = '<option value="">All tanks</option>' + (d.tanks || []).filter(t => t.tank).map(t => `<option value="${esc(t.tank)}">${esc(t.tank)}</option>`).join('');
+        ts.value = [...ts.options].some(o => o.value === keep) ? keep : '';
+        const rows = d.leaderboard || [], me = prof() && prof().id;
+        if (!rows.length) { tb.innerHTML = `<tr><td colspan="6" class="empty-note">No scores yet${tank ? ' with the ' + esc(tank) : ''}${players ? ' by players' : ''}.</td></tr>`; return; }
+        const teamCol = typeof getTeamColor === 'function' ? getTeamColor(1) : '#00b2e1';
+        tb.innerHTML = rows.map((r, i) => {
+            const s = r.scorer || {}, k = r.killer || {}, acct = s.account, mine = acct && me && acct.id === me;
+            const rank = i < 3 ? `<span class="lb-medal m${i + 1}">${i + 1}</span>` : i + 1;
+            const ic = typeof getCachedTankIcon === 'function' && r.tank ? `<img src="${getCachedTankIcon(r.tank, teamCol)}" alt="">` : '';
+            return `<tr class="${i < 3 ? 'r' + (i + 1) : ''}${mine ? ' mine' : ''}"><td class="lb-rank">${rank}</td>
+                <td class="lb-player"><b>${esc(s.name || 'Unnamed')}${s.isBot ? '<span class="lb-bot">BOT</span>' : ''}</b>${acct && acct.username && acct.username !== s.name ? `<small>${esc(acct.username)}</small>` : ''}</td>
+                <td class="lb-score">${fmt(r.score)}</td>
+                <td class="lb-col-tank"><span class="lb-tank">${ic}${esc(r.tank || 'Basic')}</span></td>
+                <td class="lb-col-mode"><span class="lb-mode">${esc(MODE_TITLES[r.mode] || r.mode)}</span></td>
+                <td class="lb-col-killer lb-killer">${k.name ? esc(k.name) + (k.isBot ? '<span class="lb-bot">BOT</span>' : '') : '<span style="color:#999">—</span>'}</td></tr>`;
+        }).join('');
+    };
+
+    // ---------- changelog ----------
+    let CL = [];
+    UI.changelogs = function (list) {
+        CL = Array.isArray(list) ? list : [];
+        const box = $('latest-changelog'); if (!box) return;
+        if (!CL.length) { box.innerHTML = '<div class="empty-note" style="padding:8px 0">No updates posted yet.</div>'; return; }
+        const l = CL[0], fresh = Date.now() - (l.date || 0) < 7 * 86400000;
+        box.innerHTML = `<div class="cl-latest-title">${esc(l.title)}</div><div class="cl-latest-date">${esc(new Date(l.date).toLocaleDateString(undefined, { dateStyle: 'medium' }))}${fresh ? '<span class="cl-new">NEW</span>' : ''}</div><div class="cl-latest-desc">${esc(l.description || '')}</div>`;
+        renderChangelogList();
+    };
+    function renderChangelogList() {
+        const box = $('full-changelog-content'); if (!box) return;
+        const q = ($('cl-search') && $('cl-search').value.trim().toLowerCase()) || '';
+        const hit = l => !q || [l.title, l.description, l.markdown].some(t => String(t || '').toLowerCase().includes(q));
+        const mark = t => { const e = esc(t); if (!q) return e; const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[&<>"']/g, c => esc(c)), 'gi'); return e.replace(re, m => `<mark>${m}</mark>`); };
+        const list = CL.filter(hit);
+        box.innerHTML = list.map(l => `<div class="cl-entry"><h3>${mark(l.title)}</h3><div class="cl-date">${esc(new Date(l.date).toLocaleDateString(undefined, { dateStyle: 'long' }))}</div>${l.description ? `<p>${mark(l.description)}</p>` : ''}${l.markdown ? `<pre>${mark(l.markdown)}</pre>` : ''}</div>`).join('')
+            || `<div class="empty-note">${CL.length ? 'No updates match your search.' : 'No updates posted yet.'}</div>`;
+    }
+    UI.openChangelogs = () => { openModal('full-changelog-modal'); renderChangelogList(); };
+    if ($('cl-search')) $('cl-search').addEventListener('input', renderChangelogList);
+    if (window.UI_CHANGELOGS) UI.changelogs(window.UI_CHANGELOGS);
+
+    // ---------- profile & statistics ----------
+    UI.openProfile = async function () {
+        const box = $('profile-content'); if (!box) return;
+        const token = typeof sessionToken !== 'undefined' ? sessionToken : LS.get('sessionToken', '');
+        if (!token) { UI.toast(`${icon('lock')} Log in to see your statistics`, 'bad'); return; }
+        box.innerHTML = '<div class="empty-note">Loading…</div>'; openModal('profile-modal');
+        let s;
+        try { const r = await fetch('/api/me/stats', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' }); if (!r.ok) throw 0; s = await r.json(); }
+        catch (e) { box.innerHTML = '<div class="empty-note">Couldn\'t load your statistics.</div>'; return; }
+        const kd = s.deaths ? (s.kills / s.deaths) : s.kills;
+        const stat = (l, v, hl) => `<div class="pf-stat${hl ? ' hl' : ''}"><small>${l}</small><b title="${esc(v)}">${v}</b></div>`;
+        const tanks = Object.entries(s.tanks || {}).sort((a, b) => b[1].g - a[1].g).slice(0, 6);
+        const teamCol = typeof getTeamColor === 'function' ? getTeamColor(1) : '#00b2e1';
+        const nm = UI.nameHtml(s.username || 'Player', s.nameColor || '#ffffff', 'pf-name' + (String(s.nameColor || '').startsWith('#') ? '' : ' nm-fancy'));
+        box.innerHTML = `
+            <div class="pf-head"><div class="acc-avatar" id="pf-av"><img id="pf-img" alt=""><span id="pf-fb" style="font:700 26px Ubuntu,sans-serif;color:#fff"></span></div>
+                <div><div>${nm}${s.subscriber ? ' <span class="sub-badge">★ Subscriber</span>' : ''}</div>
+                <div class="pf-sub">${s.since ? 'Playing since ' + esc(new Date(s.since).toLocaleDateString(undefined, { dateStyle: 'medium' })) : 'No games recorded yet'} · ${icon('coin')} ${fmt(s.coins)} coins</div></div></div>
+            <div class="set-sub">Overall</div>
+            <div class="pf-grid">
+                ${stat('Best score', fmt(s.bestScore), true)}${stat('Games played', fmt(s.games))}${stat('Tanks destroyed', fmt(s.kills))}${stat('Deaths', fmt(s.deaths))}
+                ${stat('K / D', kd.toFixed(2))}${stat('Shapes destroyed', fmt(s.shapes))}${stat('Time played', dur(s.playMs / 1000))}${stat('Longest life', dur(s.longestMs / 1000))}
+                ${stat('Most kills in a life', fmt(s.bestKills))}${stat('Highest level', s.bestLevel || '—')}${stat('Total score', fmt(s.totalScore))}${stat('Coins earned', fmt(s.coinsEarned))}
+                ${stat('Best tank', esc(s.bestTank || '—'))}${stat('Achievements', `${s.achievements} / ${s.achievementsTotal}`)}
+            </div>
+            <div class="set-sub">Most played tanks</div>
+            ${tanks.length ? `<div class="pf-list">${tanks.map(([t, v]) => `<div class="pf-row">${typeof getCachedTankIcon === 'function' ? `<img src="${getCachedTankIcon(t, teamCol)}" alt="">` : '<span></span>'}<span>${esc(t)}</span><small>${fmt(v.g)} games</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">Play a few games to see your favourite tanks here.</div>'}
+            <div class="set-sub">Modes</div>
+            ${Object.keys(s.modes || {}).length ? `<div class="pf-list">${Object.entries(s.modes).sort((a, b) => b[1].g - a[1].g).map(([m, v]) => `<div class="pf-row"><span style="width:30px;display:flex;justify-content:center">${icon(MODE_ICONS[m] || 'mode_ffa')}</span><span>${esc(MODE_LABELS[m] || m)}</span><small>${fmt(v.g)} games · ${fmt(v.k || 0)} kills</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">No games recorded yet.</div>'}
+            <div class="pf-empty" style="font-size:12px">Statistics count games played while logged in (not Sandbox or World Mode), from this update on.</div>`;
+        setAvatar($('pf-av'), $('pf-img'), $('pf-fb'), s.pfp, s.username);
+    };
+
+    // ---------- how to play ----------
+    UI.openHelp = () => openModal('help-modal');
+
+    // ---------- random names ----------
+    const NA = ['Swift', 'Silent', 'Iron', 'Lucky', 'Rapid', 'Brave', 'Shadow', 'Crimson', 'Neon', 'Frost', 'Turbo', 'Atomic', 'Cosmic', 'Sly', 'Mighty', 'Quantum', 'Solar', 'Rusty', 'Wild', 'Zen'];
+    const NB = ['Tank', 'Falcon', 'Square', 'Hex', 'Wolf', 'Comet', 'Bolt', 'Viper', 'Titan', 'Panda', 'Ranger', 'Nova', 'Raptor', 'Kraken', 'Badger', 'Pixel', 'Orbit', 'Spark', 'Golem', 'Fox'];
+    UI.randomName = function () {
+        const pick = a => a[Math.floor(Math.random() * a.length)];
+        let n; do { n = pick(NA) + pick(NB); } while (n.length > 15);
+        const el = $('nameInput'); if (el) { el.value = n; el.dispatchEvent(new Event('input')); el.focus(); }
+    };
+
+    // ---------- death summary ----------
+    let lastDeath = null, loginTimer = 0, coinTimer = 0;
+    UI.onDeath = function (d) {
+        lastDeath = d || {};
+        clearTimeout(loginTimer); clearInterval(coinTimer);
+        const title = $('death-screen').querySelector('.ds-title');
+        title.textContent = d.killerName ? 'You were killed by' : 'Game over';
+        $('death-screen').classList.toggle('no-killer', !d.killerName);
+        $('ds-killer').innerHTML = d.killerName ? `${esc(d.killerName)}${d.killerIsBot ? ' <span class="lb-bot">BOT</span>' : ''}${d.killerTank ? ` <span class="ds-ktank">· ${esc(d.killerTank)}</span>` : ''}` : '';
+        $('ds-score').textContent = fmt(d.score);
+        $('ds-kills').textContent = fmt(d.kills || 0);
+        $('ds-level').textContent = d.level || 1;
+        $('ds-time').textContent = dur(d.timeAlive || 0);
+        $('ds-shapes').textContent = fmt(d.shapes || 0);
+        $('ds-tank-name').textContent = d.tank || '';
+        $('ds-again').textContent = 'Play again'; $('ds-again').disabled = false;
+        $('ds-login').style.display = 'none';
+        // the coins this run earned (or would have, for a guest), counting up
+        const rw = $('ds-reward'); rw.innerHTML = '';
+        if (!d.sandbox && d.coins > 0) {
+            rw.innerHTML = `<div class="ds-coins">${icon('coin')}<b>+<span id="ds-coin-n">0</span></b><small>${d.guest ? 'coins – not saved as a guest' : 'coins added to your balance'}</small></div>${d.best ? '<div class="ds-best">★ New personal best</div>' : ''}`;
+            const n = d.coins, t0 = performance.now(), el = $('ds-coin-n');
+            coinTimer = setInterval(() => { const k = Math.min(1, (performance.now() - t0) / 900); el.textContent = fmt(n * (1 - Math.pow(1 - k, 3))); if (k >= 1) clearInterval(coinTimer); }, 30);
+        } else if (d.best) rw.innerHTML = '<div class="ds-best">★ New personal best</div>';
+        if (d.guest) loginTimer = setTimeout(() => {
+            if (!deathOpen()) return;
+            $('dsl-title').textContent = d.coins > 0 && !d.sandbox ? `Log in to keep your ${fmt(d.coins)} coins` : 'Log in to save your progress';
+            $('ds-login').style.display = '';
+        }, d.coins > 0 ? 2200 : 900);
+        if (!isTouch()) setTimeout(() => { const b = $('ds-again'); if (b && deathOpen()) b.focus({ preventScroll: true }); }, 50);
+        hideHints();
+    };
+    UI.onDisconnect = function () {
+        clearTimeout(loginTimer); clearInterval(coinTimer);
+        $('ds-killer').innerHTML = 'The connection to the server was lost.';
+        $('ds-reward').innerHTML = ''; $('ds-login').style.display = 'none'; $('death-screen').classList.remove('no-killer');
+        $('ds-again').textContent = 'Reconnect';
+    };
+    UI.playAgain = function () {
+        const b = $('ds-again');
+        if (typeof ws === 'undefined' || !ws || ws.readyState > 1 || b.textContent === 'Reconnect') { location.reload(); return; }
+        const go = () => {
+            const pb = $('playBtn'), t0 = Date.now();
+            const tryNow = () => { if (pb && !pb.disabled && ws && ws.readyState === 1) spawnPlayer(); else if (Date.now() - t0 < 6000) setTimeout(tryNow, 120); else location.reload(); };
+            tryNow();
+        };
+        b.disabled = true;
+        if (window.Ads && Ads.between) Ads.between(go); else go();
+    };
+    // spectating: the bar shows whom you're watching and brings the summary back
+    setInterval(() => { const bar = $('spectate-bar'); if (bar && bar.style.display !== 'none' && typeof updateSpectateLabel === 'function') updateSpectateLabel(); }, 500);
+
+    // ---------- first-game hints ----------
+    let hintTimer = 0;
+    function hideHints() { const h = $('ig-hints'); if (h) { h.classList.add('out'); setTimeout(() => h.remove(), 600); } clearTimeout(hintTimer); }
+    function showHints() {
+        const n = +LS.get('hintsShown', '0'); if (!opt('hints') || n >= 3) return;
+        LS.set('hintsShown', String(n + 1));
+        hideHints();
+        const h = document.createElement('div'); h.id = 'ig-hints';
+        const items = isTouch() ? ['Left thumb: move', 'Right thumb: aim & shoot', 'Stats button: upgrade', 'Shoot shapes to level up'] : ['WASD: move', 'Mouse: aim · click to shoot', 'E: auto-fire', '1–8: upgrade stats', 'Shoot shapes to level up'];
+        h.innerHTML = items.map(t => `<span>${esc(t)}</span>`).join('');
+        document.body.appendChild(h);
+        hintTimer = setTimeout(hideHints, 8000);
+    }
+    const _spawnPlayer = window.spawnPlayer;
+    window.spawnPlayer = function () { _spawnPlayer.apply(this, arguments); showHints(); document.documentElement.classList.remove('hud-off'); };
+    const _continue = window.continueToMenuNow;
+    if (_continue) window.continueToMenuNow = function () { _continue.apply(this, arguments); hideHints(); document.documentElement.classList.remove('hud-off'); };
+
+    // ---------- leaving a game ----------
+    const _exitGame = window.exitGame;
+    window.exitGame = function () {
+        if (opt('confirm-exit')) return _exitGame();
+        if (typeof isWorldMode !== 'undefined' && isWorldMode) worldSend('world_leave');
+        if (typeof setSandboxUrl === 'function') setSandboxUrl(null);
+        location.reload();
+    };
+
+    // ---------- in-game buttons: labels, desktop auto-fire / auto-spin / full screen / help ----------
+    const tips = { 'exit-btn': 'Leave game', 'ig-set-btn': 'Settings', 'ig-fire-btn': 'Auto-fire  (E)', 'ig-spin-btn': 'Auto-spin  (C)', 'ig-full-btn': 'Full screen' };
+    for (const [id, t] of Object.entries(tips)) { const el = $(id); if (el) { el.dataset.tip = t; el.removeAttribute('title'); el.setAttribute('aria-label', t.replace(/\s+\(.*/, '')); } }
+    {
+        const help = document.createElement('div'); help.id = 'ig-help-btn'; help.textContent = '?'; help.dataset.tip = 'Controls'; help.setAttribute('role', 'button'); help.setAttribute('aria-label', 'Controls');
+        help.onclick = () => openModal('help-modal');
+        document.body.appendChild(help);
+        let left = 110;
+        for (const id of ['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn']) {
+            const el = $(id); if (!el) continue;
+            el.classList.add('desk'); el.dataset.deskLeft = left; left += 50;
+            el.addEventListener('click', e => {
+                if (isTouch()) return;                                                       // touch has its own handler
+                e.preventDefault();
+                if (id === 'ig-fire-btn') autoFire = !autoFire;
+                else if (id === 'ig-spin-btn') autoSpin = !autoSpin;
+                else { const d = document; if (d.fullscreenElement) d.exitFullscreen && d.exitFullscreen(); else d.documentElement.requestFullscreen && d.documentElement.requestFullscreen().catch(() => { }); }
+            });
+        }
+        help.dataset.deskLeft = left;
+        const st = document.createElement('style');
+        st.textContent = `html.ig-on:not(.touch) .ig-auto.desk, html.ig-on:not(.touch) #ig-help-btn { display: flex !important; top: 10px; }
+            ${['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn', 'ig-help-btn'].map(id => `html:not(.touch) #${id} { left: ${($(id) || help).dataset.deskLeft}px; }`).join('\n')}`;
+        document.head.appendChild(st);
+    }
+    const _igButtons = window.igButtons;
+    window.igButtons = function (on) { _igButtons(on); document.documentElement.classList.toggle('ig-on', !!on); };
+    // keep the buttons lit to match, and say when E / C flip them
+    let lastFire = null, lastSpin = null;
+    setInterval(() => {
+        if (typeof autoFire === 'undefined') return;
+        const f = $('ig-fire-btn'), s = $('ig-spin-btn');
+        if (!isTouch()) { if (f) f.classList.toggle('on', !!autoFire); if (s) s.classList.toggle('on', !!autoSpin); }
+        if (inGame()) {
+            if (lastFire !== null && lastFire !== autoFire) UI.toast(`Auto-fire <b>${autoFire ? 'on' : 'off'}</b>`, autoFire ? 'good' : '', 1200);
+            if (lastSpin !== null && lastSpin !== autoSpin) UI.toast(`Auto-spin <b>${autoSpin ? 'on' : 'off'}</b>`, autoSpin ? 'good' : '', 1200);
+        }
+        lastFire = autoFire; lastSpin = autoSpin;
+    }, 150);
+
+    // ---------- hotkeys: Enter plays, Enter / Esc on the death summary, U hides the HUD ----------
+    const typing = e => { const t = e.target; return t && (t.tagName === 'INPUT' && t.type !== 'checkbox' && t.type !== 'range' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); };
+    document.addEventListener('keydown', e => {
+        if (e.repeat || MODALS.some(isOpen) || (typeof igSettingsOpen === 'function' && igSettingsOpen())) return;
+        if (deathOpen()) {
+            if (e.key === 'Enter' || e.key === ' ') { if (!typing(e)) { e.preventDefault(); UI.playAgain(); } }
+            else if (e.key === 'Escape') { e.preventDefault(); continueToMenu(); }
+            return;
+        }
+        if (e.key === 'Enter' && menuOpen() && (!typing(e) || e.target.id === 'nameInput')) {
+            const pb = $('playBtn'); if (pb && !pb.disabled && pb.textContent.trim() === 'Play') { e.preventDefault(); spawnPlayer(); }
+            return;
+        }
+        if (typing(e)) return;
+        if ((e.key === 'u' || e.key === 'U') && inGame()) {
+            const off = document.documentElement.classList.toggle('hud-off');
+            UI.toast(off ? 'HUD hidden – press <kbd>U</kbd> to bring it back' : 'HUD shown', '', 1600);
+        }
+    });
+
+    // ---------- the mobile scoreboard shows as many rows as the screen has room for ----------
+    const fitStyle = document.createElement('style'); document.head.appendChild(fitStyle);
+    function fitScoreboard() {
+        if (!isTouch()) return;
+        const rows = document.querySelectorAll('#score-list .sb-entry');
+        let rowPx, top;
+        if (rows.length >= 2 && rows[0].offsetParent) { const a = rows[0].getBoundingClientRect(), b = rows[1].getBoundingClientRect(); rowPx = b.top - a.top; top = a.top; }
+        else { const k = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1) * 0.78; rowPx = 32 * k; top = 50 * k; }
+        if (!(rowPx > 4)) return;
+        // keep the board in the top ~45% of the screen: the rest is for the thumb sticks, the minimap and the level bar
+        const n = Math.max(3, Math.min(10, Math.floor((innerHeight * 0.45 - top) / rowPx) + 1));
+        const css = `html.touch #scoreboard .sb-entry { display: block !important; }
+            html.touch #scoreboard:not(.t-open) .sb-entry:nth-child(n+${n + 1}) { display: none !important; }`;
+        if (fitStyle.textContent !== css) fitStyle.textContent = css;
+    }
+    setInterval(() => { if (inGame()) fitScoreboard(); }, 2000);
+    fitScoreboard(); addEventListener('resize', fitScoreboard); setTimeout(fitScoreboard, 1500);
+
+    // ---------- Discord button ----------
+    { const a = $('discord-promo'); if (a && SITE.discord) { a.href = SITE.discord; a.style.display = ''; } }
+
+    // ---------- startup ----------
+    if (prof()) UI.account();
+    setTimeout(updateAchCount, 1500); setTimeout(updateAchCount, 4000);
+})();
