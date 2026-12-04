@@ -247,6 +247,14 @@
         /* the regular HUD, rearranged around the thumbs */
         html.touch #exit-btn, html.touch #ig-set-btn { top: calc(6px + env(safe-area-inset-top)); left: calc(6px + env(safe-area-inset-left)); width: 40px; height: 40px; }
         html.touch #ig-set-btn { left: calc(52px + env(safe-area-inset-left)); }
+        html.touch .ig-auto { top: calc(6px + env(safe-area-inset-top)); width: 40px; height: 40px; }   /* left is set by the game (buttons that show line up) */
+        #joy-opts { display: none; } html.touch #joy-opts { display: block; }
+        .joy-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; color: #444; font-size: 14px; }
+        .joy-row input[type=range] { flex: 1; accent-color: #00b2e1; }
+        .joy-row output { min-width: 42px; text-align: right; font-weight: bold; color: #333; }
+        .legal-links { margin-top: 12px; font-size: 12px; color: #888; }
+        .legal-links a, .legal-note a { color: #6c8fa8; text-decoration: none; } .legal-links a:hover, .legal-note a:hover { text-decoration: underline; }
+        .legal-note { font-size: 11px; color: #9aa5ad; margin-top: 6px; max-width: 230px; line-height: 1.35; }
         html.touch #scoreboard { top: calc(6px + env(safe-area-inset-top)); right: calc(6px + env(safe-area-inset-right)); width: 230px; padding: 8px 10px; transform: scale(calc(var(--ui-scale) * .78)); }
         html.touch #scoreboard .sb-entry:nth-child(n+4) { display: none; }          /* folded to the top 3 – tap to unfold */
         html.touch #scoreboard.t-open .sb-entry:nth-child(n+4) { display: block; }
@@ -255,7 +263,7 @@
         html.touch #lvl-info { bottom: calc(6px + env(safe-area-inset-bottom)); transform: translateX(-50%) scale(calc(var(--ui-scale) * .82)); }
         html.touch #fps-display { bottom: auto; top: calc(50px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); font-size: 12px; }
         html.touch #ping-display { display: none; }
-        html.touch #upgrades-panel { top: calc(50px + env(safe-area-inset-top)) !important; left: calc(8px + env(safe-area-inset-left)) !important; transform-origin: top left; zoom: .72; }
+        html.touch #upgrades-panel { top: calc((52px + env(safe-area-inset-top)) / .72) !important; left: calc((8px + env(safe-area-inset-left)) / .72) !important;   /* zoom scales top / left too */ transform-origin: top left; zoom: .72; }
         /* the build sheet (Stats button): bigger rows to tap, under the top-left buttons */
         html.touch #stats-panel { bottom: auto; top: calc(52px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); transform: none; max-height: calc(100vh - 120px); overflow-y: auto;
             background: rgba(10,14,20,.55); border-radius: 12px; padding: 6px 8px; z-index: 125; }
@@ -486,7 +494,7 @@
            IN-GAME UI (all scale-anchored)
         ============================================= */
         #game-ui { display: none; }
-        #exit-btn, #ig-set-btn {
+        #exit-btn, #ig-set-btn, .ig-auto {
             position: absolute; top: 10px; left: 10px;
             width: 44px; height: 44px;
             background: rgba(100,100,100,0.5); border-radius: 5px;
@@ -495,6 +503,10 @@
             transition: background 0.2s;
         }
         #exit-btn:hover, #ig-set-btn:hover { background: rgba(100,100,100,0.8); }
+        /* touch: Auto-fire (E) and Auto-spin (C) as icon buttons in the same row – lit while on */
+        .ig-auto { display: none; box-sizing: border-box; border: 2px solid transparent; transition: background .15s, border-color .15s, box-shadow .15s; }
+        .ig-auto.on { background: rgba(0,178,225,.9); border-color: #bff0ff; box-shadow: 0 0 12px rgba(0,190,255,.65); }
+        .ig-auto:active { transform: scale(.93); }
         #ig-set-btn { left: 60px; }
         /* in-game settings: the menu's own Appearance & graphics panel, moved into this window while it's open */
         #ig-settings { display: none; position: fixed; inset: 0; z-index: 400; background: rgba(0,0,0,.45); align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; }
@@ -1035,6 +1047,17 @@
         <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/>
     </svg>
 </div>
+<div id="ig-fire-btn" class="ig-auto" data-auto="fire" title="Auto-fire (E)" role="button" aria-label="Auto-fire" aria-pressed="false">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round">
+        <circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="white" stroke="none"/>
+        <line x1="12" y1="1.5" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22.5"/><line x1="1.5" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22.5" y2="12"/>
+    </svg>
+</div>
+<div id="ig-spin-btn" class="ig-auto" data-auto="spin" title="Auto-spin (C)" role="button" aria-label="Auto-spin" aria-pressed="false">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><polyline points="20.5 3.5 20.5 8.5 15.5 8.5"/>
+    </svg>
+</div>
 <div id="ig-settings" onclick="if (event.target === this) igSettings(false)">
     <div class="igs-box" role="dialog" aria-label="Settings"><button class="igs-x" type="button" onclick="igSettings(false)" aria-label="Close settings">✕</button><div id="igs-slot"></div></div>
 </div>
@@ -1067,6 +1090,7 @@
         </div>
 
         <button id="settings-btn" type="button" onclick="toggleSettings()"><span data-ico="palette"></span> Appearance &amp; graphics</button>
+        <div class="legal-links"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a></div>
     </div>
 
     <!-- Colour customisation panel -->
@@ -1101,6 +1125,14 @@
             <button type="button" data-t="auto">Auto</button><button type="button" data-t="on">On</button><button type="button" data-t="off">Off</button>
         </div>
         <div class="gfx-desc">Auto turns the thumb sticks on for phones and tablets without a mouse.</div>
+        <div id="joy-opts">
+            <h3 style="margin:14px 0 6px; color:#333;">Joysticks</h3>
+            <label class="joy-row">Aim sensitivity <input type="range" id="joy-sens" min="0.5" max="2.5" step="0.1" value="1"><output id="joy-sens-v">1.0×</output></label>
+            <div class="gfx-desc">Higher: a shorter thumb movement aims further (drones fly further out, shots lead further).</div>
+            <label class="gfx-row"><input type="checkbox" id="joy-fire" checked> Show the Auto-fire button next to Settings</label>
+            <label class="gfx-row"><input type="checkbox" id="joy-spin" checked> Show the Auto-spin button next to Settings</label>
+        </div>
+        <div class="legal-links" style="margin-top:14px"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a></div>
     </div>
 </div>
 
@@ -1207,6 +1239,7 @@
             </svg>
             Login with Discord
         </button>
+        <div class="legal-note">By logging in you agree to the <a href="/terms-of-service" target="_blank" rel="noopener">Terms</a> and <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a>.</div>
     </div>
 
     <!-- Logged-in view -->
