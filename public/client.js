@@ -2080,6 +2080,7 @@ function updateSpectateLabel() {
 function igButtons(on) {
     document.getElementById('exit-btn').style.display = on ? 'flex' : 'none';
     const g = document.getElementById('ig-set-btn'); if (g) g.style.display = on ? 'flex' : 'none';
+    if (!on) for (const b of document.querySelectorAll('.ig-auto')) b.style.display = 'none';      // touch only: touchSync shows them
     if (!on) igSettings(false);
 }
 const IGS = { home: null };
@@ -5907,7 +5908,7 @@ function wcTutSteps() {
         { ic: 'coin', title: 'Cash, the bank and dying', html: `<ul><li>Jobs pay <b>unbanked cash</b>. If your tank is destroyed you lose that cash <b>and your score</b>.</li><li>Deposit cash at any <b>ATM</b> or the <b>Central Bank</b> (press <b>F</b>) to keep it safe.</li><li>Coins buy cars, houses, food, fuel, plane tickets and hotel rooms. A house (or a booked hotel room) becomes your spawn point.</li></ul>` },
         { ic: 'garage', title: 'The Tank Garage', html: `<p>In the world you don't upgrade for free: tanks <b>unlock for purchase at levels 15, 30 and 45</b> along the same tree as the arenas (Twin → Triple Shot → Pentashot, Sniper → Overseer → Overlord…), and you buy them with <b>score</b> in the garage (<b>G</b>, or the 🛡 button). Spending score never lowers your level.</p><p>Every tank gives a different kind of benefit, for example:</p><ul class="wct-tanks">${ex('Twin')}${ex('Sniper')}${ex('Machine Gun')}${ex('Flank Guard')}${ex('Quad Tank')}${ex('Overseer')}${ex('Manager')}${ex('Annihilator')}</ul><p class="wct-tip">Tanks you buy are yours for good – swap between them any time, even after you are destroyed.</p>` },
         { ic: 'map', title: 'The map and getting around', html: `<ul><li>Open the <b>map</b> with <b>M</b> (or the 🗺 button). Drag to spin the globe, scroll to zoom, click a place and choose <b>Navigate</b> for satnav, or call a <b>taxi</b> there.</li><li>Inside a building, the map shows you at that building's entrance.</li><li><b>N</b> switches the satnav between your workplace, home and car.</li><li>Buy a car at the <b>Car Dealership</b>. Watch your fuel, and note the toll gates between cities.</li><li><b>P</b> opens your phone: flights, hotels, your trip and messages.</li></ul>` },
-        TOUCH && TOUCH.on ? { ic: 'keyboard', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>Left thumb</kbd> move · drive</span><span><kbd>Right thumb</kbd> aim · push past the ring to shoot</span><span><kbd>Use</kbd> doors, desks, shops, cars</span><span><kbd>Next gig</kbd> courier / taxi jobs</span><span><kbd>Map</kbd> globe & satnav</span><span><kbd>Garage</kbd> buy tanks</span><span><kbd>Phone</kbd> flights, hotels, messages</span><span><kbd>Satnav</kbd> work · home · car</span><span><kbd>?</kbd> this guide</span></div><p>Good luck – go find a job! 💼</p>` } :
+        TOUCH && TOUCH.on ? { ic: 'keyboard', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>Left thumb</kbd> move · drive</span><span><kbd>Right thumb</kbd> aim and shoot</span><span><kbd>Use</kbd> doors, desks, shops, cars</span><span><kbd>Next gig</kbd> courier / taxi jobs</span><span><kbd>Map</kbd> globe & satnav</span><span><kbd>Garage</kbd> buy tanks</span><span><kbd>Phone</kbd> flights, hotels, messages</span><span><kbd>Satnav</kbd> work · home · car</span><span><kbd>?</kbd> this guide</span></div><p>Good luck – go find a job! 💼</p>` } :
         { ic: 'keyboard', title: 'Controls at a glance', html: `<div class="wct-keys"><span><kbd>WASD</kbd> move</span><span><kbd>Mouse</kbd> aim · shoot</span><span><kbd>F</kbd> interact</span><span><kbd>J</kbd> next gig</span><span><kbd>M</kbd> map</span><span><kbd>G</kbd> garage</span><span><kbd>P</kbd> phone</span><span><kbd>N</kbd> satnav</span><span><kbd>H</kbd> this guide</span><span><kbd>Esc</kbd> close</span></div><p>Good luck – go find a job! 💼</p>` }
     ];
 }
@@ -8338,19 +8339,30 @@ resizeGame();
 // TOUCH CONTROLS (phones and tablets)
 // Everything the keyboard and mouse do has a touch equivalent:
 //   left half of the screen  – a floating stick wherever your thumb lands: move / drive / fly (= WASD)
-//   right half of the screen – a floating stick: aim, and fire once pushed past the inner ring (= mouse);
-//                              a quick tap shoots once at that spot
-//   buttons (right edge)     – auto-fire (E), auto-spin (C), repel / scope / handbrake (Shift), and in World Mode
-//                              Use (F), next gig (J) and satnav (N). Phone, map, garage and guide have their own buttons.
-//   top-left                 – Stats (1-8 and holding M), full screen
+//   right half of the screen – a floating stick: aims and fires as soon as it moves (no dead zone; = mouse);
+//                              a quick tap shoots once at that spot. Settings → Joysticks → Aim sensitivity.
+//   buttons (right edge)     – repel / scope / handbrake (Shift), and in World Mode Use (F), next gig (J) and satnav (N).
+//                              Phone, map, garage and guide have their own buttons.
+//   top-left                 – ✕ leave, ⚙ settings, auto-fire (E) and auto-spin (C) icons (each can be hidden in
+//                              Settings → Joysticks), then Stats (1-8 and holding M) and full screen
 // Touch input never creates fake key events (the anticheat counts those); it sets the same game state the keyboard does.
 // Preference: Appearance → Touch controls (Auto = phones and tablets without a mouse).
 // =====================================================================================================================
 var TOUCH = {
     on: false, pref: 'auto', inGame: false, portraitOk: false, statsOpen: false, statsAuto: false, lastPts: 0, used: false,
-    move: { id: null, x0: 0, y0: 0 }, aim: { id: null, x0: 0, y0: 0, t0: 0, moved: false }, el: {}
+    move: { id: null, x0: 0, y0: 0 }, aim: { id: null, x0: 0, y0: 0, t0: 0, moved: false }, el: {},
+    opt: { sens: 1, fire: true, spin: true }                              // Settings → Joysticks
 };
 try { TOUCH.pref = localStorage.getItem('touchCtl') || 'auto'; } catch (e) { }
+try { const o = JSON.parse(localStorage.getItem('touchOpts') || '{}'); if (Number.isFinite(+o.sens)) TOUCH.opt.sens = Math.max(0.5, Math.min(2.5, +o.sens)); if (o.fire === false) TOUCH.opt.fire = false; if (o.spin === false) TOUCH.opt.spin = false; } catch (e) { }
+function touchOptsSave() { try { localStorage.setItem('touchOpts', JSON.stringify(TOUCH.opt)); } catch (e) { } }
+function touchOptsUi() {
+    const s = document.getElementById('joy-sens'), v = document.getElementById('joy-sens-v'), f = document.getElementById('joy-fire'), p = document.getElementById('joy-spin');
+    if (s) s.value = TOUCH.opt.sens; if (v) v.textContent = TOUCH.opt.sens.toFixed(1) + '×';
+    if (f) f.checked = TOUCH.opt.fire; if (p) p.checked = TOUCH.opt.spin;
+}
+// the Auto-fire / Auto-spin icons next to the settings button (touch)
+function igAutoToggle(k) { if (k === 'fire') autoFire = !autoFire; else autoSpin = !autoSpin; TOUCH.used = true; touchSync(); }
 function touchDetect() { return matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && matchMedia('(hover: none)').matches); }
 const DRONE_TANKS = new Set(['Overseer', 'Overlord', 'Necromancer', 'Manager']);
 function touchApply() {
@@ -8358,7 +8370,7 @@ function touchApply() {
     TOUCH.on = want;
     document.documentElement.classList.toggle('touch', want);
     if (want) touchBuild();
-    else { keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; }
+    else { keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; for (const b of document.querySelectorAll('.ig-auto')) b.style.display = 'none'; }
     const pick = document.getElementById('touch-pick');
     if (pick) for (const b of pick.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === TOUCH.pref);
     touchSync();
@@ -8370,13 +8382,11 @@ function touchBuild() {
     const root = document.createElement('div'); root.id = 'touch-ui';
     root.innerHTML = `
       <div class="t-stick" id="t-move"><div class="t-knob"></div></div>
-      <div class="t-stick aim" id="t-aim"><div class="t-ring"></div><div class="t-knob"></div></div>
+      <div class="t-stick aim" id="t-aim"><div class="t-knob"></div></div>
       <div class="t-hint left">Move</div><div class="t-hint right">Aim · shoot</div>
       <div id="t-btns">
         <button type="button" class="t-btn big" id="t-use" data-k="use"><span class="t-ic">${ico('check')}</span><b>Use</b></button>
         <button type="button" class="t-btn" id="t-ability" data-k="ability"><span class="t-ic">${ico('shield')}</span><b>Repel</b></button>
-        <button type="button" class="t-btn tog" id="t-fire" data-k="fire"><span class="t-ic">${ico('perk_damage')}</span><b>Auto-fire</b></button>
-        <button type="button" class="t-btn tog" id="t-spin" data-k="spin"><span class="t-ic">${ico('settings')}</span><b>Spin</b></button>
         <button type="button" class="t-btn" id="t-gig" data-k="gig"><span class="t-ic">${ico('job')}</span><b>Gig</b></button>
         <button type="button" class="t-btn" id="t-nav" data-k="nav"><span class="t-ic">${ico('navigate')}</span><b>Satnav</b></button>
       </div>
@@ -8387,7 +8397,7 @@ function touchBuild() {
       <div id="t-rotate"><div class="t-rot-card"><div class="t-rot-ic">⟳</div><b>Turn your phone sideways</b><p>Ditanks is made for landscape – you'll see much more of the arena.</p><button type="button" data-k="portrait">Keep playing upright</button></div></div>`;
     document.body.appendChild(root);
     const $ = id => root.querySelector('#' + id);
-    TOUCH.el = { root, move: $('t-move'), aim: $('t-aim'), btns: $('t-btns'), use: $('t-use'), ability: $('t-ability'), fire: $('t-fire'), spin: $('t-spin'), gig: $('t-gig'), nav: $('t-nav'),
+    TOUCH.el = { root, move: $('t-move'), aim: $('t-aim'), btns: $('t-btns'), use: $('t-use'), ability: $('t-ability'), fire: document.getElementById('ig-fire-btn'), spin: document.getElementById('ig-spin-btn'), top: $('t-top'), gig: $('t-gig'), nav: $('t-nav'),
         stats: $('t-stats'), full: $('t-full'), rotate: $('t-rotate') };
     // buttons: act on pointerdown (no 300 ms click delay); the ability button is held
     root.addEventListener('pointerdown', e => {
@@ -8395,9 +8405,7 @@ function touchBuild() {
         e.preventDefault(); e.stopPropagation(); TOUCH.used = true;
         const k = b.dataset.k;
         if (k === 'ability') { mouse.repel = true; mouse.rightDown = true; b.classList.add('held'); b.setPointerCapture(e.pointerId); return; }
-        if (k === 'fire') autoFire = !autoFire;
-        else if (k === 'spin') autoSpin = !autoSpin;
-        else if (k === 'use') worldInteractPrimary();
+        if (k === 'use') worldInteractPrimary();
         else if (k === 'gig') wcGigKey();
         else if (k === 'nav') wcNavCycle();
         else if (k === 'stats') { TOUCH.statsOpen = !TOUCH.statsOpen; TOUCH.statsAuto = false; refreshStatsPanel(); }
@@ -8441,16 +8449,16 @@ function touchMoveEv(e) {
         keys.d = o === 0 || o === 1 || o === 7; keys.w = o >= 1 && o <= 3; keys.a = o >= 3 && o <= 5; keys.s = o >= 5 && o <= 7;
     } else if (e.pointerId === TOUCH.aim.id) {
         e.preventDefault();
-        const dx = e.clientX - TOUCH.aim.x0, dy = e.clientY - TOUCH.aim.y0, d = Math.hypot(dx, dy);
-        stickKnob(TOUCH.el.aim, dx, dy, R);
+        const k = TOUCH.opt.sens, dx = e.clientX - TOUCH.aim.x0, dy = e.clientY - TOUCH.aim.y0, d = Math.hypot(dx, dy);
+        stickKnob(TOUCH.el.aim, dx * k, dy * k, R);
         if (d > 8) TOUCH.aim.moved = true;
-        if (d < 8) return;
-        const push = Math.min(1, d / R);
+        if (d < 1) return;                                                 // no dead zone: any movement aims and fires
+        const push = Math.min(1, d * k / R);
         mobileAim.active = true; mobileAim.angle = Math.atan2(dy, dx);
         // how far away you aim: drones fly to the aim point, so the push decides the distance (up to the screen edge)
         mobileAim.dist = 140 + push * 780 * (TANK_FOV[myStats.tankType] || 1);
-        mobileAim.firing = push > 0.38;                                   // inside the ring: turn without shooting
-        TOUCH.el.aim.classList.toggle('firing', mobileAim.firing);
+        mobileAim.firing = true;
+        TOUCH.el.aim.classList.add('firing');
     }
 }
 function touchUp(e) {
@@ -8483,7 +8491,7 @@ function touchSync() {
     const inGame = !!(gu && gu.style.display !== 'none' && getComputedStyle(gu).display !== 'none') && !(ds && getComputedStyle(ds).display !== 'none') && !(mo && getComputedStyle(mo).display !== 'none') && myId != null;
     if (inGame !== TOUCH.inGame) {
         TOUCH.inGame = inGame; document.documentElement.classList.toggle('t-ingame', inGame);
-        if (!inGame) { keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; TOUCH.move.id = TOUCH.aim.id = null; E.move.style.display = E.aim.style.display = 'none'; mouse.repel = mouse.rightDown = false; if (TOUCH.statsOpen) { TOUCH.statsOpen = false; refreshStatsPanel(); } document.documentElement.classList.remove('t-stats-open'); }
+        if (!inGame) { E.fire.style.display = E.spin.style.display = 'none'; keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; TOUCH.move.id = TOUCH.aim.id = null; E.move.style.display = E.aim.style.display = 'none'; mouse.repel = mouse.rightDown = false; if (TOUCH.statsOpen) { TOUCH.statsOpen = false; refreshStatsPanel(); } document.documentElement.classList.remove('t-stats-open'); }
     }
     if (!inGame) return;
     const me = gameState.entities.find(q => q.id === myId), tank = myStats.tankType, world = !!isWorldMode, pil = typeof PIL !== 'undefined' && PIL.on;
@@ -8496,8 +8504,14 @@ function touchSync() {
     // the held button: Repel for drone tanks, Scope for the Predator, Brake in a car
     const ab = driving && !pil ? 'Brake' : DRONE_TANKS.has(tank) ? 'Repel' : tank === 'Predator' && !world ? 'Scope' : '';
     show(E.ability, !!ab && !pil); if (ab && E.ability.querySelector('b').textContent !== ab) E.ability.querySelector('b').textContent = ab;
-    show(E.fire, !pil && !driving); E.fire.classList.toggle('on', !!autoFire);
-    show(E.spin, !world); E.spin.classList.toggle('on', !!autoSpin);
+    // ✕ ⚙ [auto-fire] [auto-spin] [Stats] [Full screen] – one row, whatever shows lines up
+    const fireOn = TOUCH.opt.fire && !pil && !driving, spinOn = TOUCH.opt.spin && !world && !pil;
+    let x = 98;
+    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin]]) {
+        el.style.display = on ? 'flex' : 'none'; el.classList.toggle('on', !!st); el.setAttribute('aria-pressed', st ? 'true' : 'false');
+        if (on) { el.style.left = `calc(${x}px + env(safe-area-inset-left))`; x += 46; }
+    }
+    E.top.style.left = `calc(${x + 2}px + env(safe-area-inset-left))`;
     show(E.gig, world && WC.scene === 'ext' && !pil); show(E.nav, world && WC.scene === 'ext' && !pil);
     if (world) { const gb = E.gig.querySelector('b'), want = typeof wcMission !== 'undefined' && wcMission ? 'Cancel gig' : 'Next gig'; if (gb.textContent !== want) gb.textContent = want; }
     // Stats: the build sheet (arena only – in the world tanks are bought in the garage)
@@ -8535,7 +8549,7 @@ function wcNavCycle() {
 })();
 // Texts written for keyboards, reworded for touch (prompts, guide, toasts, banners – everything that goes through emojiIcons)
 var TOUCH_TEXT = [
-    [/<b>WASD<\/b> to move, <b>mouse<\/b> to aim and shoot/g, 'the <b>left stick</b> to move, the <b>right stick</b> to aim and shoot (push past the ring to fire)'],
+    [/<b>WASD<\/b> to move, <b>mouse<\/b> to aim and shoot/g, 'the <b>left stick</b> to move, the <b>right stick</b> to aim and shoot'],
     [/\b([Pp])ress <b>F<\/b>/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap <b>Use</b>'], [/\b([Pp])ress F\b/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap Use'],
     [/\b([Pp])ress <b>J<\/b>/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap <b>Next gig</b>'], [/\b([Pp])ress J\b/g, (m, p) => (p === 'P' ? 'T' : 't') + 'ap Next gig'],
     [/\(<b>G<\/b>, or the 🛡 button\)/g, '(the <b>Garage</b> button)'], [/with <b>M<\/b> \(or the 🗺 button\)/g, 'with the <b>Map</b> button'],
@@ -8703,6 +8717,12 @@ function acIntroOnce() {
     const pick = document.getElementById('touch-pick');
     if (pick) pick.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) touchSetPref(b.dataset.t); });
     touchApply();
+    for (const b of document.querySelectorAll('.ig-auto')) b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); igAutoToggle(b.dataset.auto); });
+    // Settings → Joysticks
+    touchOptsUi();
+    const sens = document.getElementById('joy-sens');
+    if (sens) sens.addEventListener('input', () => { TOUCH.opt.sens = Math.max(0.5, Math.min(2.5, +sens.value || 1)); touchOptsUi(); touchOptsSave(); });
+    for (const [id, k] of [['joy-fire', 'fire'], ['joy-spin', 'spin']]) { const c = document.getElementById(id); if (c) c.addEventListener('change', () => { TOUCH.opt[k] = c.checked; touchOptsSave(); touchSync(); }); }
     // the phone (World Mode) and other tall panels shrink to fit short landscape screens
     const fit = () => { document.documentElement.style.setProperty('--ph-k', Math.min(1, (innerHeight - 24) / 640).toFixed(3)); };
     fit(); addEventListener('resize', fit);
