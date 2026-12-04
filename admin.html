@@ -241,6 +241,94 @@ img.gi{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;objec
 .perm-grid{width:100%;border-collapse:collapse}
 .perm-grid td,.perm-grid th{padding:7px 10px;border-bottom:1px solid var(--line,#2a3a48);text-align:left;font-size:13px}
 .perm-grid td.y{color:#4cc98a;font-weight:700;text-align:center}.perm-grid td.n{color:#5f7180;text-align:center}
+
+/* =====================================================================================================
+   GAME THEME – the admin panel looks like the game's menu: light #eee frames with the dark game border
+   on the arena grid, and the game's 3-D buttons. (Overrides the base styles above.)
+   ===================================================================================================== */
+:root{
+  color-scheme:light;
+  --bg:#cdcdcd; --panel:#fff; --panel2:#f2f2f2; --line:rgba(0,0,0,.11); --line2:rgba(0,0,0,.2);
+  --text:#333; --muted:#6c767d; --dim:#8b949a; --accent:#00b2e1; --accent2:#0085a8; --good:#1f9d58; --warn:#c98500; --bad:#e0353d; --purple:#7d4fd8; --gold:#a07800;
+  --mut:#6c767d; --card:#fff; --frame:#eee; --frame-b:#555;
+}
+body{background-color:#cdcdcd;background-image:linear-gradient(rgba(0,0,0,.075) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.075) 1px,transparent 1px);background-size:50px 50px;background-attachment:fixed;
+  color:var(--text);padding:12px;gap:12px}
+.side,main{background:var(--frame);border:4px solid var(--frame-b);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.side{height:calc(100vh - 24px);top:12px;border-right:4px solid var(--frame-b)}
+main{overflow:visible;min-height:calc(100vh - 24px)}
+.brand b{color:#333;font-size:18px}.brand small{color:#777}
+.nav button{color:#444;font-weight:700;border-radius:6px}
+.nav button:hover{background:rgba(0,0,0,.06);color:#222}
+.nav button.on{background:#00b2e1;color:#fff;box-shadow:none;border-bottom:3px solid #0085a8}
+.nav button.on img.gi{filter:brightness(0) invert(1)}
+.nav .cnt{background:rgba(0,0,0,.12);color:#333}.nav button.on .cnt{background:rgba(255,255,255,.3);color:#fff}
+.side-foot{border-top:2px solid rgba(0,0,0,.1);color:#666}.side-foot a{color:#0085a8;font-weight:700}
+.top{background:rgba(232,232,232,.96);border-bottom:2px solid rgba(0,0,0,.12);border-radius:6px 6px 0 0}
+.top h1{color:#333}
+h2{color:#333}
+.card,.kpi,.tbl-wrap{background:#fff;border:2px solid #c8c8c8;border-radius:8px;box-shadow:0 2px 0 rgba(0,0,0,.06)}
+.kpi b{color:#333}
+th{background:#f1f1f1;color:#666;border-bottom:2px solid #ddd}
+tr.click:hover td{background:rgba(0,178,225,.08)}
+.in,select.in,textarea.in{background:#fff;border:2px solid #bdbdbd;border-radius:6px;color:#333}
+.in:focus{border-color:#00b2e1}
+/* the game's 3-D buttons */
+.btn{background:#9a9a9a;color:#fff;border:0;border-bottom:4px solid #6e6e6e;border-radius:5px;font-weight:700;transition:transform .1s,border-bottom-width .1s,filter .1s}
+.btn:hover{background:#a8a8a8;filter:none}
+.btn:active{transform:translateY(2px);border-bottom-width:2px}
+.btn.p{background:#00b2e1;border-bottom-color:#0085a8;color:#fff}.btn.p:hover{background:#14c0ee;filter:none}
+.btn.g{background:#2aa35a;border-bottom-color:#1b7340;color:#fff}.btn.g:hover{background:#33b366}
+.btn.d{background:#f14e54;border-bottom-color:#b8383d;color:#fff}.btn.d:hover{background:#f6656a}
+.btn:disabled{background:#bbb;border-bottom-color:#999}
+.btn.sm{border-bottom-width:3px}
+.x-btn{background:#f14e54;color:#fff;border-bottom:3px solid #b8383d;border-radius:6px;font-weight:700}
+.x-btn:active{transform:translateY(2px);border-bottom-width:1px}
+.seg{background:#e2e2e2;border:2px solid #c4c4c4;border-radius:7px}
+.seg button{color:#444;font-weight:700}.seg button.on{background:#00b2e1;color:#fff}
+.switch span{background:#b8b8b8}
+.pill{background:rgba(0,0,0,.08);color:#444}
+.pill.world,.pill.on{background:rgba(31,157,88,.15);color:#17703f}
+.pill.arena{background:rgba(0,178,225,.15);color:#00739a}
+.pill.sandbox{background:rgba(125,79,216,.14);color:#5f36b5}
+.pill.menu{background:rgba(0,0,0,.06);color:#666}
+.pill.off,.pill.red{background:rgba(241,78,84,.15);color:#c0262c}
+.pill.gold{background:rgba(212,160,23,.18);color:#8a6500}
+.who img,.who .av{background:#d6d6d6}
+.bar{background:rgba(0,0,0,.1)}
+.feed div{border-bottom-color:rgba(0,0,0,.08)}.feed .x{color:#444}.feed .a{color:#0085a8}
+.scrim{background:rgba(0,0,0,.35)}
+.drawer{background:#eee;border-left:4px solid #555;box-shadow:-12px 0 40px rgba(0,0,0,.3)}
+.dr-head{border-bottom:2px solid rgba(0,0,0,.1)}
+.facts div,.tanks-pick label{background:#fff;border:1px solid #d6d6d6}
+.modal .box{background:#eee;border:4px solid #555;border-radius:10px}
+.modal .box p{color:#555}
+.toast{background:#fff;color:#333;border:2px solid #555;border-left:5px solid var(--accent)}
+.gate{background-color:#cdcdcd;background-image:linear-gradient(rgba(0,0,0,.075) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.075) 1px,transparent 1px);background-size:50px 50px}
+.gate .card{background:#eee;border:4px solid #555;border-radius:10px}
+.danger{border-color:rgba(241,78,84,.55)}.danger h3{color:#c0262c}
+.ac-form label{color:#666}
+.ac-snap{background:#fff;border:2px solid #c8c8c8}.ac-snap:hover{border-color:#00b2e1}
+.ac-snap .v-bad{color:#d0313a}.ac-snap .v-ok{color:#1f9d58}
+.vr-frame{border:3px solid #555;background:#222}
+.vr-legend{color:#666}
+.vr-badge.clean{background:rgba(31,157,88,.15);color:#17703f}.vr-badge.suspicious{background:rgba(201,133,0,.16);color:#8a5d00}.vr-badge.cheat{background:rgba(241,78,84,.16);color:#c0262c}.vr-badge.none{background:rgba(0,0,0,.08);color:#555}
+.vr-bar{background:rgba(0,0,0,.1)}
+.vr-sum{background:#fff;border:2px solid #d0d0d0}
+.vr h4{color:#0085a8}
+.vr-f{background:#fff;border:1px solid #ddd;border-left-width:4px}.vr-f.bad{background:#fff3f3}
+.vr-f p{color:#555}
+.vr-d td{border-top-color:#ddd}
+.sig{background:rgba(201,133,0,.16);color:#8a5d00}.sig.a{background:rgba(59,111,216,.14);color:#2a4fa8}.sig.s{background:rgba(31,157,88,.14);color:#17703f}
+.region-sel{background:#fff;border:2px solid #bdbdbd}
+.reg{background:#fff;border:2px solid #cfcfcf}.reg small{color:#666}
+.iccard{background:#fff;border:2px solid #cfcfcf}.iccard small{color:#666}
+.perm-grid td,.perm-grid th{border-bottom-color:#ddd}.perm-grid td.n{color:#aaa}
+@media (max-width:820px){
+  body{padding:8px;gap:8px}
+  .side{height:auto;top:0;border-right:4px solid var(--frame-b);border-bottom:4px solid var(--frame-b)}
+  main{min-height:0}
+}
 </style>
 <script src="/icons.js"></script>
 </head>
@@ -564,7 +652,7 @@ function drawChart(h) {
     const keys = [['world', '#4cc98a'], ['arena', '#00b2e1'], ['sandbox', '#b07cff'], ['menu', '#8ea2b0']];
     const max = Math.max(4, ...h.map(p => Math.max(p.world, p.arena, p.sandbox, p.menu))), t0 = h[0].t, t1 = h[h.length - 1].t || t0 + 1;
     const X = t => pad + (W - 2 * pad) * (t - t0) / Math.max(1, t1 - t0), Y = v => H - pad - (H - 2 * pad) * v / max;
-    let g = ''; for (let i = 0; i <= 4; i++) { const v = Math.round(max * i / 4), y = Y(v); g += `<line x1="${pad}" x2="${W - pad}" y1="${y}" y2="${y}" stroke="rgba(255,255,255,.07)"/><text x="${pad - 6}" y="${y + 4}" fill="#5f7180" font-size="10" text-anchor="end">${v}</text>`; }
+    let g = ''; for (let i = 0; i <= 4; i++) { const v = Math.round(max * i / 4), y = Y(v); g += `<line x1="${pad}" x2="${W - pad}" y1="${y}" y2="${y}" stroke="rgba(0,0,0,.09)"/><text x="${pad - 6}" y="${y + 4}" fill="#5f7180" font-size="10" text-anchor="end">${v}</text>`; }
     for (const [k, c] of keys) g += `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${h.map(p => X(p.t).toFixed(1) + ',' + Y(p[k]).toFixed(1)).join(' ')}"/>`;
     svg.innerHTML = g; $('chart-range').textContent = `last ${dur((t1 - t0) / 1000)}`;
 }
