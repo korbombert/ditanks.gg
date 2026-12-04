@@ -989,90 +989,19 @@ const TANK_LEVEL = (() => {
     return out;
 })();
 
+// Achievement badges (64×64). Tiers are shown by tinting the whole badge (bronze, silver, gold, diamond) in ui.css,
+// and a badge not yet earned shows as a silhouette.
 const ACHIEVEMENT_BADGES = {
-    // badges for the newer achievements (levels, sprees, totals)
-    star: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="#3fa9f5"/><path d="M32 13l5.6 11.4 12.6 1.8-9.1 8.9 2.1 12.5L32 41.7l-11.2 5.9 2.1-12.5-9.1-8.9 12.6-1.8z" fill="#fff"/></svg>`,
-    medal: `<svg viewBox="0 0 64 64"><path d="M20 4h10l6 18h-10zM44 4H34l-6 18h10z" fill="#e2484d"/><circle cx="32" cy="40" r="19" fill="#c0c7cf" stroke="#8a939b" stroke-width="3"/><path d="M32 29l3.4 6.9 7.6 1.1-5.5 5.4 1.3 7.5L32 46.3l-6.8 3.6 1.3-7.5-5.5-5.4 7.6-1.1z" fill="#fff"/></svg>`,
-    crown: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#2b2f33"/><path d="M14 44l-3-22 12 9 9-15 9 15 12-9-3 22z" fill="#ffcf3f" stroke="#c99a14" stroke-width="2" stroke-linejoin="round"/><rect x="14" y="44" width="36" height="6" rx="2" fill="#ffcf3f" stroke="#c99a14" stroke-width="2"/></svg>`,
-    spree: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="#f14e54"/><circle cx="32" cy="32" r="16" fill="none" stroke="#fff" stroke-width="4"/><path d="M32 6v14M32 44v14M6 32h14M44 32h14" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="32" r="4" fill="#fff"/></svg>`,
+    blood: `<svg viewBox="0 0 64 64"><path d="M32 5C42 19 51 29 51 41a19 19 0 0 1-38 0C13 29 22 19 32 5z" fill="#f14e54" stroke="#b8353a" stroke-width="3" stroke-linejoin="round"/><path d="M22 40a10 10 0 0 0 8 10" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".8"/></svg>`,
+    millionaire: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="#ffcf3f" stroke="#c99a14" stroke-width="3"/><circle cx="32" cy="32" r="15" fill="none" stroke="#fff" stroke-width="4"/><path d="M32 4v14M32 46v14M4 32h14M46 32h14" stroke="#b38600" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="32" r="5" fill="#f14e54" stroke="#b8353a" stroke-width="2"/></svg>`,
+    destroyer: `<svg viewBox="0 0 64 64"><rect x="34" y="25" width="26" height="14" rx="2" fill="#999" stroke="#6b6b6b" stroke-width="3"/><circle cx="28" cy="32" r="19" fill="#8f5cff" stroke="#6a3fd0" stroke-width="3"/><path d="M21 21l6 9-4 4 8 9M33 19l-2 9 6 3" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    spree: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="#f14e54" stroke="#b8353a" stroke-width="3"/><circle cx="32" cy="32" r="15" fill="none" stroke="#fff" stroke-width="4"/><path d="M32 7v13M32 44v13M7 32h13M44 32h13" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="32" r="4" fill="#fff"/></svg>`,
+    fire: `<svg viewBox="0 0 64 64"><path d="M32 4c4 10 16 16 18 30 2 13-7 25-18 25S12 47 14 34c1-8 6-12 8-18 2 6 4 8 7 9-1-8 1-15 3-21z" fill="#ff8a1f" stroke="#c75f00" stroke-width="3" stroke-linejoin="round"/><path d="M32 30c3 6 9 9 9 17a9 9 0 0 1-18 0c0-5 3-7 5-11 1 3 2 4 4 4 0-4 0-7 0-10z" fill="#ffd84d"/></svg>`,
+    shield: `<svg viewBox="0 0 64 64"><path d="M32 4l24 9v16c0 15-10 27-24 31C18 56 8 44 8 29V13z" fill="#4bb5ff" stroke="#2f86c4" stroke-width="3" stroke-linejoin="round"/><circle cx="32" cy="31" r="13" fill="#fff"/><path d="M32 23v8l6 4" fill="none" stroke="#2f86c4" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     shapes: `<svg viewBox="0 0 64 64"><rect x="6" y="8" width="22" height="22" rx="2" fill="#ffe869" stroke="#bfae4e" stroke-width="3"/><path d="M45 7l13 23H32z" fill="#fc7677" stroke="#bd5859" stroke-width="3" stroke-linejoin="round"/><path d="M32 36l14 10-5 16H23l-5-16z" fill="#768dfc" stroke="#5869bd" stroke-width="3" stroke-linejoin="round"/></svg>`,
     veteran: `<svg viewBox="0 0 64 64"><path d="M32 4l24 9v17c0 15-10 26-24 30C18 56 8 45 8 30V13z" fill="#3fbf5f" stroke="#2a8f45" stroke-width="3"/><path d="M20 26l12 8 12-8M20 36l12 8 12-8" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     coins: `<svg viewBox="0 0 64 64"><ellipse cx="32" cy="46" rx="22" ry="8" fill="#c99a14"/><rect x="10" y="30" width="44" height="16" fill="#c99a14"/><ellipse cx="32" cy="30" rx="22" ry="8" fill="#ffcf3f"/><ellipse cx="32" cy="22" rx="18" ry="6.5" fill="#e3b22a"/><rect x="14" y="14" width="36" height="8" fill="#e3b22a"/><ellipse cx="32" cy="14" rx="18" ry="6.5" fill="#ffe27a"/><text x="32" y="18.5" text-anchor="middle" font-size="10" font-weight="700" fill="#b38600" font-family="Ubuntu,sans-serif">$</text></svg>`,
-
-    millionaire: `
-
-        <svg viewBox="0 0 64 64">
-
-            <circle cx="32" cy="32" r="26" fill="#f4c542"/>
-
-            <path d="M32 18 L38 30 L50 32 L38 34 L32 46 L26 34 L14 32 L26 30 Z"
-
-            fill="#fff3b0"/>
-
-        </svg>
-
-    `,
-
-
-
-    blood: `
-
-        <svg viewBox="0 0 64 64">
-
-            <path d="M32 10 C40 22 48 30 48 40 A16 16 0 1 1 16 40 C16 30 24 22 32 10Z"
-
-            fill="#ff4b4b"/>
-
-        </svg>
-
-    `,
-
-
-
-    destroyer: `
-
-        <svg viewBox="0 0 64 64">
-
-            <polygon points="32,8 56,32 32,56 8,32"
-
-            fill="#8f5cff"/>
-
-        </svg>
-
-    `,
-
-
-
-    fire: `
-
-        <svg viewBox="0 0 64 64">
-
-            <path d="M32 8 C42 22 52 30 52 44 A20 20 0 1 1 12 44
-
-            C12 28 22 20 32 8Z"
-
-            fill="#ff9933"/>
-
-        </svg>
-
-    `,
-
-
-
-    shield: `
-
-        <svg viewBox="0 0 64 64">
-
-            <path d="M32 8 L52 16 V30 C52 44 44 54 32 58
-
-            C20 54 12 44 12 30 V16 Z"
-
-            fill="#4bc0ff"/>
-
-        </svg>
-
-    `
-
+    star: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="#3fa9f5"/><path d="M32 13l5.6 11.4 12.6 1.8-9.1 8.9 2.1 12.5L32 41.7l-11.2 5.9 2.1-12.5-9.1-8.9 12.6-1.8z" fill="#fff"/></svg>`
 };
 
 let achievementsData = [];
@@ -1107,7 +1036,9 @@ async function loadAchievements() {
 
 
 
-    unlockedAchievements = await unlocked.json();
+    const mine = await unlocked.json();
+    unlockedAchievements = Array.isArray(mine) ? mine : ((mine && mine.unlocked) || []);
+    if (mine && mine.progress) window.achievementProgress = mine.progress;
 
 }
 
@@ -6285,11 +6216,10 @@ function connectWS(regionStr, modeStr) {
         }
 
         else if (data.type === 'achievement_unlocked') {
-
-            unlockedAchievements.push(data.achievement);
-
-            showAchievementPopup(data.achievement);
-
+            showAchievementPopup(data.achievement, data.progress);
+        }
+        else if (data.type === 'kill') {
+            if (window.UI && UI.onKill) UI.onKill(data);
         }
 
         else if(data.type === 'pong') {
@@ -6348,7 +6278,7 @@ function connectWS(regionStr, modeStr) {
 
             dctx.fillStyle = col; dctx.strokeStyle = darkenColor(col, 30); dctx.lineWidth = 4;
 
-            dctx.save(); dctx.translate(50, 50); dctx.rotate(-Math.PI/4); 
+            dctx.save(); dctx.translate(50, 50); dctx.scale(0.78, 0.78); dctx.rotate(-Math.PI/4);   // a little smaller, so it sits inside the tile 
 
             
 
