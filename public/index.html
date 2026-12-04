@@ -1047,6 +1047,7 @@
 #wc-phone .ph-qr{display:grid;grid-template-columns:repeat(6,5px);gap:1px}#wc-phone .ph-qr i{width:5px;height:5px;background:#ddd}#wc-phone .ph-qr i.on{background:#111}
 #wc-phone .ph-stamp{position:absolute;right:16px;top:30px;transform:rotate(-14deg);border:3px solid #c0392b;color:#c0392b;font:900 18px Ubuntu;padding:2px 8px;border-radius:6px;opacity:.8}
 </style>
+    <link rel="stylesheet" href="/ui.css">
 </head>
 <body>
 
@@ -1093,21 +1094,24 @@
      MAIN MENU
 ============================================= -->
 <div id="menu-overlay">
-    <div id="menu-box">
-        <h1>DITANKS.GG</h1>
+    <div id="menu-box" class="ui-card">
+        <h1 class="menu-logo"><span class="logo-tank" aria-hidden="true"></span><span>DITANKS<span class="logo-gg">.GG</span></span></h1>
+        <div class="menu-tagline">Grow, upgrade, survive.</div>
 
         <select id="gameModeInput" aria-label="Game mode"><option>Loading</option></select>
         <div id="mode-pick" class="mdd"></div>
-        <div id="region-pick" class="mdd" style="display:none"></div>
-        <select id="regionInput"><option>Loading</option></select>
+        <select id="regionInput" aria-label="Server"><option>Loading</option></select>
         <div id="sandbox-menu">
             <div id="sandbox-menu-text">Private sandbox</div>
             <button type="button" class="sbx-copy" onclick="copyPartyLink(this)"><span data-ico="copy"></span> Copy party link</button>
         </div>
-        <input type="text" id="nameInput" placeholder="This is the tale of..." maxlength="15" autocomplete="nickname" aria-label="Tank name"><br>
+        <div class="name-wrap">
+            <input type="text" id="nameInput" placeholder="This is the tale of..." maxlength="15" autocomplete="nickname" aria-label="Tank name" enterkeyhint="go">
+            <button type="button" id="name-dice" class="name-dice" title="Random name" aria-label="Random name" onclick="UI.randomName()">🎲</button>
+        </div>
 
         <button class="btn" id="playBtn" onclick="spawnPlayer()" disabled aria-label="Play game">Connecting...</button>
-        <button class="btn" id="worldModeBtn" style="background:#287a43;border-bottom-color:#18532d;font-size:18px" onclick="enterWorldMode()"><span data-ico="mode_world"></span> Enter World Mode</button>
+        <button class="btn btn-world" id="worldModeBtn" onclick="enterWorldMode()"><span data-ico="mode_world"></span> Enter World Mode</button>
 
         <div id="disconnect-reason">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
@@ -1116,84 +1120,155 @@
             <span id="disconnect-text">Connecting...</span>
         </div>
 
-        <button id="settings-btn" type="button" onclick="toggleSettings()"><span data-ico="palette"></span> Appearance &amp; graphics</button>
+        <div class="menu-links">
+            <button id="settings-btn" type="button" class="link-btn" onclick="toggleSettings()"><span data-ico="settings"></span> Settings</button>
+            <button type="button" class="link-btn" onclick="UI.openHelp()"><span data-ico="keyboard"></span> How to play</button>
+        </div>
+        <div class="menu-hint"><kbd>Enter</kbd> to play</div>
         <div class="legal-links"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a><span class="ads-privacy" style="display:none"> · <a href="#" onclick="Ads.privacy();return false">Privacy &amp; cookie settings</a></span></div>
     </div>
     <div id="ad-menu" class="ad-slot"></div>
 
-    <!-- Colour customisation panel -->
+    <!-- Settings (opened from the menu or in a game – the same window) -->
     <div id="color-menu">
-        <div class="igs-only igs-title">Settings</div>
-        <h3 style="margin-top:0; color:#333;">Appearance</h3>
-        <div class="color-row">Background:   <input type="color" id="color-bg"       value="#cdcdcd"></div>
-        <div class="color-row">Grid Alpha:   <input type="range" id="color-grid" min="0" max="0.3" step="0.01" value="0.06" style="width:60px"></div>
-        <div class="color-row">Team 1 (Blue): <input type="color" id="color-t1"     value="#00b2e1"></div>
-        <div class="color-row">Team 2 (Red):  <input type="color" id="color-t2"     value="#f14e54"></div>
-        <div class="color-row">Team 3 (Purple):<input type="color" id="color-t3"    value="#be7ff5"></div>
-        <div class="color-row">Team 4 (Green): <input type="color" id="color-t4"    value="#00e16e"></div>
-        <div class="color-row">Square:        <input type="color" id="color-square"  value="#ffe869"></div>
-        <div class="color-row">Triangle:      <input type="color" id="color-triangle" value="#fc7677"></div>
-        <div class="color-row">Pentagon:      <input type="color" id="color-pentagon" value="#768dfc"></div>
-        <div class="color-row">Hexagon:       <input type="color" id="color-hexagon" value="#6df5b9"></div>
-
-        <div style="display:flex; justify-content:space-between; margin-top:10px;">
-            <button class="btn" onclick="exportColors()" style="font-size:14px; width:48%; margin:0;">Export</button>
-            <button class="btn" onclick="importColors()" style="font-size:14px; width:48%; margin:0; background:#f0a824; border-bottom-color:#c88414;">Import</button>
+        <div class="set-head"><span data-ico="settings"></span> Settings</div>
+        <div class="set-tabs" role="tablist">
+            <button type="button" class="set-tab on" data-pane="look" role="tab">Appearance</button>
+            <button type="button" class="set-tab" data-pane="gfx" role="tab">Graphics</button>
+            <button type="button" class="set-tab" data-pane="controls" role="tab">Controls</button>
+            <button type="button" class="set-tab" data-pane="game" role="tab">Gameplay</button>
         </div>
-        <button class="reset-btn" onclick="resetColors()">Reset to Default</button>
-
-        <h3 style="margin:16px 0 6px; color:#333;">Graphics</h3>
-        <div id="gfx-pick" class="gfx-pick" role="radiogroup" aria-label="Graphics quality">
-            <button type="button" data-q="auto">Auto</button><button type="button" data-q="high">High</button><button type="button" data-q="medium">Medium</button><button type="button" data-q="low">Low</button>
+        <div class="set-pane on" data-pane="look">
+            <div class="set-sub">Arena colours</div>
+            <div class="color-grid">
+                <label class="color-row">Background <input type="color" id="color-bg" value="#cdcdcd"></label>
+                <label class="color-row">Grid lines <input type="range" id="color-grid" min="0" max="0.3" step="0.01" value="0.06"></label>
+                <label class="color-row">Team 1 (Blue) <input type="color" id="color-t1" value="#00b2e1"></label>
+                <label class="color-row">Team 2 (Red) <input type="color" id="color-t2" value="#f14e54"></label>
+                <label class="color-row">Team 3 (Purple) <input type="color" id="color-t3" value="#be7ff5"></label>
+                <label class="color-row">Team 4 (Green) <input type="color" id="color-t4" value="#00e16e"></label>
+                <label class="color-row">Square <input type="color" id="color-square" value="#ffe869"></label>
+                <label class="color-row">Triangle <input type="color" id="color-triangle" value="#fc7677"></label>
+                <label class="color-row">Pentagon <input type="color" id="color-pentagon" value="#768dfc"></label>
+                <label class="color-row">Hexagon <input type="color" id="color-hexagon" value="#6df5b9"></label>
+            </div>
+            <div class="set-row3">
+                <button class="ui-btn blue" type="button" onclick="exportColors()">Export</button>
+                <button class="ui-btn gold" type="button" onclick="importColors()">Import</button>
+                <button class="ui-btn red reset-btn" type="button" onclick="resetColors()">Reset</button>
+            </div>
         </div>
-        <div id="gfx-desc" class="gfx-desc"></div>
-        <label class="gfx-row"><input type="checkbox" id="gfx-fps"> Show FPS</label>
-        <h3 style="margin:14px 0 6px; color:#333;">Touch controls</h3>
-        <div id="touch-pick" class="gfx-pick" role="radiogroup" aria-label="Touch controls">
-            <button type="button" data-t="auto">Auto</button><button type="button" data-t="on">On</button><button type="button" data-t="off">Off</button>
+        <div class="set-pane" data-pane="gfx">
+            <div class="set-sub">Quality</div>
+            <div id="gfx-pick" class="gfx-pick" role="radiogroup" aria-label="Graphics quality">
+                <button type="button" data-q="auto">Auto</button><button type="button" data-q="high">High</button><button type="button" data-q="medium">Medium</button><button type="button" data-q="low">Low</button>
+            </div>
+            <div id="gfx-desc" class="gfx-desc"></div>
+            <label class="gfx-row"><input type="checkbox" id="gfx-fps"> Show FPS and ping</label>
         </div>
-        <div class="gfx-desc">Auto turns the thumb sticks on for phones and tablets without a mouse.</div>
-        <div id="joy-opts">
-            <h3 style="margin:14px 0 6px; color:#333;">Joysticks</h3>
-            <div class="joy-row">Position</div>
-            <div id="joy-pos" class="gfx-pick" role="radiogroup" aria-label="Joystick position"><button type="button" data-p="float">Floating</button><button type="button" data-p="fixed">Fixed</button></div>
-            <div class="gfx-desc">Floating: a stick appears wherever your thumb lands. Fixed: one stick in each bottom corner, always in the same place.</div>
-            <label class="joy-row">Aim sensitivity <input type="range" id="joy-sens" min="0.5" max="2.5" step="0.1" value="1"><output id="joy-sens-v">1.0×</output></label>
-            <div class="gfx-desc">Higher: a shorter thumb movement aims further (drones fly further out, shots lead further).</div>
-            <label class="gfx-row"><input type="checkbox" id="joy-fire" checked> Show the Auto-fire button next to Settings</label>
-            <label class="gfx-row"><input type="checkbox" id="joy-spin" checked> Show the Auto-spin button next to Settings</label>
+        <div class="set-pane" data-pane="controls">
+            <div class="set-sub">Keyboard &amp; mouse</div>
+            <div class="keys-grid">
+                <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move</span>
+                <span><kbd>Mouse</kbd></span><span>Aim · click to shoot</span>
+                <span><kbd>E</kbd></span><span>Auto-fire</span>
+                <span><kbd>C</kbd></span><span>Auto-spin</span>
+                <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat</span>
+                <span><kbd>M</kbd></span><span>Hold: show upgrades &amp; build</span>
+                <span><kbd>Shift</kbd></span><span>Drones: push away</span>
+                <span><kbd>U</kbd></span><span>Hide / show the HUD</span>
+                <span><kbd>Enter</kbd></span><span>Play · play again</span>
+                <span><kbd>Esc</kbd></span><span>Close a window</span>
+            </div>
+            <div class="set-sub">Touch controls</div>
+            <div id="touch-pick" class="gfx-pick" role="radiogroup" aria-label="Touch controls">
+                <button type="button" data-t="auto">Auto</button><button type="button" data-t="on">On</button><button type="button" data-t="off">Off</button>
+            </div>
+            <div class="gfx-desc">Auto turns the thumb sticks on for phones and tablets without a mouse.</div>
+            <div id="joy-opts">
+                <div class="joy-row">Joystick position</div>
+                <div id="joy-pos" class="gfx-pick" role="radiogroup" aria-label="Joystick position"><button type="button" data-p="float">Floating</button><button type="button" data-p="fixed">Fixed</button></div>
+                <div class="gfx-desc">Floating: a stick appears wherever your thumb lands. Fixed: one stick in each bottom corner.</div>
+                <label class="joy-row">Aim sensitivity <input type="range" id="joy-sens" min="0.5" max="2.5" step="0.1" value="1"><output id="joy-sens-v">1.0×</output></label>
+                <label class="gfx-row"><input type="checkbox" id="joy-fire" checked> Auto-fire button next to Settings</label>
+                <label class="gfx-row"><input type="checkbox" id="joy-spin" checked> Auto-spin button next to Settings</label>
+            </div>
         </div>
-        <div class="legal-links" style="margin-top:14px"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a></div>
+        <div class="set-pane" data-pane="game">
+            <div class="set-sub">Gameplay</div>
+            <label class="gfx-row"><input type="checkbox" id="opt-hints" checked> Show control hints when a game starts</label>
+            <label class="gfx-row"><input type="checkbox" id="opt-toasts" checked> Show notices (auto-fire on/off, coins, achievements)</label>
+            <label class="gfx-row"><input type="checkbox" id="opt-confirm-exit" checked> Ask before leaving a game</label>
+            <label class="gfx-row"><input type="checkbox" id="opt-quick-respawn"> Death screen: skip straight to "Play again" summary</label>
+            <label class="gfx-row"><input type="checkbox" id="opt-big-names"> Larger names above tanks</label>
+        </div>
+        <div class="legal-links"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a></div>
     </div>
 </div>
 
 <!-- =============================================
-     GLOBAL LEADERBOARD BUTTON
+     BOTTOM-LEFT DOCK (menu only): leaderboard + Discord
 ============================================= -->
-<div id="global-leaderboard-btn">
-    <button class="auth-btn blue btn-3d" onclick="openLeaderboard()" style="padding: 12px 18px; border-radius: 8px;">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style="margin-right: 8px;">
-            <path d="M16 11V3H8v6H2v12h20V11h-6zm-6-6h4v14h-4V5zm-6 6h4v8H4v-8zm16 8h-4v-6h4v6z"/>
-        </svg>
+<div id="global-leaderboard-btn" class="menu-dock">
+    <button class="ui-btn blue dock-btn" type="button" onclick="openLeaderboard()">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11V3H8v6H2v12h20V11h-6zm-6-6h4v14h-4V5zm-6 6h4v8H4v-8zm16 8h-4v-6h4v6z"/></svg>
         Leaderboard
     </button>
+    <a id="discord-promo" class="discord-promo" href="#" target="_blank" rel="noopener" style="display:none" aria-label="Join our Discord server">
+        <span class="dp-bg" aria-hidden="true"></span>
+        <svg class="dp-ico" width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.292a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+        <span class="dp-text"><b>Join our Discord</b><small>News, events &amp; giveaways</small></span>
+    </a>
 </div>
 
 <!-- =============================================
-     DEATH SCREEN
+     DEATH SCREEN – a full-screen summary of the run
 ============================================= -->
-<div id="death-screen">
-    <div class="ds-box">
-        <div class="ds-title">You were killed!</div>
-        <canvas id="ds-tank-icon" width="100" height="100"
-                style="margin: 0 auto 20px auto; display:block;"></canvas>
-        <div class="ds-stat">Score: <span id="ds-score"></span></div>
-        <div class="ds-stat">Level: <span id="ds-level"></span></div>
-        <div class="ds-stat">Time Alive: <span id="ds-time"></span></div>
-        <button class="btn" onclick="continueToMenu()" style="margin-top:20px;">Continue</button>
+<div id="death-screen" role="dialog" aria-label="Game over">
+    <div class="ds-wrap">
+        <div class="ds-card">
+            <div class="ds-headline">
+                <div class="ds-title">You were killed by</div>
+                <div class="ds-killer" id="ds-killer"></div>
+            </div>
+            <div class="ds-body">
+                <div class="ds-tank">
+                    <canvas id="ds-tank-icon" width="100" height="100"></canvas>
+                    <div class="ds-tank-name" id="ds-tank-name"></div>
+                </div>
+                <div class="ds-stats">
+                    <div class="ds-stat"><small>Score</small><span id="ds-score"></span></div>
+                    <div class="ds-stat"><small>Kills</small><span id="ds-kills">0</span></div>
+                    <div class="ds-stat"><small>Level</small><span id="ds-level"></span></div>
+                    <div class="ds-stat"><small>Time alive</small><span id="ds-time"></span></div>
+                    <div class="ds-stat"><small>Shapes</small><span id="ds-shapes">0</span></div>
+                </div>
+            </div>
+            <div class="ds-reward" id="ds-reward" aria-live="polite"></div>
+            <div class="ds-actions">
+                <button class="ui-btn grey ds-spec" type="button" onclick="startSpectating()" title="Spectate" aria-label="Spectate"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg></button>
+                <button class="ui-btn ds-again" id="ds-again" type="button" onclick="UI.playAgain()">Play again</button>
+                <button class="ui-btn grey ds-menu" type="button" onclick="continueToMenu()">Menu</button>
+            </div>
+            <div class="ds-keys"><kbd>Enter</kbd> play again · <kbd>Esc</kbd> menu</div>
+        </div>
+        <div class="ds-login" id="ds-login" style="display:none">
+            <div class="dsl-head"><span data-ico="lock"></span> <span id="dsl-title">Log in to keep your coins</span></div>
+            <ul class="dsl-perks">
+                <li><span data-ico="coin"></span> Keep every coin you earn and spend it in the shop</li>
+                <li><span data-ico="palette"></span> Unlock name colours, including Exotic gradients</li>
+                <li><span data-ico="globe"></span> Choose the region you play in</li>
+                <li><span data-ico="trophy"></span> Track your statistics, achievements and best scores</li>
+            </ul>
+            <div class="dsl-btns">
+                <button class="auth-btn google btn-3d" type="button" onclick="window.location.href='/auth/google'">Log in with Google</button>
+                <button class="auth-btn discord btn-3d" type="button" onclick="window.location.href='/auth/discord'">Log in with Discord</button>
+            </div>
+        </div>
         <div id="ad-death" class="ad-slot"></div>
     </div>
 </div>
+<div id="spectate-bar" style="display:none"><span id="spectate-label">Spectating</span><button type="button" class="ui-btn blue" onclick="stopSpectating()">Back</button></div>
 
 <!-- =============================================
      IN-GAME UI
@@ -1254,168 +1329,173 @@
 </div>
 
 <!-- =============================================
-     ACCOUNT PANEL (top-left, always visible)
+     ACCOUNT CARD (top-left, menu only)
 ============================================= -->
-<div id="account-panel">
-    <!-- Logged-out view -->
+<div id="account-panel" class="ui-card">
     <div id="view-logged-out">
-        <button class="auth-btn google btn-3d" onclick="window.location.href='/auth/google'">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="white">
-                <path d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z"/>
-            </svg>
-            Login with Google
-        </button>
-        <button class="auth-btn discord btn-3d" onclick="window.location.href='/auth/discord'">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="white">
-                <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
-            </svg>
-            Login with Discord
-        </button>
+        <div class="acc-head">
+            <div class="acc-avatar guest" aria-hidden="true"><span data-ico="user"></span></div>
+            <div class="acc-meta"><div class="acc-title">Playing as a guest</div><div class="acc-sub">Log in to save your progress</div></div>
+        </div>
+        <ul class="acc-perks">
+            <li><span data-ico="coin"></span> Keep your coins</li>
+            <li><span data-ico="palette"></span> Name colours</li>
+            <li><span data-ico="globe"></span> Pick a region</li>
+            <li><span data-ico="trophy"></span> Stats &amp; achievements</li>
+        </ul>
+        <div class="acc-login">
+            <button class="auth-btn google btn-3d" onclick="window.location.href='/auth/google'" aria-label="Log in with Google">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z"/></svg>
+                Google
+            </button>
+            <button class="auth-btn discord btn-3d" onclick="window.location.href='/auth/discord'" aria-label="Log in with Discord">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.292a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+                Discord
+            </button>
+        </div>
         <div class="legal-note">By logging in you agree to the <a href="/terms-of-service" target="_blank" rel="noopener">Terms</a> and <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a>.</div>
     </div>
 
-    <!-- Logged-in view -->
     <div id="view-logged-in" style="display:none">
         <div id="acc-info">
-            <img id="ui-pfp" src="" width="45" height="45" alt="avatar">
-            <div>
-                <div class="acc-name-row"><span id="ui-username" style="font-weight:bold; font-size:16px;"></span></div>
+            <button type="button" class="acc-avatar" id="acc-avatar" onclick="UI.openProfile()" title="Your profile and statistics">
+                <img id="ui-pfp" src="" width="48" height="48" alt="" referrerpolicy="no-referrer"><span id="ui-pfp-fallback"></span>
+            </button>
+            <div class="acc-meta">
+                <div class="acc-name-row"><span id="ui-username"></span><span id="ui-sub" class="sub-badge" style="display:none" title="Subscriber">★</span></div>
                 <div id="ui-staff" class="staff-badge" style="display:none"></div>
-                <div style="color:#c49c1a; font-size:14px; font-weight:bold;">
-                    <span data-ico="coin"></span> <span id="ui-coins">0</span>
-                </div>
+                <div class="acc-coins" title="Coins"><span data-ico="coin"></span> <span id="ui-coins">0</span></div>
+            </div>
+            <div class="acc-corner">
+                <div id="acc-region" class="acc-region" style="display:none" title="Region"><div id="region-pick" class="mdd"></div></div>
+                <button type="button" class="ui-btn red icon-btn" onclick="logout()" title="Log out" aria-label="Log out"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
             </div>
         </div>
-
         <div id="acc-actions">
-            <button id="admin-panel-btn"
-                    class="auth-btn purple btn-3d auth-btn-inline"
-                    style="display:none"
-                    onclick="goToAdmin()">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/>
-                </svg>
-                Admin
-            </button>
-
-            <button class="auth-btn blue btn-3d auth-btn-inline" onclick="openShop()">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.08-.14.12-.31.12-.48 0-.55-.45-1-1-1H5.21l-.94-2H1zm16 16c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z"/>
-                </svg>
-                Shop
-            </button>
-
-            <button id="achievements-btn" class="auth-btn gold btn-3d auth-btn-inline" onclick="openAchievements()">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                    <path d="M8 2L12 8L16 2" stroke="#d94141" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-                    <circle cx="12" cy="13" r="7" fill="#FFD700" stroke="#b8860b" stroke-width="1.5"/>
-                    <circle cx="12" cy="13" r="4" stroke="#b8860b" stroke-width="1" stroke-dasharray="2 1"/>
-                </svg>
-                Achievements
-            </button>
-
-            <button class="auth-btn red btn-3d auth-btn-inline" onclick="logout()">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                     stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-                    <polyline points="16 17 21 12 16 7"/>
-                    <line x1="21" y1="12" x2="9" y2="12"/>
-                </svg>
-                Log Out
-            </button>
+            <button type="button" class="ui-btn blue" onclick="UI.openProfile()"><span data-ico="user"></span> Profile</button>
+            <button type="button" class="ui-btn green" onclick="openShop()"><span data-ico="shop"></span> Shop</button>
+            <button type="button" id="achievements-btn" class="ui-btn gold" onclick="openAchievements()"><span data-ico="trophy"></span> <span class="ab-label">Achievements</span> <span id="ach-count" class="count-pill"></span></button>
+            <button type="button" id="admin-panel-btn" class="ui-btn purple" style="display:none" onclick="goToAdmin()"><span data-ico="shield"></span> Admin</button>
         </div>
     </div>
 </div>
 
-<!-- Patch notes modal (triggered from changelog panel) -->
-<div id="full-changelog-modal" class="modal">
+<!-- Patch notes (all updates) -->
+<div id="full-changelog-modal" class="modal ui-modal">
     <div class="modal-header">
-        <h2>Patch Notes</h2>
-        <button class="close-btn"
-                onclick="document.getElementById('full-changelog-modal').style.display='none'">✖</button>
+        <h2><span data-ico="megaphone"></span> Updates</h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('full-changelog-modal')">✖</button>
     </div>
-    <div id="full-changelog-content" style="text-align:left; line-height:1.5;"></div>
+    <div class="filter-row">
+        <input type="search" id="cl-search" class="ui-input" placeholder="Search updates…" aria-label="Search updates">
+    </div>
+    <div id="full-changelog-content"></div>
 </div>
 
 <!-- =============================================
-     CHANGELOG PANEL (top-right, menu only)
+     WHAT'S NEW (top-right, menu only)
 ============================================= -->
-<div id="changelog-panel">
-    <h3>Changelogs</h3>
+<div id="changelog-panel" class="ui-card">
+    <div class="cl-head"><span data-ico="megaphone"></span> What's new</div>
     <div id="latest-changelog">Loading...</div>
-    <button class="btn"
-            style="width:100%; font-size:14px; padding:8px; margin-top:10px;
-                   background:#2498f0; border-bottom-color:#0f74aa;"
-            onclick="document.getElementById('full-changelog-modal').style.display='block'">
-        Show All Changelogs
-    </button>
+    <button class="ui-btn blue cl-all" type="button" onclick="UI.openChangelogs()">All updates</button>
 </div>
 
 <!-- =============================================
-     SHOP MODAL
+     SHOP
 ============================================= -->
-<div id="shop-modal" class="modal">
+<div id="shop-modal" class="modal ui-modal wide">
     <div class="modal-header">
-        <h2>Shop &amp; Library</h2>
-        <button class="close-btn"
-                onclick="document.getElementById('shop-modal').style.display='none'">✖</button>
+        <h2><span data-ico="shop"></span> Shop</h2>
+        <div class="shop-balance"><span data-ico="coin"></span> <span id="shop-coins">0</span></div>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('shop-modal')">✖</button>
     </div>
+    <div class="shop-preview" id="shop-preview"><small>Preview</small><span id="shop-preview-name">Tank</span></div>
     <div class="shop-tabs">
-        <button class="shop-tab active" onclick="switchTab('colors', this)">Name Colors</button>
-        <button class="shop-tab"        onclick="switchTab('skins',  this)">Tank Skins</button>
+        <button class="shop-tab active" type="button" onclick="switchTab('colors', this)">Name colours</button>
+        <button class="shop-tab" type="button" onclick="switchTab('skins', this)">Tank skins</button>
     </div>
     <div id="shop-content"></div>
 </div>
 
 <!-- =============================================
-     ACHIEVEMENTS MODAL
+     ACHIEVEMENTS
 ============================================= -->
-<div id="achievements-modal" class="modal">
+<div id="achievements-modal" class="modal ui-modal wide">
     <div class="modal-header">
-        <h2>Achievements</h2>
-        <button class="close-btn" onclick="closeAchievements()">✖</button>
+        <h2><span data-ico="trophy"></span> Achievements</h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="closeAchievements()">✖</button>
     </div>
+    <div class="ach-progress"><div class="ach-bar"><i id="ach-bar-fill"></i></div><span id="ach-progress-text"></span></div>
     <div id="achievement-list"></div>
 </div>
 
 <!-- =============================================
-     LEADERBOARD MODAL
+     LEADERBOARD
 ============================================= -->
-<div id="leaderboard-modal" class="modal">
+<div id="leaderboard-modal" class="modal ui-modal wide">
     <div class="modal-header">
-        <h2>Global Leaderboard</h2>
-        <button class="close-btn" onclick="document.getElementById('leaderboard-modal').style.display='none'">✖</button>
+        <h2><span data-ico="trophy"></span> Leaderboard</h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('leaderboard-modal')">✖</button>
     </div>
-    
-    <div style="margin-bottom: 15px; display: flex; align-items: center; justify-content: space-between;">
-        <label for="leaderboard-mode" style="font-weight: bold;">Game Mode:</label>
-        <select id="leaderboard-mode" onchange="fetchLeaderboard(this.value)" style="width: 65%; margin: 0; padding: 8px 35px 8px 12px; font-size: 15px;">
-            <option value="all">All Modes</option>
-            <option value="FFA">FFA</option>
-            <option value="2TDM">2TDM</option>
-            <option value="4TDM">4TDM</option>
-            <option value="MAZE">Maze</option>
-        </select>
+    <div class="filter-row lb-filters">
+        <label>Mode <select id="leaderboard-mode" class="ui-select" onchange="fetchLeaderboard()"><option value="all">All modes</option></select></label>
+        <label>Tank <select id="leaderboard-tank" class="ui-select" onchange="fetchLeaderboard()"><option value="">All tanks</option></select></label>
+        <label class="lb-check"><input type="checkbox" id="leaderboard-players" onchange="fetchLeaderboard()"> Players only</label>
     </div>
-
-    <div style="overflow-y: auto; max-height: 400px; border: 3px solid #ccc; border-radius: 8px; background: #fff;">
-        <table style="width: 100%; border-collapse: collapse; text-align: left;">
-            <thead style="background: #333; color: white; position: sticky; top: 0; z-index: 10;">
-                <tr>
-                    <th style="padding: 10px; border-bottom: 3px solid #222;">Rank</th>
-                    <th style="padding: 10px; border-bottom: 3px solid #222;">Scorer</th>
-                    <th style="padding: 10px; border-bottom: 3px solid #222;">Score</th>
-                    <th style="padding: 10px; border-bottom: 3px solid #222;">Mode</th>
-                    <th style="padding: 10px; border-bottom: 3px solid #222;">Tank</th>
-                    <th style="padding: 10px; border-bottom: 3px solid #222;">Killed By</th>
-                </tr>
-            </thead>
-            <tbody id="leaderboard-tbody">
-                <!-- Filled by JS -->
-            </tbody>
+    <div class="lb-table-wrap">
+        <table class="lb-table">
+            <thead><tr><th>#</th><th>Player</th><th>Score</th><th class="lb-col-tank">Tank</th><th class="lb-col-mode">Mode</th><th class="lb-col-killer">Killed by</th></tr></thead>
+            <tbody id="leaderboard-tbody"></tbody>
         </table>
     </div>
 </div>
+
+<!-- =============================================
+     PROFILE & STATISTICS
+============================================= -->
+<div id="profile-modal" class="modal ui-modal wide">
+    <div class="modal-header">
+        <h2><span data-ico="user"></span> Profile</h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('profile-modal')">✖</button>
+    </div>
+    <div id="profile-content"></div>
+</div>
+
+<!-- =============================================
+     HOW TO PLAY
+============================================= -->
+<div id="help-modal" class="modal ui-modal wide">
+    <div class="modal-header">
+        <h2><span data-ico="help"></span> How to play</h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('help-modal')">✖</button>
+    </div>
+    <div class="help-grid">
+        <div class="help-card"><b>1 · Grow</b><p>Shoot the shapes (squares, triangles, pentagons) to earn score and level up. Bigger shapes give more.</p></div>
+        <div class="help-card"><b>2 · Upgrade</b><p>Each level gives a stat point – press <kbd>1</kbd>–<kbd>8</kbd> or click the bars bottom-left. At levels 15, 30 and 45 you can pick a new tank (top-left).</p></div>
+        <div class="help-card"><b>3 · Survive</b><p>Other tanks hunt you too. A shield protects you right after you spawn – it drops when you move or shoot.</p></div>
+        <div class="help-card"><b>4 · Earn</b><p>Logged-in players earn coins every game (1 per 1,000 score). Spend them on name colours in the shop.</p></div>
+    </div>
+    <div class="set-sub">Controls</div>
+    <div class="keys-grid">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move (or the left thumb stick)</span>
+        <span><kbd>Mouse</kbd></span><span>Aim · click to shoot (or the right thumb stick)</span>
+        <span><kbd>E</kbd> / <kbd>C</kbd></span><span>Auto-fire / auto-spin</span>
+        <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat · <kbd>M</kbd> shows your build</span>
+        <span><kbd>U</kbd></span><span>Hide the HUD for screenshots</span>
+        <span><kbd>Enter</kbd></span><span>Play · play again after dying</span>
+    </div>
+    <div class="set-sub">Modes</div>
+    <div class="help-modes">
+        <div><b>Free For All</b> – everyone for themselves.</div>
+        <div><b>2 / 4 Teams</b> – work with your team; stay out of enemy bases.</div>
+        <div><b>Maze</b> – free for all among walls.</div>
+        <div><b>Sandbox</b> – a private room to try every tank; invite friends with a link.</div>
+        <div><b>World Mode</b> – an open world with jobs, cars, houses and flights (needs an account).</div>
+    </div>
+</div>
+
+<div id="ui-toasts" aria-live="polite"></div>
 
 <!-- Achievement toast feed -->
 <div id="achievement-feed"></div>
@@ -1602,6 +1682,7 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
 <script src="/icons.js"></script>
 <script src="/ads.js"></script>
 <script src="/client.js"></script>
+<script src="/ui.js"></script>
 <script>
     /* -----------------------------------------------
        RESPONSIVE SCALE SYSTEM
@@ -1728,8 +1809,8 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
                 const changelogPanel = document.getElementById('changelog-panel');
 
                 if (!logs.length) {
-                    latestBox.innerHTML = "<p style='color:#666;'>No updates posted yet.</p>";
-                    fullBox.innerHTML   = "<p>Nothing here.</p>";
+                    window.UI_CHANGELOGS = [];
+                    if (window.UI && UI.changelogs) UI.changelogs([]);
                     return;
                 }
 
@@ -1812,32 +1893,9 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
                     changelogPanel.insertBefore(container, latestBox);
                 }
 
-                /* --- Normal changelogs --- */
-                if (!changelogs.length) {
-                    latestBox.innerHTML = "<p>No changelogs yet.</p>";
-                    return;
-                }
-
-                const latest = changelogs[0];
-                latestBox.innerHTML = `
-                    <div style="font-weight:bold;font-size:16px;">${escapeHtml(latest.title)}</div>
-                    <div style="font-size:12px;color:#777;margin-bottom:8px;">
-                        ${escapeHtml(safeDate(latest.date, { dateStyle: 'medium' }))}
-                    </div>
-                    <div style="font-size:14px;">${escapeHtml(latest.description)}</div>
-                `;
-
-                fullBox.innerHTML = changelogs.map(l => `
-                    <div style="margin-bottom:20px;border-bottom:1px solid #ccc;padding-bottom:15px;">
-                        <h3 style="margin:0;color:#00b2e1;">${escapeHtml(l.title)}</h3>
-                        <div style="font-size:12px;color:#666;margin-bottom:8px;">
-                            ${escapeHtml(safeDate(l.date, { dateStyle: 'medium' }))}
-                        </div>
-                        <p style="font-weight:bold;margin-top:0;">${escapeHtml(l.description)}</p>
-                        <div style="white-space:pre-wrap;font-size:14px;background:#ddd;
-                                    padding:10px;border-radius:5px;">${escapeHtml(l.markdown)}</div>
-                    </div>
-                `).join('');
+                /* --- Normal changelogs: drawn by /ui.js (latest card + searchable list) --- */
+                window.UI_CHANGELOGS = changelogs;
+                if (window.UI && UI.changelogs) UI.changelogs(changelogs);
             });
     });
 
@@ -1847,222 +1905,7 @@ body.pil-on #lvl-info, body.pil-on #upgrades-panel, body.pil-on #stats-panel { d
         window.location.href = `/app?token=${encodeURIComponent(token)}`;
     }
 
-    /* -----------------------------------------------
-       GLOBAL LEADERBOARD LOGIC
-    ----------------------------------------------- */
-    // Fallback data securely integrated inline if API calls fail or return empty
-    const integratedFallbackScores = [
-    ];
-
-    function openLeaderboard() {
-        document.getElementById('leaderboard-modal').style.display = 'block';
-        fetchLeaderboard(document.getElementById('leaderboard-mode').value);
-    }
-
-    async function fetchLeaderboard(mode) {
-    const tbody = document.getElementById('leaderboard-tbody');
-    if (!tbody) return;
-    
-    // Updated colspan to 6 for the new Mode column
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 20px; font-weight: bold; color: #555;">Loading...</td></tr>';
-    
-    const PRIMARY_BASE = 'https://ditanksgg.up.railway.app/api/leaderboard';
-    const RELATIVE_BASE = '/api/leaderboard';
-
-    const unwrapArray = (json) => {
-        if (Array.isArray(json)) return json;
-        if (json && typeof json === 'object') {
-            for (const key of ['data', 'leaderboard', 'scores', 'entries', 'top', 'results']) {
-                if (Array.isArray(json[key])) return json[key];
-            }
-        }
-        return [];
-    };
-
-    // Helper to safely convert strings/objects to raw text string without returning "[object Object]"
-    const extractString = (val) => {
-        if (!val) return '';
-        if (typeof val === 'string') return val;
-        if (typeof val === 'number') return String(val);
-        if (typeof val === 'object') {
-            const inner = val.username || val.name || val.user || val.handle || val.displayName || val.text || '';
-            return typeof inner === 'string' ? inner : '';
-        }
-        return '';
-    };
-
-    const safeFetch = async (endpoint, defaultMode) => {
-        try {
-            let res = await fetch(`${PRIMARY_BASE}${endpoint}`).catch(() => null);
-            if (!res || !res.ok) {
-                res = await fetch(`${RELATIVE_BASE}${endpoint}`).catch(() => null);
-            }
-            if (!res || !res.ok) return [];
-            const json = await res.json();
-            const list = unwrapArray(json);
-
-            // Attach the mode to each entry
-            return list.map(item => ({
-                ...item,
-                mode: item.mode || item.gamemode || item.gameMode || item.type || defaultMode
-            }));
-        } catch (e) {
-            return [];
-        }
-    };
-
-    const parseEntity = (entry, primaryKeys, usernameKeys) => {
-        let name = '';
-        let username = '';
-        let isBot = false;
-
-        let rawEntity = null;
-        for (const key of primaryKeys) {
-            if (entry[key] !== undefined && entry[key] !== null && entry[key] !== '') {
-                rawEntity = entry[key];
-                break;
-            }
-        }
-
-        if (typeof rawEntity === 'object' && rawEntity !== null) {
-            name = extractString(rawEntity.name || rawEntity.displayName || rawEntity.scorer || rawEntity.killer || rawEntity.text || rawEntity.title || rawEntity.username);
-            username = extractString(rawEntity.username || rawEntity.user || rawEntity.handle || rawEntity.account || rawEntity.tag);
-            isBot = Boolean(rawEntity.isBot || rawEntity.is_bot || rawEntity.bot);
-        } else if (rawEntity !== null && rawEntity !== undefined) {
-            name = extractString(rawEntity);
-        }
-
-        if (!username) {
-            for (const key of usernameKeys) {
-                if (entry[key] !== undefined && entry[key] !== null && entry[key] !== '') {
-                    const found = extractString(entry[key]);
-                    if (found) {
-                        username = found;
-                        break;
-                    }
-                }
-            }
-        }
-
-        return { name, username, isBot };
-    };
-
-    try {
-        let data = [];
-
-        if (mode === 'all') {
-            const [tdm2, ffa, tdm4] = await Promise.all([
-                safeFetch('/2TDM', '2TDM'),
-                safeFetch('/FFA', 'FFA'),
-                safeFetch('/4TDM', '4TDM')
-            ]);
-            data = [...tdm2, ...ffa, ...tdm4];
-        } else {
-            data = await safeFetch(`/${mode}`, mode.toUpperCase());
-        }
-
-        if (!data || data.length === 0) {
-            data = typeof integratedFallbackScores !== 'undefined' ? integratedFallbackScores : [];
-        }
-
-        data.sort((a, b) => {
-            const scoreA = typeof a.score === 'number' ? a.score : parseInt(String(a.score || a.Score || 0).replace(/,/g, '')) || 0;
-            const scoreB = typeof b.score === 'number' ? b.score : parseInt(String(b.score || b.Score || 0).replace(/,/g, '')) || 0;
-            return scoreB - scoreA;
-        });
-
-        data = data.slice(0, 50);
-        tbody.innerHTML = '';
-
-        if (data.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 20px;">No scores found.</td></tr>';
-            return;
-        }
-
-        data.forEach((entry, i) => {
-            const tr = document.createElement('tr');
-            tr.style.borderBottom = "1px solid #ddd";
-
-            if (i === 0) tr.style.background = "#fff9c4";
-            else if (i === 1) tr.style.background = "#f5f5f5";
-            else if (i === 2) tr.style.background = "#ffe0b2";
-
-            // Scorer Parsing
-            const scorerKeys = ['scorer', 'name', 'player', 'playerName', 'Scorer', 'Name', 'user'];
-            const scorerUserKeys = ['username', 'scorerUsername', 'user', 'playerUsername', 'account', 'handle', 'scorer_username'];
-            const scorerInfo = parseEntity(entry, scorerKeys, scorerUserKeys);
-            
-            const scorerName = escapeHtml(scorerInfo.name || 'Unknown');
-            const scorerUsername = scorerInfo.username;
-            const isScorerBot = scorerInfo.isBot || Boolean(entry.isBot || entry.is_bot || entry.isScorerBot || entry.scorerBot || entry.bot);
-            const scorerColor = isScorerBot ? '#b45309' : '#333';
-
-            let scorerHtml = `<div style="color: ${scorerColor}; font-weight: bold;">${scorerName}</div>`;
-            if (scorerUsername && scorerUsername !== scorerName) {
-                scorerHtml += `<div style="font-size: 11px; color: #666; font-weight: normal; margin-top: 2px;">(${escapeHtml(scorerUsername)})</div>`;
-            }
-
-            // Score, Mode & Tank
-            const score = entry.score || entry.Score || 0;
-            const formattedScore = typeof score === 'number' ? score.toLocaleString() : score;
-            const entryMode = escapeHtml(entry.mode || entry.gamemode || entry.gameMode || 'N/A').toUpperCase();
-            const tank = escapeHtml(entry.tank || entry.class || entry.Tank || 'Basic');
-
-            // Killer Parsing
-            const killerKeys = ['killedBy', 'killed_by', 'killer', 'killerName', 'killedByName', 'Killed By', 'KilledBy', 'killed_by_name', 'killer_name', 'killed'];
-            const killerUserKeys = ['killerUsername', 'killedByUsername', 'killer_username', 'killed_by_username', 'killerUser', 'killedByUser'];
-            const killerInfo = parseEntity(entry, killerKeys, killerUserKeys);
-
-            const killedByName = escapeHtml(killerInfo.name || 'N/A');
-            const killerUsername = killerInfo.username;
-            const isKillerBot = killerInfo.isBot || Boolean(entry.isKillerBot || entry.is_killer_bot || entry.killedByBot || entry.killed_by_bot || entry.killerBot);
-            const killerColor = isKillerBot ? '#b45309' : '#d32f2f';
-
-            let killerHtml = `<div style="color: ${killerColor}; font-weight: bold;">${killedByName}</div>`;
-            if (killerUsername && killerUsername !== killedByName) {
-                killerHtml += `<div style="font-size: 11px; color: #666; font-weight: normal; margin-top: 2px;">(${escapeHtml(killerUsername)})</div>`;
-            }
-
-            // Render table row with 6 columns
-            tr.innerHTML = `
-                <td style="padding: 10px; font-weight: bold;">#${i + 1}</td>
-                <td style="padding: 10px;">${scorerHtml}</td>
-                <td style="padding: 10px; font-weight: bold; color: #0085a8;">${formattedScore}</td>
-                <td style="padding: 10px;"><span style="background: #e2e8f0; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; color: #334155;">${entryMode}</span></td>
-                <td style="padding: 10px;">${tank}</td>
-                <td style="padding: 10px;">${killerHtml}</td>
-            `;
-            tbody.appendChild(tr);
-        });
-
-    } catch (err) {
-        console.error("Leaderboard render error:", err);
-        if (typeof fetchLeaderboardFallback === 'function' && typeof integratedFallbackScores !== 'undefined') {
-            fetchLeaderboardFallback(integratedFallbackScores);
-        }
-    }
-}
-    function fetchLeaderboardFallback(data) {
-        const tbody = document.getElementById('leaderboard-tbody');
-        tbody.innerHTML = '';
-        data.forEach((entry, i) => {
-            const tr = document.createElement('tr');
-            tr.style.borderBottom = "1px solid #ddd";
-            if (i === 0) tr.style.background = "#fff9c4";
-            else if (i === 1) tr.style.background = "#f5f5f5";
-            else if (i === 2) tr.style.background = "#ffe0b2";
-
-            tr.innerHTML = `
-                <td style="padding: 10px; font-weight: bold;">#${i + 1}</td>
-                <td style="padding: 10px;">${escapeHtml(entry.scorer)}</td>
-                <td style="padding: 10px; font-weight: bold; color: #0085a8;">${entry.score.toLocaleString()}</td>
-                <td style="padding: 10px;">${escapeHtml(entry.tank)}</td>
-                <td style="padding: 10px; color: #d32f2f;">${escapeHtml(entry.killedBy)}</td>
-            `;
-            tbody.appendChild(tr);
-        });
-    }
-
+    // The leaderboard, changelog list, profile, shop and death screen live in /ui.js
 </script>
     <!-- touch controls are built into client.js now (mobile.js is no longer loaded) -->
 </body>
