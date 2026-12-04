@@ -59,6 +59,7 @@ function runDbWorker(cfg) {
                 scorer_name TEXT, scorer_is_bot INTEGER DEFAULT 0, scorer_account_id TEXT, scorer_account_name TEXT,
                 killer_name TEXT, killer_is_bot INTEGER DEFAULT 0, killer_account_id TEXT, killer_account_name TEXT, created_at INTEGER);
             CREATE INDEX IF NOT EXISTS idx_leaderboard_mode_score ON leaderboard_scores(mode, score DESC);
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_mode_tank ON leaderboard_scores(mode, tank, score DESC);
             CREATE TABLE IF NOT EXISTS ac_cases (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, region TEXT, officer TEXT, user_id TEXT, username TEXT, ip_hash TEXT, device TEXT,
                 score INTEGER, risk INTEGER, signals TEXT, action TEXT, until INTEGER, status TEXT, evidence TEXT, backup TEXT);
             CREATE INDEX IF NOT EXISTS idx_ac_cases_user ON ac_cases(user_id, at);
@@ -66,11 +67,16 @@ function runDbWorker(cfg) {
                 case_id INTEGER, at INTEGER, lifted INTEGER DEFAULT 0, ip_until INTEGER);
             CREATE TABLE IF NOT EXISTS ac_ipintel (ip TEXT PRIMARY KEY, data TEXT, at INTEGER);
             CREATE TABLE IF NOT EXISTS ac_config (k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS user_stats (user_id TEXT PRIMARY KEY, games INTEGER NOT NULL DEFAULT 0, kills INTEGER NOT NULL DEFAULT 0, deaths INTEGER NOT NULL DEFAULT 0,
+                play_ms INTEGER NOT NULL DEFAULT 0, total_score INTEGER NOT NULL DEFAULT 0, best_score INTEGER NOT NULL DEFAULT 0, best_tank TEXT, best_level INTEGER NOT NULL DEFAULT 0,
+                shapes INTEGER NOT NULL DEFAULT 0, coins_earned INTEGER NOT NULL DEFAULT 0, longest_ms INTEGER NOT NULL DEFAULT 0, best_kills INTEGER NOT NULL DEFAULT 0,
+                tanks TEXT NOT NULL DEFAULT '{}', modes TEXT NOT NULL DEFAULT '{}', first_at INTEGER, updated_at INTEGER);
         `);
         // Migrations run after every CREATE TABLE above, since they ALTER tables that must already exist.
         for (const q of MIGRATIONS = [
             `ALTER TABLE changelogs ADD COLUMN type TEXT DEFAULT 'changelog'`, `ALTER TABLE changelogs ADD COLUMN estimated_end INTEGER`,
             `ALTER TABLE users ADD COLUMN high_score INTEGER DEFAULT 0`, `ALTER TABLE users ADD COLUMN kills INTEGER DEFAULT 0`,
+            `ALTER TABLE users ADD COLUMN sub_until INTEGER DEFAULT 0`,
             'ALTER TABLE world_meta ADD COLUMN layout_version INTEGER NOT NULL DEFAULT 1',
             ...['session_coins INTEGER NOT NULL DEFAULT 0', 'score REAL NOT NULL DEFAULT 0', 'level INTEGER NOT NULL DEFAULT 1', "tank_type TEXT NOT NULL DEFAULT 'Basic'",
                 'stat_points INTEGER NOT NULL DEFAULT 0', 'car_x REAL', 'car_y REAL', 'car_a REAL', 'job TEXT', 'job_last INTEGER NOT NULL DEFAULT 0', 'play_ms INTEGER NOT NULL DEFAULT 0',
@@ -97,20 +103,62 @@ function runDbWorker(cfg) {
             })();
             return true;
         },
+        // One finished game (death or leaving) added to the account's statistics. Returns the new totals.
+        statsRecord(d) {
+            return db.transaction(() => {
+                const old = st('SELECT tanks, modes FROM user_stats WHERE user_id = ?').get(d.u);
+                let tanks = {}, modes = {};
+                try { tanks = JSON.parse((old && old.tanks) || '{}'); } catch (e) { }
+                try { modes = JSON.parse((old && old.modes) || '{}'); } catch (e) { }
+                const t = tanks[d.tank] || { g: 0, b: 0, k: 0 }; t.g++; t.b = Math.max(t.b, d.score); t.k += d.kills; tanks[d.tank] = t;
+                const m = modes[d.mode] || { g: 0, b: 0, k: 0 }; m.g++; m.b = Math.max(m.b, d.score); m.k += d.kills; modes[d.mode] = m;
+                st(`INSERT INTO user_stats (user_id, games, kills, deaths, play_ms, total_score, best_score, best_tank, best_level, shapes, coins_earned, longest_ms, best_kills, tanks, modes, first_at, updated_at)
+                    VALUES (@u, 1, @kills, @death, @ms, @score, @score, @tank, @level, @shapes, @coins, @ms, @kills, @tanks, @modes, @now, @now)
+                    ON CONFLICT(user_id) DO UPDATE SET games = games + 1, kills = kills + excluded.kills, deaths = deaths + excluded.deaths, play_ms = play_ms + excluded.play_ms,
+                    total_score = total_score + excluded.total_score, best_tank = CASE WHEN excluded.best_score > best_score THEN excluded.best_tank ELSE best_tank END,
+                    best_score = MAX(best_score, excluded.best_score), best_level = MAX(best_level, excluded.best_level), shapes = shapes + excluded.shapes,
+                    coins_earned = coins_earned + excluded.coins_earned, longest_ms = MAX(longest_ms, excluded.longest_ms), best_kills = MAX(best_kills, excluded.best_kills),
+                    tanks = excluded.tanks, modes = excluded.modes, updated_at = excluded.updated_at`)
+                    .run({ u: d.u, kills: d.kills, death: d.died ? 1 : 0, ms: d.ms, score: d.score, tank: d.tank, level: d.level, shapes: d.shapes, coins: d.coins, tanks: JSON.stringify(tanks), modes: JSON.stringify(modes), now: Date.now() });
+                return st('SELECT games, kills, deaths, shapes, coins_earned, best_score FROM user_stats WHERE user_id = ?').get(d.u);
+            })();
+        },
         // Returns the achievement row when it was newly unlocked, null when the player already had it.
         achieve({ u, a }) { const r = st('INSERT OR IGNORE INTO user_achievements_v2 (user_id, achievement_id, unlocked_at) VALUES (?, ?, ?)').run(u, a, Date.now()); return r.changes ? (st('SELECT * FROM achievements_v2 WHERE id = ?').get(a) || null) : null; },
         // Global per-mode leaderboard: insert if it makes the top `limit`, prune, report the new cut-off score.
+        // Keeps, per mode: the top `limit` scores of players and of bots (so "players only" still has a full board), and
+        // the top `tankLimit` per tank for each (so the board can be filtered by tank). Returns the scores a new entry
+        // of the same kind must beat to be kept: { p: lowest of its player/bot board, t: lowest of its tank board }.
         lbRecord(d) {
             return db.transaction(() => {
-                const L = d.limit, lowest = () => st('SELECT score FROM leaderboard_scores WHERE mode = ? ORDER BY score ASC LIMIT 1').get(d.mode);
-                const count = st('SELECT COUNT(*) as c FROM leaderboard_scores WHERE mode = ?').get(d.mode).c;
-                if (count >= L) { const low = lowest(); if (low && d.row.score <= low.score) return { min: low.score }; }
+                const L = d.limit, T = d.tankLimit, bot = d.row.scorer_is_bot ? 1 : 0, tank = d.row.tank || '';
+                const cuts = () => {
+                    const p = st('SELECT score FROM leaderboard_scores WHERE mode = ? AND scorer_is_bot = ? ORDER BY score DESC LIMIT 1 OFFSET ?').get(d.mode, bot, L - 1);
+                    const t = st("SELECT score FROM leaderboard_scores WHERE mode = ? AND scorer_is_bot = ? AND IFNULL(tank, '') = ? ORDER BY score DESC LIMIT 1 OFFSET ?").get(d.mode, bot, tank, T - 1);
+                    return { p: p ? p.score : null, t: t ? t.score : null };
+                };
+                const c0 = cuts();
+                if (c0.p != null && d.row.score <= c0.p && c0.t != null && d.row.score <= c0.t) return c0;
                 const nm = id => id ? st('SELECT id, username FROM users WHERE id = ?').get(id) || null : null, s = nm(d.scorerId), k = nm(d.killerId);
                 st(LB_INSERT).run({ ...d.row, scorer_account_id: s ? s.id : null, scorer_account_name: s ? s.username : null, killer_account_id: k ? k.id : null, killer_account_name: k ? k.username : null });
-                st('DELETE FROM leaderboard_scores WHERE mode = ? AND id NOT IN (SELECT id FROM leaderboard_scores WHERE mode = ? ORDER BY score DESC LIMIT ?)').run(d.mode, d.mode, L);
-                const low = count + 1 >= L ? lowest() : null;
-                return { min: low ? low.score : null };
+                st(`DELETE FROM leaderboard_scores WHERE mode = ? AND id NOT IN (SELECT id FROM (
+                        SELECT id, ROW_NUMBER() OVER (PARTITION BY scorer_is_bot ORDER BY score DESC) AS rp,
+                               ROW_NUMBER() OVER (PARTITION BY scorer_is_bot, IFNULL(tank, '') ORDER BY score DESC) AS rt
+                        FROM leaderboard_scores WHERE mode = ?) WHERE rp <= ? OR rt <= ?)`).run(d.mode, d.mode, L, T);
+                return cuts();
             })();
+        },
+        // The board for the menu: one mode or all, optionally one tank and/or players only
+        lbQuery(d) {
+            const where = [], args = [];
+            if (d.mode && d.mode !== 'all') { where.push('mode = ?'); args.push(d.mode); }
+            if (d.tank) { where.push('tank = ?'); args.push(d.tank); }
+            if (d.players) where.push('scorer_is_bot = 0');
+            const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+            return {
+                rows: st(`SELECT * FROM leaderboard_scores ${w} ORDER BY score DESC LIMIT ?`).all(...args, d.limit),
+                tanks: st(`SELECT tank, COUNT(*) AS n, MAX(score) AS best FROM leaderboard_scores ${d.mode && d.mode !== 'all' ? 'WHERE mode = ?' : ''} GROUP BY tank ORDER BY best DESC`).all(...(d.mode && d.mode !== 'all' ? [d.mode] : []))
+            };
         },
         // A consistent copy of the live database, zipped, for the Discord backup channel.
         async backup({ folder }) {
@@ -235,6 +283,7 @@ const os = require('os');
 const { Client, GatewayIntentBits, EmbedBuilder } = require('discord.js');
 const compression = require('compression');
 const { createAssets, folderFiles } = require('./assets');
+const Profanity = require('./profanity');
 // ===================== SERVER CONFIG =====================
 const ServerState = { "gateway": true, "game": true };
 const { game: isGame, gateway: isGateway } = ServerState;
@@ -492,6 +541,13 @@ function botUpgradeStep(bot) {
     return false;
 }
 function isShielded(e) { return !!(e && e.shieldUntil && e.shieldUntil > Date.now()); }
+// ---- collisions between bodies (tanks, bots, shapes) in the arenas ----
+const COLLIDE_CORRECT = 0.6;     // share of an overlap removed in the tick it is found (1 = all at once; less avoids jitter in piles)
+const COLLIDE_SLOP = 0.5;        // overlap (px) left alone, so bodies pressed together stay in contact
+const COLLIDE_BOUNCE = 0.25;     // restitution: 0 = they stop dead on impact, 1 = perfectly elastic
+const SHAPE_DENSITY = { square: 1, triangle: 1, pentagon: 1.6, hexagon: 3 };
+// mass grows with area; big shapes are dense, so a small tank can't bulldoze a hexagon (but can still nudge it)
+function bodyMass(e) { const r = e.radius || 20; return r * r * (SHAPE_DENSITY[e.type] || 1.2); }
 function dropShield(e) { if (e && e.shieldUntil) { e.shieldUntil = 0; e.shieldAim = null; } }
 // For the first SHIELD_GRACE_MS after spawning, input can't drop the shield: packets sent just before the client
 // learned it had respawned still carry the last life's "moved / shooting" state (that dropped it on every respawn).
@@ -718,7 +774,14 @@ const ACHIEVEMENTS = [
         name: 'Survivor',
         description: 'Stay alive for 15 minutes',
         badge: 'shield'
-    }
+    },
+    { id: 'tier_two', name: 'Evolution', description: 'Reach level 15 and unlock your first upgrade', badge: 'star' },
+    { id: 'tier_three', name: 'Specialist', description: 'Reach level 30', badge: 'medal' },
+    { id: 'max_level', name: 'Fully Loaded', description: 'Reach the top level, 45', badge: 'crown' },
+    { id: 'killing_spree', name: 'Killing Spree', description: 'Destroy 10 tanks in one life', badge: 'spree' },
+    { id: 'shape_hunter', name: 'Polygon Hunter', description: 'Destroy 1,000 shapes', badge: 'shapes' },
+    { id: 'veteran', name: 'Veteran', description: 'Play 100 games', badge: 'veteran' },
+    { id: 'big_earner', name: 'Big Earner', description: 'Earn 100,000 coins from games', badge: 'coins' }
 ];
 // diep.io-style tree. Tier 2 opens at level 15, tier 3 at level 30, tier 4 at level 45 (TANK_LEVEL).
 const UPGRADE_TREE = {
@@ -806,15 +869,50 @@ function applyGameConfigRow(k, v) {
     else if (k === 'world_score_multiplier') { const n = parseFloat(v); GameConfig.scoreMul = Number.isFinite(n) ? Math.max(0, Math.min(20, n)) : 1; }
 }
 
+// Name colours. The id is what's stored and sent to every client as the tank's nameColor:
+//   '#rrggbb'           a plain colour                        (Classic, 5,000 coins)
+//   'gr:rrggbb-rrggbb'  a two-tone gradient                    (Exotic, 12,500 coins)
+//   'fx:<name>'         an animated / shiny name               (Subscriber: included with the subscription, not for sale)
+// The client draws all three (nameStyle in public/ui.js). Subscriber colours need users.sub_until in the future;
+// grant it with POST /api/admin/accounts/:id/subscription (or the admin panel) until payments are added.
 const SHOP_ITEMS = {
     colors: [
-        { id: '#ff0000', name: 'Red', cost: 5000 },
-        { id: '#00ff00', name: 'Green', cost: 5000 },
-        { id: '#0000ff', name: 'Blue', cost: 5000 },
-        { id: '#ff00ff', name: 'Pink', cost: 5000 },
-        { id: '#ffff00', name: 'Yellow', cost: 5000 }
+        { id: '#ff0000', name: 'Red', cost: 5000, tier: 'classic' },
+        { id: '#ff8c1a', name: 'Orange', cost: 5000, tier: 'classic' },
+        { id: '#ffff00', name: 'Yellow', cost: 5000, tier: 'classic' },
+        { id: '#00ff00', name: 'Green', cost: 5000, tier: 'classic' },
+        { id: '#00e5ff', name: 'Cyan', cost: 5000, tier: 'classic' },
+        { id: '#0000ff', name: 'Blue', cost: 5000, tier: 'classic' },
+        { id: '#a259ff', name: 'Purple', cost: 5000, tier: 'classic' },
+        { id: '#ff00ff', name: 'Pink', cost: 5000, tier: 'classic' },
+        { id: 'gr:ffd84d-ff7a00', name: 'Solar Flare', cost: 12500, tier: 'exotic' },
+        { id: 'gr:ffb7d5-ff5e9a', name: 'Sakura', cost: 12500, tier: 'exotic' },
+        { id: 'gr:7dffcf-00b3ff', name: 'Glacier', cost: 12500, tier: 'exotic' },
+        { id: 'gr:c77dff-5a3cff', name: 'Amethyst', cost: 12500, tier: 'exotic' },
+        { id: 'gr:ff7a59-ff2d6f', name: 'Sunset', cost: 12500, tier: 'exotic' },
+        { id: 'gr:b6ff2e-00c853', name: 'Toxic', cost: 12500, tier: 'exotic' },
+        { id: 'gr:ff3b3b-8b0000', name: 'Blood Moon', cost: 12500, tier: 'exotic' },
+        { id: 'gr:e6edf3-8fa3b5', name: 'Chrome', cost: 12500, tier: 'exotic' },
+        { id: 'gr:3dd5ff-3d6bff', name: 'Deep Sea', cost: 12500, tier: 'exotic' },
+        { id: 'gr:fff27a-c8a400', name: 'Royal Gold', cost: 12500, tier: 'exotic' },
+        { id: 'fx:rainbow', name: 'Rainbow', cost: 0, tier: 'animated', sub: true },
+        { id: 'fx:gold', name: 'Golden Shine', cost: 0, tier: 'animated', sub: true },
+        { id: 'fx:neon', name: 'Neon Pulse', cost: 0, tier: 'animated', sub: true },
+        { id: 'fx:fire', name: 'Inferno', cost: 0, tier: 'animated', sub: true },
+        { id: 'fx:galaxy', name: 'Galaxy', cost: 0, tier: 'animated', sub: true },
+        { id: 'fx:frost', name: 'Frostbite', cost: 0, tier: 'animated', sub: true }
     ]
 };
+const SHOP_COLOR = new Map(SHOP_ITEMS.colors.map(i => [i.id, i]));
+const isSubscriber = user => !!user && (user.sub_until || 0) > Date.now();
+// The colour a player's tank actually shows: an animated one only while the subscription runs, never an unknown id
+function shownNameColor(user) {
+    const c = user && user.selected_color;
+    if (!c || c === '#ffffff') return '#ffffff';
+    const item = SHOP_COLOR.get(c);
+    if (!item) return /^#[0-9a-f]{6}$/i.test(c) ? c : '#ffffff';     // colours from before this catalogue
+    return item.sub && !isSubscriber(user) ? '#ffffff' : c;
+}
 function saveLobbyConfig(roomId, config) {
     DB.w('INSERT OR REPLACE INTO lobby_configs (room_id, config) VALUES (?, ?)', roomId, JSON.stringify(config));
 }
@@ -865,6 +963,15 @@ function adsHeadHtml() {
         + `<script>window.adsbygoogle=window.adsbygoogle||[];window.adBreak=window.adConfig=function(o){window.adsbygoogle.push(o)};window.ADS_CFG=${JSON.stringify(cfg)};</script>`;
 }
 
+// Settings the page needs before it starts (window.SITE_CFG), plus the ad tags.
+//   DISCORD_INVITE   your server's invite link, e.g. https://discord.gg/abc123 – shows the "Join our Discord" button
+function siteHeadHtml() {
+    const inv = String(process.env.DISCORD_INVITE || '').trim();
+    const discord = /^https:\/\/(discord\.gg|(www\.)?discord\.com\/invite)\/[A-Za-z0-9-]{2,32}\/?$/.test(inv) ? inv : '';
+    if (inv && !discord) console.warn(`[Site] DISCORD_INVITE "${inv}" isn't a discord.gg / discord.com/invite link – the Discord button stays hidden.`);
+    return `<script>window.SITE_CFG=${JSON.stringify({ discord })};</script>\n` + adsHeadHtml();
+}
+
 const app = express();
 // ads.txt tells ad buyers who may sell ads on this site (AdSense warns and earns less without it)
 app.get('/ads.txt', (req, res) => {
@@ -884,7 +991,7 @@ const ASSETS = createAssets([
     ...folderFiles(path.join(__dirname, 'public')),
     { route: '/__admin.html', file: path.join(__dirname, 'admin.html'), type: 'text/html; charset=utf-8', internal: true },
     { route: '/__tankbuilder.html', file: path.join(__dirname, 'tankbuilder.html'), type: 'text/html; charset=utf-8', internal: true }
-], { minify: String(process.env.MINIFY || 'on').toLowerCase() !== 'off', htmlInject: adsHeadHtml() });
+], { minify: String(process.env.MINIFY || 'on').toLowerCase() !== 'off', htmlInject: siteHeadHtml() });
 // a prepared file if it is ready, else the file from disk
 function sendPage(req, res, route, file, status = 200) { if (!ASSETS.send(req, res, route, status)) res.status(status).sendFile(file); }
 app.use(ASSETS.middleware);
@@ -2331,6 +2438,7 @@ app.post('/api/admin/anticheat/scan/:cid', requirePerm('players.mod'), (req, res
 // ===================== ROUTING =====================
 
 async function handleUserLogin(res, providerId, username, pfp, provider) {
+    username = Profanity.cleanName(username, 32, 'Player');                // shown to other players (leaderboards, World Mode)
     const user = await DB.get("SELECT id FROM users WHERE id = ?", providerId);
     const sessionToken = crypto.randomBytes(32).toString('hex');
     if (!user) {
@@ -2911,6 +3019,19 @@ app.delete('/api/admin/changelogs/:id', requirePerm('announce'), ah(async (req, 
     audit(req, 'changelog:delete', req.params.id);
     res.json({ success: true });
 }));
+app.get('/api/shop', (req, res) => { res.set('Cache-Control', 'public, max-age=300').json(SHOP_ITEMS); });
+// Subscription (animated name colours) until real payments exist: days > 0 adds that many days (from now, or from the
+// current end if it's still running); days = 0 ends it.
+app.post('/api/admin/accounts/:id/subscription', requirePerm('economy'), ah(async (req, res) => {
+    const id = req.params.id, days = Math.max(0, Math.min(3650, Number(req.body && req.body.days) || 0));
+    const u = await DB.get('SELECT id, username, sub_until FROM users WHERE id = ?', id);
+    if (!u) return res.status(404).json({ error: 'No such account.' });
+    const now = Date.now(), until = days ? Math.max(now, u.sub_until || 0) + days * 86400000 : 0;
+    Users.set(id, { sub_until: until }); await DB.barrier();
+    for (const c of allClients) if (c.dbId === id) { const usr = Users.get(id); if (c.player && usr) c.player.nameColor = shownNameColor(usr); if (usr) wsSendObj(c.ws, { type: 'profile_update', profile: usr }); }
+    audit(req, 'account:subscription', `${u.username} (${id}) → ${until ? new Date(until).toISOString().slice(0, 10) : 'ended'}`);
+    res.json({ success: true, sub_until: until });
+}));
 app.get('/api/achievements', (req, res) => {
     res.json(ACHIEVEMENTS);
 });
@@ -2918,6 +3039,13 @@ app.get('/api/achievements', (req, res) => {
 // ===================== LEADERBOARD API =====================
 // Global highscore leaderboard: top 50 scores per game mode. Public/read-only,
 // like /api/changelogs and /api/achievements above.
+
+// The menu's leaderboard: ?mode=all|FFA|…&tank=Overlord&players=1
+app.get('/api/scores', ah(async (req, res) => {
+    const mode = String(req.query.mode || 'all').slice(0, 20), tank = req.query.tank ? String(req.query.tank).slice(0, 40) : '';
+    const r = await DB.op('lbQuery', { mode, tank, players: req.query.players === '1', limit: LEADERBOARD_LIMIT });
+    res.set('Cache-Control', 'no-store').json({ mode, tank: tank || null, players: req.query.players === '1', leaderboard: (r.rows || []).map(formatLeaderboardRow), tanks: r.tanks || [] });
+}));
 
 app.get('/api/leaderboard/modes', ah(async (req, res) => {
     const rows = await DB.all(`SELECT DISTINCT mode FROM leaderboard_scores`);
@@ -2941,6 +3069,26 @@ app.get('/api/leaderboard', ah(async (req, res) => {
         result[mode] = rows.map(formatLeaderboardRow);
     }
     res.json(result);
+}));
+
+// The logged-in player's statistics for the profile card
+app.get('/api/me/stats', ah(async (req, res) => {
+    const token = (req.headers.authorization || '').split(' ')[1];
+    if (!token) return res.status(401).json({ error: 'Not logged in' });
+    const u = await DB.get('SELECT id, username, pfp, provider, coins, high_score, kills, selected_color, sub_until FROM users WHERE session_token = ?', token);
+    if (!u) return res.status(404).json({ error: 'Not logged in' });
+    const s = await DB.get('SELECT * FROM user_stats WHERE user_id = ?', u.id) || {};
+    const a = await DB.get('SELECT COUNT(*) AS c FROM user_achievements_v2 WHERE user_id = ?', u.id);
+    let tanks = {}, modes = {};
+    try { tanks = JSON.parse(s.tanks || '{}'); } catch (e) { }
+    try { modes = JSON.parse(s.modes || '{}'); } catch (e) { }
+    res.set('Cache-Control', 'no-store').json({
+        username: u.username, pfp: u.pfp, provider: u.provider, coins: u.coins || 0, nameColor: u.selected_color, subscriber: (u.sub_until || 0) > Date.now(), subUntil: u.sub_until || 0,
+        games: s.games || 0, deaths: s.deaths || 0, kills: Math.max(s.kills || 0, u.kills || 0), playMs: s.play_ms || 0, totalScore: s.total_score || 0,
+        bestScore: Math.max(s.best_score || 0, u.high_score || 0), bestTank: s.best_tank || null, bestLevel: s.best_level || 0, shapes: s.shapes || 0,
+        coinsEarned: s.coins_earned || 0, longestMs: s.longest_ms || 0, bestKills: s.best_kills || 0, since: s.first_at || null,
+        achievements: a ? a.c : 0, achievementsTotal: ACHIEVEMENTS.length, tanks, modes
+    });
 }));
 
 app.get('/api/me/achievements', ah(async (req, res) => {
@@ -3051,7 +3199,7 @@ app.get('/api/admin/tanks', requireAdmin, (req, res) => res.json(WORLD_TANKS));
 app.get('/api/admin/players', requireAdmin, (req, res) => {
     res.json([...allClients].filter(c => c.ws.readyState === WebSocket.OPEN).map(adminClientInfo).sort((a, b) => (b.alive - a.alive) || (b.score - a.score)));
 });
-const PLAYER_ACTION_PERM = { kick: 'players.mod', ban: 'players.mod', rename: 'players.mod', message: 'players.test', heal: 'players.test',
+const PLAYER_ACTION_PERM = { kick: 'players.mod', ban: 'players.mod', rename: 'players.mod', message: 'players.test', heal: 'players.test', kill: 'players.mod',
     give_score: 'players.test', set_level: 'players.test', give_cash: 'players.test', give_bank: 'economy', give_tank: 'players.test',
     set_tank: 'players.test', tp_spawn: 'players.test', tp_home: 'players.test', tutorial: 'players.test' };
 app.post('/api/admin/players/:cid/action', requireAdmin, (req, res) => {
@@ -3072,6 +3220,7 @@ app.post('/api/admin/players/:cid/action', requireAdmin, (req, res) => {
         case 'rename': if (!needP()) return; p.name = String(value || 'Unnamed').slice(0, 20); break;
         case 'message': { const m = String(value || '').trim().slice(0, 300); if (!m) return res.status(400).json({ error: 'Empty message.' }); sendToClient(c, { type: 'broadcast', msgType: 'admin', message: m }); break; }
         case 'heal': if (!needP()) return; p.hp = p.getEffectiveMaxHp(); break;
+        case 'kill': if (!needP()) return; if (p.room && p.room.mode === 'WORLD') return res.status(400).json({ error: 'Not in World Mode.' }); p.shieldUntil = 0; p.hp = -1e9; p.lastDamagedBy = null; break;   // far below 0: regeneration runs before the death check
         case 'give_score': {
             if (!needP()) return; const n = asInt(value); if (!n) return res.status(400).json({ error: 'Enter an amount.' });
             if (n > 0) p.addXP(Math.min(n, 50000000), true);
@@ -3149,7 +3298,7 @@ app.get('/api/admin/accounts', requirePerm('accounts.view'), ah(async (req, res)
     }));
 }));
 app.get('/api/admin/accounts/:id', requirePerm('accounts.view'), ah(async (req, res) => {
-    const id = req.params.id, u = await DB.get('SELECT id, username, pfp, provider, coins, unlocked_colors, selected_color, high_score, kills, session_token FROM users WHERE id = ?', id);
+    const id = req.params.id, u = await DB.get('SELECT id, username, pfp, provider, coins, unlocked_colors, selected_color, high_score, kills, sub_until, session_token FROM users WHERE id = ?', id);
     if (!u) return res.status(404).json({ error: 'No such account.' });
     const wrow = await DB.get('SELECT * FROM world_players WHERE user_id = ?', id), ach = await DB.all('SELECT a.name, a.badge, ua.unlocked_at FROM user_achievements_v2 ua JOIN achievements_v2 a ON a.id = ua.achievement_id WHERE ua.user_id = ? ORDER BY ua.unlocked_at DESC', id);
     const houses = [...houseOwner].filter(([, o]) => o.owner_id === id).map(([hid, o]) => ({ hid, since: o.purchased_at }));
@@ -3900,6 +4049,23 @@ function isInEnemyBase(room, obj, aiTeam) {
     return false;
 }
 
+// One game (a life in an arena) added to the player's statistics, for logged-in players outside Sandbox and World Mode.
+// Totals that pass a milestone unlock the long-term achievements.
+function recordRunStats(client, e, died, coins) {
+    const room = e && e.room;
+    if (!client || !client.dbId || !room || room.isSandbox || room.mode === 'WORLD' || !e.isPlayer) return;
+    const ms = Date.now() - (e.spawnTime || Date.now());
+    if (!died && ms < 5000 && !e.score) return;                       // opened and closed straight away: not a game
+    const uid = client.dbId, ws = client.ws;
+    DB.op('statsRecord', { u: uid, died: !!died, ms, score: Math.floor(e.score || 0), tank: e.tankType || 'Basic', level: e.level || 1, kills: e.runKills || 0,
+        shapes: e.runShapes || 0, coins: Math.max(0, coins | 0), mode: room.mode }).then(t => {
+        if (!t) return;
+        if (t.shapes >= 1000) unlockAchievement(uid, 'shape_hunter', ws);
+        if (t.games >= 100) unlockAchievement(uid, 'veteran', ws);
+        if (t.coins_earned >= 100000) unlockAchievement(uid, 'big_earner', ws);
+    }).catch(err => console.error('[Stats]', err.message));
+}
+
 // Achievements are written by the database worker; the toast is sent when it confirms a new unlock. Unlocks seen this
 // session are remembered so repeat kills don't send the same request again.
 const achSeen = new Set();
@@ -3914,7 +4080,8 @@ function unlockAchievement(userId, achievementId, ws = null) {
 
 // ===================== GLOBAL LEADERBOARD =====================
 const LEADERBOARD_LIMIT = 50;
-const lbCutoff = new Map();      // mode -> lowest score on a full board (as last reported by the worker)
+const LEADERBOARD_TANK_LIMIT = 15;   // best scores kept per tank (per mode, players and bots apart) for the tank filter
+const lbCutoff = new Map();      // mode|bot|tank -> { p, t }: what a new score must beat to be kept (as last reported by the worker)
 
 // Records a death's score against the global per-mode leaderboard, keeping only the top LEADERBOARD_LIMIT entries for
 // that mode. `entity` is whoever just died (the scorer); `killer`/`killerClient` (both optional) describe whoever landed
@@ -3923,12 +4090,12 @@ const lbCutoff = new Map();      // mode -> lowest score on a full board (as las
 function recordLeaderboardScore(mode, entity, killer, killerClient) {
     if (!['tank', 'ai'].includes(entity.type)) return;
     if (!Number.isFinite(entity.score) || entity.score <= 0) return;
-    const score = Math.floor(entity.score), cut = lbCutoff.get(mode);
-    if (cut != null && score <= cut) return;
+    const score = Math.floor(entity.score), cutKey = mode + '|' + (entity.type === 'ai' ? 1 : 0) + '|' + (entity.tankType || ''), cut = lbCutoff.get(cutKey);
+    if (cut && cut.p != null && score <= cut.p && cut.t != null && score <= cut.t) return;      // can't make either board
     // This runs before the client's `.player` reference is cleared on death, so we can still look up a linked account.
     const scorerRoomClient = entity.room?.clients?.find(c => c.player === entity) || null;
     DB.op('lbRecord', {
-        mode, limit: LEADERBOARD_LIMIT, scorerId: scorerRoomClient?.dbId || null, killerId: killerClient?.dbId || null,
+        mode, limit: LEADERBOARD_LIMIT, tankLimit: LEADERBOARD_TANK_LIMIT, scorerId: scorerRoomClient?.dbId || null, killerId: killerClient?.dbId || null,
         row: {
             mode, score,
             tank: entity.tankType || null,
@@ -3940,7 +4107,7 @@ function recordLeaderboardScore(mode, entity, killer, killerClient) {
             killer_is_bot: killer ? (killer.type === 'ai' ? 1 : 0) : null,
             created_at: Date.now()
         }
-    }).then(r => { if (r && r.min != null) lbCutoff.set(mode, r.min); else lbCutoff.delete(mode); })
+    }).then(r => { if (r) lbCutoff.set(cutKey, r); else lbCutoff.delete(cutKey); })
       .catch(err => console.error('[Leaderboard]', err.message));
 }
 
@@ -4062,6 +4229,7 @@ getPowerupBulletSpeedMultiplier() {
         if (!raw && this.worldFx && this.worldFx.score) amt = Math.round(amt * (1 + this.worldFx.score));
         this.score += amt; 
         if(this.level >= MAX_LEVEL) return amt;
+        const levelBefore = this.level;
         
         while(this.level < MAX_LEVEL && this.score >= LEVEL_REQUIREMENTS[this.level + 1]) {
             this.level++; 
@@ -4077,6 +4245,11 @@ getPowerupBulletSpeedMultiplier() {
     const client = this.room.clients.find(c => c.player === this);
 
     if (client?.dbId) {
+        if (this.level > levelBefore && this.room.mode !== 'WORLD' && !this.boosted) {   // tier milestones (not for spawns boosted by sandbox mode)
+            if (levelBefore < 15 && this.level >= 15) unlockAchievement(client.dbId, 'tier_two', client.ws);
+            if (levelBefore < 30 && this.level >= 30) unlockAchievement(client.dbId, 'tier_three', client.ws);
+            if (levelBefore < MAX_LEVEL && this.level >= MAX_LEVEL) unlockAchievement(client.dbId, 'max_level', client.ws);
+        }
 
         if (this.score >= 1000000) {
             unlockAchievement(
@@ -5216,6 +5389,13 @@ function updateRoom(room) {
     room.bullets.forEach(b => { if(b.life > 0) room.grid.insert(b, 'bullets'); });
     room.drones.forEach(d => { if(!d.markedForDeletion) room.grid.insert(d, 'drones'); });
     room.entities.forEach(e => { if(!e.markedForDeletion) e.update(); });
+    // The grid files each object under the cell of its centre only, so a query has to reach as far as the largest
+    // object that could be touching. The old fixed ranges (own radius x 2, or +50) missed big neighbours – a small
+    // shape never "saw" a big tank or a hexagon next to it, and the two slid through each other.
+    let maxER = 0, maxBR = 0, maxDR = 0;
+    for (const e of room.entities) if (!e.markedForDeletion && !e.ghost && e.radius > maxER) maxER = e.radius;
+    for (const b of room.bullets) if (b.life > 0 && b.r > maxBR) maxBR = b.r;
+    for (const d of room.drones) if (!d.markedForDeletion && d.radius > maxDR) maxDR = d.radius;
     room.drones.forEach(d => { if(!d.markedForDeletion) d.update(); });
     if (maze) {
         // tanks, bots and shapes can't enter walls; drones that touch one are destroyed, except Necromancer squares,
@@ -5231,7 +5411,7 @@ function updateRoom(room) {
     const isTDM = room.mode.includes("TDM");
     room.bullets.forEach(b1 => {
         if (b1.life <= 0) return;
-        room.grid.eachIn(b1.x, b1.y, b1.r * 2, 'bullets', b2 => {
+        room.grid.eachIn(b1.x, b1.y, b1.r + maxBR, 'bullets', b2 => {
             if (b1.id >= b2.id || b2.life <= 0 || b1.life <= 0) return;
             let sameOwner = b1.owner === b2.owner;
             let sameTeam = isTDM && b1.team === b2.team && b1.team !== 0;
@@ -5249,11 +5429,16 @@ function updateRoom(room) {
 
     room.drones.forEach(d1 => {
         if (d1.markedForDeletion) return;
-        let nearby = room.grid.getNearby(d1.x, d1.y, d1.radius * 2, 4);
+        let nearby = room.grid.getNearby(d1.x, d1.y, d1.radius + maxDR, 4);
         nearby.drones.forEach(d2 => {
             if (d1.id >= d2.id || d2.markedForDeletion) return;
             let sameOwner = d1.owner === d2.owner;
             let sameTeam = room.mode.includes("TDM") && d1.team === d2.team && d1.team !== 0;
+            if (sameOwner) {                                   // a swarm spreads out a little instead of stacking into one blob
+                const dx = d2.x - d1.x, dy = d2.y - d1.y, rad = d1.radius + d2.radius, dd = dx * dx + dy * dy;
+                if (dd < rad * rad && dd > 0.0001) { const dist = Math.sqrt(dd), push = (rad - dist) * 0.12 / dist; d1.x -= dx * push; d1.y -= dy * push; d2.x += dx * push; d2.y += dy * push; }
+                return;
+            }
             if (!sameOwner && !sameTeam) {
                 let dx = d1.x - d2.x, dy = d1.y - d2.y, rad = d1.radius + d2.radius;
                 if (dx*dx + dy*dy < rad*rad) {
@@ -5268,7 +5453,7 @@ function updateRoom(room) {
 
     room.bullets.forEach(b => {
         if (b.life <= 0) return;
-        room.grid.eachIn(b.x, b.y, b.r + 50, 'drones', d => {
+        room.grid.eachIn(b.x, b.y, b.r + maxDR, 'drones', d => {
             if (b.life <= 0) return true;
             if (d.markedForDeletion || b.owner === d.owner) return;
             if (isTDM && d.team === b.team && b.team !== 0) return;
@@ -5281,7 +5466,7 @@ function updateRoom(room) {
         });
 
         if (b.life > 0) {
-            room.grid.eachIn(b.x, b.y, b.r + 50, 'entities', en => {
+            room.grid.eachIn(b.x, b.y, b.r + maxER, 'entities', en => {
                 if (b.life <= 0) return true;
                 if (en.markedForDeletion || b.owner === en) return;
                 if (isTDM && en.team === b.team && !SHAPE_TYPES.has(en.type)) return;
@@ -5330,7 +5515,7 @@ function updateRoom(room) {
 
     room.drones.forEach(d => {
         if (d.markedForDeletion) return;
-        let nearby = room.grid.getNearby(d.x, d.y, d.radius + 50, 1);
+        let nearby = room.grid.getNearby(d.x, d.y, d.radius + maxER, 1);
         for(let i=0; i<nearby.entities.length; i++) {
             let en = nearby.entities.a[i];
             if (d.markedForDeletion || en.markedForDeletion || d.owner === en) continue;
@@ -5364,32 +5549,47 @@ function updateRoom(room) {
         }
     });
 
+    const rigid = room.mode !== 'WORLD', moved = new Set();
     room.entities.forEach(en => {
         if(en.markedForDeletion) return;
         if(['square','triangle','pentagon','hexagon'].includes(en.type)) {
             en.angle += (en.type==='square'?0.01:(en.type==='triangle'?0.02:0.005));
         }
 
-        room.grid.eachIn(en.x, en.y, en.radius * 2, 'entities', other => {
+        room.grid.eachIn(en.x, en.y, en.radius + maxER, 'entities', other => {
             if(en.id >= other.id || other.markedForDeletion) return;
             let isSameTeam = isTDM && en.team === other.team && en.team !== 0;
             let dx = other.x - en.x, dy = other.y - en.y, rad = en.radius + other.radius;
             
             if(dx*dx + dy*dy < rad*rad) {
-                let dist = Math.sqrt(dx*dx + dy*dy) || 1;
+                let dist = Math.sqrt(dx*dx + dy*dy);
+                if (dist < 0.001) { const a = (en.id * 2.399) % 6.283; dx = Math.cos(a); dy = Math.sin(a); dist = 1; }   // exactly on top of each other: pick a side
                 let overlap = rad - dist;
-                let springFactor = 0.05; 
-                let force = overlap * springFactor;
-                let m1 = en.radius * en.radius;
-                let m2 = other.radius * other.radius;
-                let totalM = m1 + m2;
-                
-                let pushX = (dx / dist) * force;
-                let pushY = (dy / dist) * force;
-                en.vx -= pushX * (m2 / totalM);
-                en.vy -= pushY * (m2 / totalM);
-                other.vx += pushX * (m1 / totalM);
-                other.vy += pushY * (m1 / totalM);
+                let m1 = bodyMass(en), m2 = bodyMass(other), totalM = m1 + m2;
+                const nx = dx / dist, ny = dy / dist;
+                if (rigid) {
+                    // Solid bodies: most of the overlap is removed straight away (heavier bodies move less), and the
+                    // speed at which they were closing is cancelled with a small bounce – so tanks, bots and shapes
+                    // bump into each other instead of sinking through. A little overlap is left so that two bodies
+                    // pressed together stay "in contact" (that is what body damage counts).
+                    const corr = Math.max(0, overlap - COLLIDE_SLOP) * COLLIDE_CORRECT;
+                    en.x -= nx * corr * (m2 / totalM); en.y -= ny * corr * (m2 / totalM);
+                    other.x += nx * corr * (m1 / totalM); other.y += ny * corr * (m1 / totalM);
+                    const vn = (other.vx - en.vx) * nx + (other.vy - en.vy) * ny;              // < 0: moving into each other
+                    if (vn < 0) {
+                        const j = -(1 + COLLIDE_BOUNCE) * vn / (1 / m1 + 1 / m2);
+                        en.vx -= nx * j / m1; en.vy -= ny * j / m1;
+                        other.vx += nx * j / m2; other.vy += ny * j / m2;
+                    }
+                    moved.add(en); moved.add(other);
+                } else {
+                    let force = overlap * 0.05;
+                    let pushX = nx * force, pushY = ny * force;
+                    en.vx -= pushX * (m2 / totalM);
+                    en.vy -= pushY * (m2 / totalM);
+                    other.vx += pushX * (m1 / totalM);
+                    other.vy += pushY * (m1 / totalM);
+                }
                 
                 if (!isSameTeam && !room.noCombat) {
                     let damageRate = 2; 
@@ -5412,6 +5612,10 @@ function updateRoom(room) {
             }
         });
     });
+    if (moved.size) {                                   // collision pushes must not shove anything out of the arena or into a maze wall
+        const S = room.size || WORLD_SIZE;
+        for (const e of moved) { e.x = e.x < 0 ? 0 : e.x > S ? S : e.x; e.y = e.y < 0 ? 0 : e.y > S ? S : e.y; if (maze) maze.pushOut(e, e.radius); }
+    }
     { const B = room.bullets; let k = 0; for (let i = 0; i < B.length; i++) if (B[i].life > 0) B[k++] = B[i]; B.length = k; }   // in place: no new array every tick
     room.drones = room.drones.filter(d => {
         if (d.markedForDeletion) {
@@ -5447,6 +5651,14 @@ function updateRoom(room) {
             const killerClient = (killer && killer.isPlayer)
                 ? room.clients.find(c => c.player === killer)
                 : null;
+            // this life's kills and shapes, for the death summary and the statistics
+            if (killer) {
+                killer.runKills = (killer.runKills || 0) + 1;
+                if (killer.runKills >= 10 && killerClient?.dbId && !room.isSandbox) unlockAchievement(killerClient.dbId, 'killing_spree', killerClient.ws);
+            } else if (SHAPE_TYPES.has(e.type) && e.lastDamagedBy != null && !e.noReward) {
+                const hunter = room.entities.find(p => p.id === e.lastDamagedBy);
+                if (hunter) hunter.runShapes = (hunter.runShapes || 0) + 1;
+            }
 
             // Award kill achievements whenever a tank/bot dies (not just real players). Nothing counts in a sandbox.
             if (['tank', 'ai'].includes(e.type) && !room.isSandbox) {
@@ -5488,11 +5700,20 @@ function updateRoom(room) {
 
             if(e.isPlayer && e.ws) {
                 let timeAlive = Math.floor((Date.now() - e.spawnTime) / 1000);
-                wsSendObj(e.ws, ({ type: 'death', score: e.score, level: e.level, timeAlive: timeAlive, tank: e.tankType, killerId: e.lastDamagedBy }));
                 let client = room.clients.find(c => c.player === e);
+                // what killed you (a tank, a bot, a shape or a drone's owner) for the death summary
+                const lastHit = e.lastDamagedBy != null ? (killer || room.entities.find(p => p.id === e.lastDamagedBy)) : null;
+                const runCoins = room.isSandbox ? 0 : Math.floor(e.score / 1000 * GameConfig.coinMul);
+                const prevBest = client && client.dbId ? ((Users.get(client.dbId) || {}).high_score || 0) : 0;
+                wsSendObj(e.ws, ({ type: 'death', score: e.score, level: e.level, timeAlive: timeAlive, tank: e.tankType, killerId: e.lastDamagedBy,
+                    killerName: lastHit ? (SHAPE_TYPES.has(lastHit.type) ? 'a ' + lastHit.type : (lastHit.name || 'an unnamed tank')) : null,
+                    killerTank: lastHit && !SHAPE_TYPES.has(lastHit.type) ? lastHit.tankType : null, killerIsBot: !!(lastHit && lastHit.type === 'ai'),
+                    kills: e.runKills || 0, shapes: e.runShapes || 0, coins: runCoins, guest: !(client && client.dbId), sandbox: !!room.isSandbox,
+                    best: !!(client && client.dbId && !room.isSandbox && e.score > prevBest), mode: room.mode }));
+                if (client) recordRunStats(client, e, true, runCoins);
                 if (client && client.dbId && !room.isSandbox) {
                     // rewards are applied to the in-memory account (and written through by the database worker)
-                    const uid = client.dbId, ws2 = client.ws, score = e.score, earnedCoins = Math.floor(score / 1000 * GameConfig.coinMul);
+                    const uid = client.dbId, ws2 = client.ws, score = e.score, earnedCoins = runCoins;
                     const reward = userRecord => {
                         if (!userRecord) return;
                         const isNewHighScore = score > (userRecord.high_score || 0);
@@ -8042,8 +8263,8 @@ function worldGoto(client, scene, x, y) {
     worldDetach(client);
     const room = scene === 'ext' ? worldRoom : worldGetInterior(scene);
     const user = Users.get(client.dbId);
-    const ent = new Entity(room, x, y, 'tank', user?.username || 'Player', 0, true, client.ws);
-    ent.nameColor = user?.selected_color || '#ffffff';
+    const ent = new Entity(room, x, y, 'tank', Profanity.cleanName(user?.username, 20, 'Player'), 0, true, client.ws);
+    ent.nameColor = shownNameColor(user);
     worldApplyProgress(ent, w.prog);
     if (w.buff && !w.dead) { ent.worldSpeedUntil = w.buff.su; Object.assign(ent.powerups, w.buff.pu); if (w.buff.hpf != null) ent.hp = ent.getEffectiveMaxHp() * w.buff.hpf; }
     if (scene === 'ext' && WL) { const pos = { x, y }; layoutPushOut(WL, pos, ent.radius); ent.x = pos.x; ent.y = pos.y; }
@@ -9198,7 +9419,7 @@ function worldPhone(client, d) {
             break;
         }
         case 'dm': {
-            const to = String(d.to || '').slice(0, 40), text = String(d.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200); if (!to || !text) return;
+            const to = String(d.to || '').slice(0, 40), text = Profanity.clean(String(d.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200)); if (!to || !text) return;
             if (now - (w.dmT || 0) < 1500) { worldNotice(client, 'Slow down a little.'); return; } w.dmT = now;
             const all = [...worldRoom.clients, ...Object.values(interiorRooms).flatMap(r => r.clients || [])], tgt = all.filter(c => c.player && c.player.name === to && c !== client);
             if (!tgt.length) { sendWorld(client, 'phone', { act: 'msg', from: 'System', to: p.name, text: `${to} isn't online.`, t: now }); return; }
@@ -10013,17 +10234,19 @@ wss.on('connection', (ws, req) => {
                 px = p.x; py = p.y;
             }
             
-            client.player = new Entity(room, px, py, 'tank', data.name || "Unnamed", team, true, ws);
+            // names are capped and run through the profanity filter here (the input box's limit is only a suggestion)
+            client.player = new Entity(room, px, py, 'tank', Profanity.cleanName(data.name, 15, 'Unnamed'), team, true, ws);
             acOnSpawn(client);
             if (room.mode !== 'WORLD' && !room.isSandbox) giveSpawnShield(client.player, PLAYER_SPAWN_SHIELD_MS, true);   // every public arena
             if (sandboxMode && !room.isSandbox) {            // a private sandbox always starts you at level 1
+                client.player.boosted = true;                   // started at the top level: the level achievements don't count
                 client.player.addXP(SANDBOX_SPAWN_SCORE);
             }
             client.spectatingId = null;
             if (client.dbId) {
                 let user = Users.get(client.dbId);
                 if (user) {
-                    client.player.nameColor = user.selected_color;
+                    client.player.nameColor = shownNameColor(user);
                 }
             }
             room.entities.push(client.player);
@@ -10068,7 +10291,7 @@ wss.on('connection', (ws, req) => {
                 client.dbId = user.id;
                 staffRole(user.id, user.username).catch(() => {});      // warms the staff cache (maintenance bypass)
                 acOnAuth(client);
-                if (client.player) client.player.nameColor = user.selected_color;
+                if (client.player) client.player.nameColor = shownNameColor(user);
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: user }));
             }).catch(err => console.error('[Auth]', err.message)).finally(() => { if (client.authP === p) client.authPending = false; });
         }
@@ -10077,8 +10300,8 @@ wss.on('connection', (ws, req) => {
             const user = Users.get(client.dbId); if (!user) return;
             let unlocked; try { unlocked = JSON.parse(user.unlocked_colors || '["#ffffff"]'); } catch (e) { unlocked = ['#ffffff']; }
             if (data.category === 'colors') {
-                let item = SHOP_ITEMS.colors.find(i => i.id === data.itemId);
-                if (item && user.coins >= item.cost && !unlocked.includes(item.id)) {
+                let item = SHOP_COLOR.get(data.itemId);
+                if (item && !item.sub && item.cost > 0 && user.coins >= item.cost && !unlocked.includes(item.id)) {   // subscriber colours aren't for sale
                     unlocked.push(item.id);
                     Users.addCoins(client.dbId, -item.cost); Users.set(client.dbId, { unlocked_colors: JSON.stringify(unlocked) });
                     wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
@@ -10089,9 +10312,11 @@ wss.on('connection', (ws, req) => {
         if (data.type === 'equip_item') afterAuth(client, () => {
             const user = Users.get(client.dbId); if (!user) return;
             let unlocked; try { unlocked = JSON.parse(user.unlocked_colors || '["#ffffff"]'); } catch (e) { unlocked = ['#ffffff']; }
-            if (data.category === 'colors' && unlocked.includes(data.itemId)) {
+            const item = SHOP_COLOR.get(data.itemId);
+            const allowed = data.itemId === '#ffffff' || (item && (item.sub ? isSubscriber(user) : unlocked.includes(item.id))) || (!item && unlocked.includes(data.itemId));
+            if (data.category === 'colors' && allowed) {
                 Users.set(client.dbId, { selected_color: data.itemId });
-                if (client.player) client.player.nameColor = data.itemId;
+                if (client.player) client.player.nameColor = shownNameColor(Users.get(client.dbId));
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
             }
         });
@@ -10101,6 +10326,7 @@ wss.on('connection', (ws, req) => {
         client.closed = true; allClients.delete(client); acOnClose(client);
         if (client.world) { worldOnDisconnect(client); }
         if (client.dbId) Users.unref(client.dbId);
+        if (client.player && !client.player.markedForDeletion && client.player.hp > 0) recordRunStats(client, client.player, false, 0);
         if (client.player) {
             // Immediately remove the player entity from the room so it leaves no hitbox
             // and doesn't appear in broadcasts or the room-players API
