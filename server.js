@@ -1312,6 +1312,18 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 async function acLoadConfig() {
     try { const r = await DB.get("SELECT v FROM ac_config WHERE k='cfg'"); if (r) { AC.cfg = { ...AC_DEFAULT_CFG, ...JSON.parse(r.v) }; if (AC.cfg.aiPerHour === 30) AC.cfg.aiPerHour = AC_DEFAULT_CFG.aiPerHour; } } catch (e) { }   // 30 was the old outside-AI cost cap
 }
+// Retention (the Privacy Policy promises this): IP connection-type results 7 days; cases, their evidence and account
+// backups 12 months unless the ban they belong to is still in force; finished bans 12 months. Runs on the hub (it holds them).
+function acRetention() {
+    if (!REGION.isHub) return;
+    const now = acNow(), year = now - 365 * 86400000;
+    try {
+        DB.w('DELETE FROM ac_ipintel WHERE at < ?', now - 7 * 86400000);
+        DB.w('DELETE FROM ac_cases WHERE at < ? AND id NOT IN (SELECT case_id FROM ac_bans WHERE case_id IS NOT NULL AND lifted = 0 AND (until = 0 OR until > ?))', year, now);
+        DB.w('DELETE FROM ac_bans WHERE at < ? AND (lifted = 1 OR (until > 0 AND until < ?))', year, now);
+    } catch (e) { }
+}
+setTimeout(acRetention, 90000); setInterval(acRetention, 24 * 3600000);
 async function acLoadBans() {
     try {
         const rows = await DB.all('SELECT * FROM ac_bans WHERE lifted=0 AND (until=0 OR until>?)', acNow());
@@ -2354,6 +2366,274 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
     res.json({ username: req.adminName, role: req.staffRole, perms: staffPermList(req.staffRole), permInfo: PERM_INFO,
         roles: STAFF_ORDER.map(r => ({ role: r, id: STAFF_ROLE_IDS[r], perms: staffPermList(r) })) });
 });
+
+// =====================================================================================================================
+// LEGAL PAGES – /terms-of-service and /privacy-policy
+// Written for what this server really does (see the anticheat, region and login code). If you change what is collected,
+// change these pages too. Optional settings (Railway variables):
+//   LEGAL_OPERATOR  who runs the game, e.g. "Jane Doe" or "Ditanks Ltd"          (default: "the Ditanks team")
+//   LEGAL_CONTACT   an e-mail address or a link people can reach you at        (default: the staff on the Discord server)
+//   LEGAL_LAW       the law the terms follow                                   (default: "England and Wales")
+// =====================================================================================================================
+const LEGAL_UPDATED = '4 December 2026';
+function legalEsc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function legalInfo() {
+    const op = process.env.LEGAL_OPERATOR || 'the Ditanks team';
+    const raw = (process.env.LEGAL_CONTACT || '').trim();
+    const contact = !raw ? 'the Ditanks staff (Owner or Developer) on the game\'s Discord server'
+        : /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw) ? `<a href="mailto:${legalEsc(raw)}">${legalEsc(raw)}</a>`
+        : /^https?:\/\//.test(raw) ? `<a href="${legalEsc(raw)}" rel="noopener">${legalEsc(raw)}</a>` : legalEsc(raw);
+    return { op: legalEsc(op), contact, law: legalEsc(process.env.LEGAL_LAW || 'England and Wales'), ipqs: !!process.env.IPQS_KEY };
+}
+function legalShell(title, other, body) {
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} · Ditanks</title><meta name="robots" content="index,follow">
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;background:#e7eaec;color:#1f2a33}
+header{background:#1d2733;color:#fff;padding:18px 20px}
+header .in,main{max-width:820px;margin:0 auto}
+header a{color:#9fd8ff;text-decoration:none;font-weight:600}
+header .brand{font-weight:800;letter-spacing:.06em;font-size:20px;color:#fff}
+header nav{display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+header nav span{display:flex;gap:16px;flex-wrap:wrap}
+main{background:#fff;margin:22px auto 40px;padding:28px 34px;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+h1{margin:0 0 4px;font-size:30px;line-height:1.2}
+.upd{color:#6a7680;font-size:14px;margin:0 0 20px}
+h2{font-size:20px;margin:30px 0 8px;padding-top:6px;border-top:1px solid #e3e7ea}
+h3{font-size:16px;margin:18px 0 4px}
+p,li{margin:6px 0}
+ul{padding-left:22px}
+a{color:#0b6fa4}
+.box{background:#f1f6f9;border-left:4px solid #00b2e1;padding:12px 16px;border-radius:6px;margin:14px 0}
+table{width:100%;border-collapse:collapse;font-size:14.5px;margin:10px 0}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid #e3e7ea}
+th{background:#f5f7f8;font-weight:700}
+.toc{columns:2;gap:24px;font-size:15px;padding-left:20px}
+code{background:#eef1f3;padding:1px 5px;border-radius:4px;font-size:14px}
+footer{text-align:center;color:#6a7680;font-size:13px;margin:-20px 0 30px}
+@media (max-width:640px){main{padding:20px 18px;margin:12px 8px 30px}.toc{columns:1}h1{font-size:25px}table{font-size:13.5px}th,td{padding:6px}}
+@media (prefers-color-scheme:dark){body{background:#11171d;color:#dfe6eb}main{background:#1a232b;box-shadow:none}h2{border-color:#2a3640}.upd,footer{color:#8d9aa4}.box{background:#15303d}th{background:#1f2b34}th,td{border-color:#2a3640}code{background:#24313b}a{color:#7fcdf5}}
+</style></head><body>
+<header><div class="in"><nav><a class="brand" href="/">DITANKS</a><span><a href="/">Play</a><a href="${other[0]}">${other[1]}</a></span></nav></div></header>
+<main>${body}</main>
+<footer>© ${new Date().getFullYear()} Ditanks · <a href="/terms-of-service">Terms of Service</a> · <a href="/privacy-policy">Privacy Policy</a></footer>
+</body></html>`;
+}
+function privacyPage() {
+    const L = legalInfo();
+    return legalShell('Privacy Policy', ['/terms-of-service', 'Terms of Service'], `
+<h1>Privacy Policy</h1>
+<p class="upd">Last updated ${LEGAL_UPDATED}</p>
+<div class="box">The short version: you can play as a guest. If you log in, we keep your Discord or Google name and picture, and your game progress. To keep games fair, the anticheat checks the game while you play. It looks at your IP address and the game's own screen (never your desktop, camera or other tabs). We have no ads, no analytics trackers and nothing to buy, and we never sell your data.</div>
+<ol class="toc">
+<li><a href="#who">Who we are</a></li><li><a href="#what">What we collect</a></li><li><a href="#anticheat">The anticheat</a></li><li><a href="#why">Why we use it (legal bases)</a></li>
+<li><a href="#share">Who else gets it</a></li><li><a href="#where">Where it is stored</a></li><li><a href="#keep">How long we keep it</a></li><li><a href="#storage">Cookies and browser storage</a></li>
+<li><a href="#rights">Your rights</a></li><li><a href="#kids">Children</a></li><li><a href="#security">Security</a></li><li><a href="#changes">Changes and contact</a></li>
+</ol>
+
+<h2 id="who">1. Who we are</h2>
+<p>Ditanks is an online multiplayer tank game run by ${L.op} ("we", "us"). We are the controller of the personal data described here. You can reach us at ${L.contact}.</p>
+
+<h2 id="what">2. What we collect</h2>
+<h3>When you play, with or without an account</h3>
+<ul>
+<li><b>The name you type</b> for your tank. Other players see it, and if you reach a leaderboard it is saved there with your score, tank, the mode and who defeated you.</li>
+<li><b>Game data</b> such as your moves, aim, shots, score and level. The server needs these to run the game, and most of it is gone when the match ends.</li>
+<li><b>Messages</b> you send to other players with the in-game phone in World Mode. These are passed straight to the other player and are not saved.</li>
+<li><b>Connection data</b>, including your IP address, which region and server you use, and the connection times. The servers need these to send you the game and to stop abuse.</li>
+</ul>
+<h3>When you log in with Discord or Google</h3>
+<ul>
+<li>We only ask Discord for the <code>identify</code> scope and Google for the basic <code>profile</code> scope. From that we keep your <b>account ID, display name and profile picture</b>. We never get your e-mail address, password, friends, servers or messages.</li>
+<li>We also keep the <b>account data you build in the game</b>: coins, unlocked colours, achievements, World Mode progress (position, owned cars, homes, company, upgrades and similar) and your leaderboard records.</li>
+<li>A random <b>session token</b> keeps you logged in.</li>
+</ul>
+<h3>Staff</h3>
+<p>If you are on the staff team, your role and the admin actions you take are logged so we can see who changed what.</p>
+
+<h2 id="anticheat">3. The anticheat (Aegis and Sentinel)</h2>
+<p>The game has an automatic anticheat with two "officers" that run while you play:</p>
+<ul>
+<li><b>Aegis</b> checks that the game client has not been changed to give an unfair advantage. Every few minutes it receives an <b>integrity report</b> from your browser. The report says:
+<ul>
+<li>which zoom your game uses</li>
+<li>whether game or browser functions were replaced</li>
+<li>whether something large is drawn over the game</li>
+<li>the web addresses of scripts from other websites that were added to the game page</li>
+<li>how many key presses and clicks were made by a script rather than a person.</li>
+</ul>
+Now and then Aegis also asks for a <b>picture of the game's own canvas</b>. This is the game area only, never your screen, desktop, camera or other tabs, and it may show other players' names. A small AI built into our server, called Aegis Vision, compares that picture with the game. No outside AI service is used. The game also stores a random <b>device ID</b> in your browser and reports your screen size and time zone.</li>
+<li><b>Sentinel</b> looks at how you play (timing, aim and movement patterns) to find bots and people playing several games at once. It also looks up <b>what kind of connection your IP address comes from</b> (country, network provider, and whether it is a VPN, proxy or data centre) using ${L.ipqs ? 'IPQualityScore' : 'ip-api.com'}.</li>
+</ul>
+<p>The anticheat can act on its own: it can warn, kick, ban (for 24 hours, 7 days, or for good) or reset an account. These are <b>automated decisions</b>. When it acts, a <b>case</b> is saved with the reason and the evidence (scores, reports, the game picture). If an account is reset, a backup is kept so it can be restored. You can ask a person to look at any decision (see <a href="#rights">your rights</a>). Staff can pardon a case and restore an account.</p>
+
+<h2 id="why">4. Why we use your data (legal bases)</h2>
+<p>We follow the UK GDPR and the EU GDPR.</p>
+<table><tr><th>What we do</th><th>Legal basis</th></tr>
+<tr><td>Running the game, your account, progress, leaderboards and the in-game phone</td><td>To provide the game you asked for (contract)</td></tr>
+<tr><td>The anticheat, bans, keeping the servers safe and stopping abuse</td><td>Our legitimate interest, and every other player's, in fair and safe games</td></tr>
+<tr><td>Staff logs and keeping evidence for appeals</td><td>Legitimate interest (accountability, handling disputes)</td></tr>
+<tr><td>Keeping data when the law requires it</td><td>Legal obligation</td></tr>
+</table>
+<p>We do not use your data for advertising or profiling for marketing.</p>
+
+<h2 id="share">5. Who else gets your data</h2>
+<ul>
+<li><b>Discord / Google</b>, only if you choose to log in with them. Their own privacy policies apply to that login.</li>
+<li><b>${L.ipqs ? 'IPQualityScore' : 'ip-api.com'}</b> receives your IP address for the connection-type check in section 3.</li>
+<li><b>Railway</b> (Railway Corporation, USA) hosts our servers and database. It processes data for us.</li>
+<li><b>Google Fonts</b> sends the game's fonts, and <b>Discord's and Google's image servers</b> send profile pictures. Your browser contacts them directly, so they see your IP address and browser details.</li>
+<li><b>Other players</b> see your tank name, profile picture (if logged in), scores and the messages you send them.</li>
+<li><b>Our staff</b> can see accounts, anticheat cases and evidence in the admin panel when they need to.</li>
+<li>Authorities, if the law requires it.</li>
+</ul>
+<p>We do not sell or rent personal data.</p>
+
+<h2 id="where">6. Where your data is stored</h2>
+<p>Our main database is on our <b>Europe</b> server. It keeps accounts, leaderboards, staff data and anticheat records for every region. If you play on our <b>North America</b> server, your gameplay runs there, but account data is sent to and stored in Europe. Railway is a US company, and North America servers are in the USA. Where data leaves the UK or EU, Railway's data processing terms protect it with the standard contractual clauses (and the UK addendum).</p>
+
+<h2 id="keep">7. How long we keep it</h2>
+<table><tr><th>Data</th><th>Kept for</th></tr>
+<tr><td>Account (name, picture, coins, colours, achievements, World Mode progress)</td><td>Until you ask us to delete it, or staff delete it</td></tr>
+<tr><td>Session token / login cookie</td><td>Until you log out (the cookie runs out after 7 days)</td></tr>
+<tr><td>Leaderboard entries</td><td>As long as the score stays on the board (only the top scores per mode are kept)</td></tr>
+<tr><td>Live game data, phone messages</td><td>Only while you play. Not saved</td></tr>
+<tr><td>Anticheat checks in progress and recent game pictures</td><td>In memory only. Gone when you disconnect or the server restarts</td></tr>
+<tr><td>Anticheat cases with evidence, account backups</td><td>12 months, or longer while the ban they belong to lasts</td></tr>
+<tr><td>Bans</td><td>As long as the ban lasts. IP addresses in bans are stored only as a one-way hash</td></tr>
+<tr><td>IP connection-type results</td><td>7 days</td></tr>
+<tr><td>Server and staff logs</td><td>Staff action list: the last 300 actions, in memory. Server logs: as long as Railway keeps them</td></tr>
+</table>
+
+<h2 id="storage">8. Cookies and browser storage</h2>
+<p>We use <b>one cookie</b>, <code>sessionToken</code>, which keeps you logged in. The game also saves these items in your browser's local storage. All of them are needed for the game or its settings, and none of them track you across websites:</p>
+<table><tr><th>Name</th><th>What it is for</th></tr>
+<tr><td><code>sessionToken</code></td><td>Keeps you logged in</td></tr>
+<tr><td><code>playerName</code>, <code>preferredGameMode</code>, <code>gameRegion</code></td><td>Remember your name, mode and region</td></tr>
+<tr><td><code>diepColors</code>, <code>gfxQuality</code>, <code>showFps</code>, <code>touchCtl</code>, <code>touchOpts</code></td><td>Your appearance, graphics and touch control settings</td></tr>
+<tr><td><code>acDid</code>, <code>acIntro</code></td><td>The anticheat's random device ID, and whether you have seen its introduction</td></tr>
+</table>
+<p>Because these are strictly necessary, we do not ask for cookie consent. You can delete them in your browser at any time. You will be logged out and your settings will reset.</p>
+
+<h2 id="rights">9. Your rights</h2>
+<p>You can ask us to:</p>
+<ul>
+<li>give you a copy of your data</li>
+<li>correct it</li>
+<li>delete it (including your account)</li>
+<li>limit how we use it</li>
+<li>send it to you in a portable form.</li>
+</ul>
+<p>You can also <b>object</b> to what we do on the basis of legitimate interests, and ask for a <b>person to review</b> an automated anticheat decision. To do any of this, contact ${L.contact} from the account concerned, or give us its name. We will answer within one month.</p>
+<p>We may keep some data after a deletion request when we have to. For example, we keep the record of an active ban so it cannot be dodged by making a new account.</p>
+<p>You can complain to a data protection authority: in the UK, the <a href="https://ico.org.uk/make-a-complaint/" rel="noopener">Information Commissioner's Office</a>; in the EU, the authority in your country. We would like the chance to sort it out first.</p>
+
+<h2 id="kids">10. Children</h2>
+<p>Ditanks is not made for children under 13. You need to be at least 13 to log in with an account, or older if your country sets a higher age, and Discord and Google have their own age limits. If you believe a child under 13 has given us personal data, contact us and we will delete it.</p>
+
+<h2 id="security">11. Security</h2>
+<p>The game is served over encrypted connections (HTTPS / WSS). Session tokens are long random values, IP addresses in bans are hashed, and the admin panel can only be opened by staff with the right role. No system is perfectly secure, so keep your session to yourself: anyone with your token can play as you until you log out.</p>
+
+<h2 id="changes">12. Changes and contact</h2>
+<p>If we change what we collect or why, we will update this page and its date. For big changes, we will also post a notice in the game. Questions: ${L.contact}.</p>
+`);
+}
+function termsPage() {
+    const L = legalInfo();
+    return legalShell('Terms of Service', ['/privacy-policy', 'Privacy Policy'], `
+<h1>Terms of Service</h1>
+<p class="upd">Last updated ${LEGAL_UPDATED}</p>
+<div class="box">The short version: play fair, be decent to other players, and don't cheat, bot or attack the servers. The anticheat enforces this automatically. Coins and items are part of the game and have no real-money value. The game is free and comes as it is.</div>
+<ol class="toc">
+<li><a href="#agree">Agreeing to these terms</a></li><li><a href="#who">Who can play</a></li><li><a href="#accounts">Accounts</a></li><li><a href="#items">Coins and virtual items</a></li>
+<li><a href="#fair">Fair play</a></li><li><a href="#mods">Mods that are allowed</a></li><li><a href="#ac">Anticheat and enforcement</a></li><li><a href="#conduct">How to behave</a></li>
+<li><a href="#service">The game can change</a></li><li><a href="#ip">Who owns what</a></li><li><a href="#liability">Warranty and liability</a></li><li><a href="#end">Ending, changes, law, contact</a></li>
+</ol>
+
+<h2 id="agree">1. Agreeing to these terms</h2>
+<p>Ditanks is run by ${L.op} ("we", "us"). These terms apply when you play Ditanks, with or without an account. By playing or logging in, you agree to them and to the <a href="/privacy-policy">Privacy Policy</a>. If you don't agree, please don't play.</p>
+
+<h2 id="who">2. Who can play</h2>
+<p>You must be at least 13 to log in with an account (older if your country requires it). If you are under 18, check these terms with a parent or guardian. You may not play if we have banned you, and you may not get around a ban with a new account, device, VPN or proxy.</p>
+
+<h2 id="accounts">3. Accounts</h2>
+<ul>
+<li>You log in with Discord or Google. Keep that account and your game session safe. You are responsible for what happens in your Ditanks account.</li>
+<li>Each person should play on their own account. Don't sell, share, trade or buy Ditanks accounts.</li>
+<li>Account data is shared between our regions (Europe and North America). Each region has its own World Mode world.</li>
+<li>You can ask us to delete your account at any time (see the Privacy Policy).</li>
+</ul>
+
+<h2 id="items">4. Coins and virtual items</h2>
+<p>Coins, colours, tanks, cars, homes, companies, upgrades and other in-game items are part of the game. They are a <b>licence to use them inside Ditanks</b>, not property, and they have <b>no real-money value</b>. Nothing in Ditanks is for sale, and you may not sell or trade items for real money or for anything outside the game. We may rebalance, change or reset items and progress, for example after a bug, an exploit or an update. We may also remove items gained by cheating.</p>
+
+<h2 id="fair">5. Fair play</h2>
+<p>You must not:</p>
+<ul>
+<li>change the game client, or use tools, to see or do more than the game allows: zoom or field-of-view hacks, ESP boxes, tracers or other overlays that show what the game doesn't, aimbots, or speed and auto-play scripts</li>
+<li>use bots, macros or automation to play or farm for you, or play several games at once (multiboxing) to farm, boost or team up against others</li>
+<li>exploit bugs on purpose (please report them instead), or team up with other players to push scores or farm kills</li>
+<li>attack, overload, scrape or reverse-engineer the servers, or interfere with other players' connections</li>
+<li>pass off a modified, faked or blocked anticheat report or game picture as the real one.</li>
+</ul>
+
+<h2 id="mods">6. Mods that are allowed</h2>
+<p>Theme mods that change colours or looks, and quality-of-life mods, are allowed <b>as long as they give no gameplay advantage</b>. They must not show extra information, change the zoom or field of view, draw on top of the game to point at players or objects, or play for you. If you're unsure, ask the staff first.</p>
+
+<h2 id="ac">7. Anticheat and enforcement</h2>
+<p>Ditanks runs an automatic anticheat. Its two officers are Aegis (client integrity, including pictures of the game canvas analysed by an AI on our server) and Sentinel (behaviour, bots, multiboxing and VPN/proxy checks). The <a href="/privacy-policy#anticheat">Privacy Policy</a> describes what they collect. By playing, you agree to these checks.</p>
+<ul>
+<li>The anticheat and our staff can <b>warn, kick, ban</b> (for a time or for good) or <b>reset an account</b>, with or without a warning. Connections from VPNs, proxies and data centres get more checks, and repeated or serious cheating is treated more strictly.</li>
+<li>You can <b>appeal</b> by contacting ${L.contact}. A person will look at the case. Staff can pardon a case and restore a reset account from its backup.</li>
+<li>Bans apply to the person. Getting around a ban leads to a longer one.</li>
+</ul>
+
+<h2 id="conduct">8. How to behave</h2>
+<p>Tank names, messages and anything else you show other players must not:</p>
+<ul>
+<li>be hateful, harassing, threatening, sexual or illegal</li>
+<li>impersonate staff or other people</li>
+<li>share someone's personal information</li>
+<li>advertise or spam.</li>
+</ul>
+<p>We may rename, mute, kick or ban players who break this. In-game phone messages are not stored, so report problems to the staff straight away.</p>
+
+<h2 id="service">9. The game can change</h2>
+<p>Ditanks is a free game that we keep developing. We may:</p>
+<ul>
+<li>add, change or remove features, modes and regions</li>
+<li>reset leaderboards or worlds</li>
+<li>take servers down for maintenance</li>
+<li>stop running the game.</li>
+</ul>
+<p>We don't promise that the game will always be available or free of errors.</p>
+
+<h2 id="ip">10. Who owns what</h2>
+<p>The game, its code, graphics, names and logos belong to us or our licensors. You may play the game, stream it and make videos and screenshots of it. You may not copy, resell or host the game or its code without our permission. You keep the rights to the names and messages you write. You allow us to show them in the game, which we need to do to run it.</p>
+
+<h2 id="liability">11. Warranty and liability</h2>
+<p>The game is provided free of charge, "as is" and "as available". As far as the law allows, we are not liable for:</p>
+<ul>
+<li>lost progress, items or coins</li>
+<li>indirect or unforeseeable losses</li>
+<li>problems caused by your device or connection, or by services we don't control (such as Discord, Google or our host).</li>
+</ul>
+<p>Nothing in these terms limits liability that cannot be limited by law (for example, for death or personal injury caused by negligence, or for fraud). Nothing here affects your statutory rights as a consumer.</p>
+
+<h2 id="end">12. Ending, changes, law and contact</h2>
+<ul>
+<li>You can stop playing and ask us to delete your account at any time. We can suspend or end your access if you break these terms.</li>
+<li>We may update these terms. The date at the top shows the latest version, and we will post a notice in the game for important changes. If you keep playing after a change, you accept the new terms.</li>
+<li>These terms follow the laws of ${L.law}. If you live in another country, you also keep the consumer protections of your own country, and you can bring a claim there.</li>
+<li>If part of these terms turns out to be invalid, the rest still applies.</li>
+<li>Questions or appeals: ${L.contact}.</li>
+</ul>
+`);
+}
+app.get(['/privacy-policy', '/privacy'], (req, res) => { if (req.path !== '/privacy-policy') return res.redirect(301, '/privacy-policy'); res.set('Cache-Control', 'public, max-age=600').type('html').send(privacyPage()); });
+app.get(['/terms-of-service', '/terms', '/tos'], (req, res) => { if (req.path !== '/terms-of-service') return res.redirect(301, '/terms-of-service'); res.set('Cache-Control', 'public, max-age=600').type('html').send(termsPage()); });
 
 app.get('/app', requirePerm('view', false), (req, res) => {
     res.sendFile(path.join(__dirname, 'admin.html'));
