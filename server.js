@@ -55,6 +55,7 @@ function runDbWorker(cfg) {
             CREATE TABLE IF NOT EXISTS lobby_configs (room_id TEXT PRIMARY KEY, config TEXT);
             CREATE TABLE IF NOT EXISTS ui_icons (name TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER, updated_by TEXT);
             CREATE TABLE IF NOT EXISTS user_achievements_v2 (user_id TEXT, achievement_id TEXT, unlocked_at INTEGER, PRIMARY KEY (user_id, achievement_id));
+            CREATE TABLE IF NOT EXISTS ach_progress (user_id TEXT, achievement_id TEXT, value INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, achievement_id));
             CREATE TABLE IF NOT EXISTS leaderboard_scores (id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL, score INTEGER NOT NULL, tank TEXT, pos_x REAL, pos_y REAL,
                 scorer_name TEXT, scorer_is_bot INTEGER DEFAULT 0, scorer_account_id TEXT, scorer_account_name TEXT,
                 killer_name TEXT, killer_is_bot INTEGER DEFAULT 0, killer_account_id TEXT, killer_account_name TEXT, created_at INTEGER);
@@ -88,7 +89,50 @@ function runDbWorker(cfg) {
         VALUES (@mode, @score, @tank, @pos_x, @pos_y, @scorer_name, @scorer_is_bot, @scorer_account_id, @scorer_account_name,
         @killer_name, @killer_is_bot, @killer_account_id, @killer_account_name, @created_at)`;
     const OPS = {
-        seedAchievements(list) { const s = st('INSERT OR IGNORE INTO achievements_v2 (id, name, description, badge) VALUES (?, ?, ?, ?)'); db.transaction(() => { for (const a of list) s.run(a.id, a.name, a.description, a.badge); })(); return true; },
+        // rows: one per tier (see ACH_ROWS). legacy: the old single-tier unlocks, turned into progress once.
+        seedAchievements({ rows, legacy }) {
+            db.transaction(() => {
+                const s = st('INSERT OR REPLACE INTO achievements_v2 (id, name, description, badge) VALUES (?, ?, ?, ?)');
+                for (const a of rows) s.run(a.id, a.name, a.description, a.badge);
+                const ids = rows.map(a => a.id), qs = ids.map(() => '?').join(',');
+                if (!st("SELECT v FROM ac_config WHERE k = 'ach_tiers_v1'").get()) {
+                    for (const [id, v] of Object.entries(legacy || {}))
+                        st(`INSERT INTO ach_progress (user_id, achievement_id, value) SELECT user_id, ?, ? FROM user_achievements_v2 WHERE achievement_id = ?
+                            ON CONFLICT(user_id, achievement_id) DO UPDATE SET value = MAX(value, excluded.value)`).run(id, v, id);
+                    // the old unlocks are taken back and earned again from that progress, so their tiers pay out like new ones
+                    const lk = Object.keys(legacy || {});
+                    if (lk.length) db.prepare(`DELETE FROM user_achievements_v2 WHERE achievement_id IN (${lk.map(() => '?').join(',')})`).run(...lk);
+                    st("INSERT OR REPLACE INTO ac_config (k, v) VALUES ('ach_tiers_v1', ?)").run(String(Date.now()));
+                }
+                // achievements that no longer exist (the old level ones) go, with their unlocks
+                db.prepare(`DELETE FROM user_achievements_v2 WHERE achievement_id NOT IN (${qs})`).run(...ids);
+                db.prepare(`DELETE FROM achievements_v2 WHERE id NOT IN (${qs})`).run(...ids);
+            })();
+            return true;
+        },
+        // Works out a player's progress on every achievement (from their statistics, plus ach_progress for what the
+        // statistics don't hold) and unlocks every tier now reached. bump first raises one ach_progress value (add: count
+        // up, otherwise keep the highest). Returns the tiers newly unlocked ({ a, t }) and the progress values.
+        achSync({ u, defs, bump }) {
+            return db.transaction(() => {
+                if (bump && bump.a && Number.isFinite(bump.v))
+                    st(`INSERT INTO ach_progress (user_id, achievement_id, value) VALUES (?, ?, ?) ON CONFLICT(user_id, achievement_id) DO UPDATE SET value = `
+                        + (bump.add ? 'value + excluded.value' : 'MAX(value, excluded.value)')).run(u, bump.a, Math.floor(bump.v));
+                const us = st('SELECT kills, high_score FROM users WHERE id = ?').get(u); if (!us) return null;
+                const ss = st('SELECT games, shapes, coins_earned, best_score, longest_ms, best_kills FROM user_stats WHERE user_id = ?').get(u) || {};
+                const pr = {}; for (const r of st('SELECT achievement_id, value FROM ach_progress WHERE user_id = ?').all(u)) pr[r.achievement_id] = r.value;
+                const base = { tank_destroyer: us.kills || 0, unstoppable: Math.max(us.high_score || 0, ss.best_score || 0), survivor: ss.longest_ms || 0, killing_spree: ss.best_kills || 0,
+                    shape_hunter: ss.shapes || 0, veteran: ss.games || 0, big_earner: ss.coins_earned || 0 };
+                const have = new Set(st('SELECT achievement_id FROM user_achievements_v2 WHERE user_id = ?').all(u).map(r => r.achievement_id));
+                const ins = st('INSERT OR IGNORE INTO user_achievements_v2 (user_id, achievement_id, unlocked_at) VALUES (?, ?, ?)');
+                const unlocked = [], progress = {}, now = Date.now();
+                for (const d of defs || []) {
+                    const v = Math.max(base[d.id] || 0, pr[d.id] || 0); progress[d.id] = v;
+                    d.goals.forEach((g, t) => { const rid = t ? d.id + '#' + (t + 1) : d.id; if (v >= g && !have.has(rid) && ins.run(u, rid, now + t).changes) unlocked.push({ a: d.id, t }); });
+                }
+                return { unlocked, progress };
+            })();
+        },
         // World Mode autosave (one transaction per player)
         worldSave(d) {
             db.transaction(() => {
@@ -123,8 +167,6 @@ function runDbWorker(cfg) {
                 return st('SELECT games, kills, deaths, shapes, coins_earned, best_score FROM user_stats WHERE user_id = ?').get(d.u);
             })();
         },
-        // Returns the achievement row when it was newly unlocked, null when the player already had it.
-        achieve({ u, a }) { const r = st('INSERT OR IGNORE INTO user_achievements_v2 (user_id, achievement_id, unlocked_at) VALUES (?, ?, ?)').run(u, a, Date.now()); return r.changes ? (st('SELECT * FROM achievements_v2 WHERE id = ?').get(a) || null) : null; },
         // Global per-mode leaderboard: insert if it makes the top `limit`, prune, report the new cut-off score.
         // Keeps, per mode: the top `limit` scores of players and of bots (so "players only" still has a full board), and
         // the top `tankLimit` per tank for each (so the board can be filtered by tank). Returns the scores a new entry
@@ -324,8 +366,10 @@ const DEPLOY = {
     // Railway sits behind its proxy, so the player's IP is the first X-Forwarded-For entry. Locally that header could be
     // made up by anyone (ban dodging), so the socket address is used.
     trustProxy: IS_RAILWAY || IS_VPS,
-    // Where game.db lives: next to server.js (as before), or DB_DIR – e.g. a Railway volume's mount path.
-    dbDir: process.env.DB_DIR || __dirname,
+    // Where game.db lives: DB_DIR if set, otherwise the Railway volume attached to this service (Railway sets
+    // RAILWAY_VOLUME_MOUNT_PATH by itself), otherwise next to server.js. Anything next to server.js is thrown away on
+    // every Railway deploy, so without a volume (or DB_DIR pointing into it) accounts and coins reset each time.
+    dbDir: process.env.DB_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || __dirname,
     // The Discord bot (slash commands, leaderboard post, 12-hour backups) runs on Railway only by default, so a local
     // copy using the same token doesn't answer every command twice. LOCAL_DISCORD_BOT=true turns it on locally.
     // Staff roles are read over Discord's REST API with the bot token either way, so they work locally too.
@@ -371,6 +415,17 @@ const PUBLIC_URL = DEPLOY.baseUrl.replace(/^https?:\/\//, '');
 // house ownership, company levels – lives in memory and is written through.
 const dbPath = path.join(DEPLOY.dbDir, 'game.db');
 console.log(REGION.isHub ? `[Database] Mounted at: ${dbPath} (worker thread)` : `[Database] using the data hub at ${REGION.hubUrl}`);
+if (REGION.isHub) {
+    try { fs.mkdirSync(DEPLOY.dbDir, { recursive: true }); } catch (e) { }
+    // First start on a new (empty) volume: carry over the database that shipped next to server.js, so the switch to
+    // the volume doesn't start from nothing. After that the volume's copy is the only one used.
+    const bundled = path.join(__dirname, 'game.db');
+    if (path.resolve(DEPLOY.dbDir) !== path.resolve(__dirname) && !fs.existsSync(dbPath) && fs.existsSync(bundled)) {
+        try { fs.copyFileSync(bundled, dbPath); console.log(`[Database] New volume: copied ${bundled} to ${dbPath}`); } catch (e) { console.error('[Database] Could not copy the bundled database:', e.message); }
+    }
+    if (IS_RAILWAY && path.resolve(DEPLOY.dbDir) === path.resolve(__dirname))
+        console.warn('[Database] WARNING: no Railway volume found – game.db is stored inside the deploy and is wiped on every deploy. Attach a volume to this service (any mount path, e.g. /data).');
+}
 let dbWorker = null, dbSeq = 0, shuttingDown = false;
 const dbWait = new Map();
 function dbStart() {
@@ -744,45 +799,40 @@ const POWERUP_TYPES = [
     'maxHealth',
     'healthRegen'
 ];
-const ACHIEVEMENTS = [
-    {
-        id: 'millionaire_hunter',
-        name: 'Millionaire Hunter',
-        description: 'Kill a player with over 1,000,000 score',
-        badge: 'millionaire'
-    },
-    {
-        id: 'first_blood',
-        name: 'First Blood',
-        description: 'Get your first player kill',
-        badge: 'blood'
-    },
-    {
-        id: 'tank_destroyer',
-        name: 'Tank Destroyer',
-        description: 'Destroy 100 players',
-        badge: 'destroyer'
-    },
-    {
-        id: 'unstoppable',
-        name: 'Unstoppable',
-        description: 'Reach 1,000,000 score',
-        badge: 'fire'
-    },
-    {
-        id: 'survivor',
-        name: 'Survivor',
-        description: 'Stay alive for 15 minutes',
-        badge: 'shield'
-    },
-    { id: 'tier_two', name: 'Evolution', description: 'Reach level 15 and unlock your first upgrade', badge: 'star' },
-    { id: 'tier_three', name: 'Specialist', description: 'Reach level 30', badge: 'medal' },
-    { id: 'max_level', name: 'Fully Loaded', description: 'Reach the top level, 45', badge: 'crown' },
-    { id: 'killing_spree', name: 'Killing Spree', description: 'Destroy 10 tanks in one life', badge: 'spree' },
-    { id: 'shape_hunter', name: 'Polygon Hunter', description: 'Destroy 1,000 shapes', badge: 'shapes' },
-    { id: 'veteran', name: 'Veteran', description: 'Play 100 games', badge: 'veteran' },
-    { id: 'big_earner', name: 'Big Earner', description: 'Earn 100,000 coins from games', badge: 'coins' }
+// Achievements are progressive: four tiers each (Bronze, Silver, Gold, Diamond). `goals` are the four targets, and
+// `desc` describes one ({n} is the target; `unit` says how to show it). Each tier is its own unlock (row id: the
+// achievement id for Bronze, 'id#2'…'id#4' for the rest) and pays out ACH_TIERS[t].reward coins once.
+const ACH_TIERS = [
+    { key: 'bronze', name: 'Bronze', reward: 100 },
+    { key: 'silver', name: 'Silver', reward: 300 },
+    { key: 'gold', name: 'Gold', reward: 1000 },
+    { key: 'diamond', name: 'Diamond', reward: 3000 }
 ];
+const ACHIEVEMENTS = [
+    { id: 'first_blood', name: 'First Blood', badge: 'blood', goals: [1, 10, 50, 250], desc: 'Destroy {n} players', first: 'Get your first player kill' },
+    { id: 'millionaire_hunter', name: 'Bounty Hunter', badge: 'millionaire', goals: [500000, 1000000, 2500000, 5000000], desc: 'Destroy a player with {n}+ score' },
+    { id: 'tank_destroyer', name: 'Tank Destroyer', badge: 'destroyer', goals: [25, 100, 500, 2500], desc: 'Destroy {n} tanks' },
+    { id: 'killing_spree', name: 'Killing Spree', badge: 'spree', goals: [5, 10, 20, 40], desc: 'Destroy {n} tanks in one run' },
+    { id: 'unstoppable', name: 'Unstoppable', badge: 'fire', goals: [300000, 1000000, 2500000, 5000000], desc: 'Reach {n} score' },
+    { id: 'survivor', name: 'Survivor', badge: 'shield', goals: [120000, 600000, 1800000, 3600000], desc: 'Stay alive for {n}', unit: 'time' },
+    { id: 'shape_hunter', name: 'Polygon Hunter', badge: 'shapes', goals: [300, 2000, 10000, 50000], desc: 'Destroy {n} shapes' },
+    { id: 'veteran', name: 'Veteran', badge: 'veteran', goals: [10, 50, 200, 1000], desc: 'Play {n} games' },
+    { id: 'big_earner', name: 'Big Earner', badge: 'coins', goals: [1000, 10000, 100000, 1000000], desc: 'Earn {n} coins from games' }
+];
+const ACH_BY_ID = new Map(ACHIEVEMENTS.map(a => [a.id, a]));
+// Bounty: destroying a tank with BOUNTY_MIN score or more pays 1 coin per BOUNTY_PER_COIN of its score.
+const BOUNTY_MIN = 1000000, BOUNTY_PER_COIN = 2000;
+const ACH_TOTAL = ACHIEVEMENTS.length * ACH_TIERS.length;
+const achRowId = (id, t) => t ? id + '#' + (t + 1) : id;                 // t: 0 = Bronze … 3 = Diamond
+function achFmt(a, n) {
+    if (a.unit === 'time') { const m = Math.round(n / 60000); return m >= 60 ? (m / 60) + (m === 60 ? ' hour' : ' hours') : m + (m === 1 ? ' minute' : ' minutes'); }
+    return n >= 1e6 ? (n / 1e6) + 'M' : n >= 1e4 ? (n / 1e3) + 'k' : n.toLocaleString('en-US');
+}
+const achTierDesc = (a, t) => t === 0 && a.first ? a.first : a.desc.replace('{n}', achFmt(a, a.goals[t]));
+// one row per tier for the achievements_v2 table (names / descriptions for the admin pages and old clients)
+const ACH_ROWS = ACHIEVEMENTS.flatMap(a => ACH_TIERS.map((T, t) => ({ id: achRowId(a.id, t), name: `${a.name} (${T.name})`, description: achTierDesc(a, t), badge: a.badge })));
+// What older versions unlocked, so players keep at least that tier's worth of progress (one-time migration).
+const ACH_LEGACY = { millionaire_hunter: 1000000, first_blood: 1, tank_destroyer: 100, unstoppable: 1000000, survivor: 900000, killing_spree: 10, shape_hunter: 1000, veteran: 100, big_earner: 100000 };
 // diep.io-style tree. Tier 2 opens at level 15, tier 3 at level 30, tier 4 at level 45 (TANK_LEVEL).
 const UPGRADE_TREE = {
     'Basic': ['Twin', 'Sniper', 'Machine Gun', 'Flank Guard'],
@@ -965,8 +1015,9 @@ function adsHeadHtml() {
 
 // Settings the page needs before it starts (window.SITE_CFG), plus the ad tags.
 //   DISCORD_INVITE   your server's invite link, e.g. https://discord.gg/abc123 – shows the "Join our Discord" button
+//                    (defaults to the official Ditanks server; set it to "off" to hide the button)
 function siteHeadHtml() {
-    const inv = String(process.env.DISCORD_INVITE || '').trim();
+    const inv = String(process.env.DISCORD_INVITE || 'https://discord.gg/tyyMydsr6D').trim().replace(/^off$/i, '');
     const discord = /^https:\/\/(discord\.gg|(www\.)?discord\.com\/invite)\/[A-Za-z0-9-]{2,32}\/?$/.test(inv) ? inv : '';
     if (inv && !discord) console.warn(`[Site] DISCORD_INVITE "${inv}" isn't a discord.gg / discord.com/invite link – the Discord button stays hidden.`);
     return `<script>window.SITE_CFG=${JSON.stringify({ discord })};</script>\n` + adsHeadHtml();
@@ -1619,13 +1670,18 @@ async function acWipe(userId, caseId) {
     const world = await DB.get('SELECT * FROM world_players WHERE user_id=?', userId);
     const houses = (await DB.all('SELECT id FROM world_houses WHERE owner_id=?', userId)).map(h => h.id);
     const ach = await DB.all('SELECT achievement_id, unlocked_at FROM user_achievements_v2 WHERE user_id=?', userId);
-    await DB.run('UPDATE ac_cases SET backup=? WHERE id=?', JSON.stringify({ region: REGION.id, user, world, houses, ach, at: acNow() }), caseId);
+    // statistics and achievement progress go too, or the next sync would unlock (and pay for) the same tiers again
+    const stats = await DB.get('SELECT * FROM user_stats WHERE user_id=?', userId), prog = await DB.all('SELECT achievement_id, value FROM ach_progress WHERE user_id=?', userId);
+    await DB.run('UPDATE ac_cases SET backup=? WHERE id=?', JSON.stringify({ region: REGION.id, user, world, houses, ach, stats, prog, at: acNow() }), caseId);
     await DB.tx([
         ['UPDATE users SET coins=0, unlocked_colors=?, selected_color=?, high_score=0, kills=0 WHERE id=?', ['["#ffffff"]', '#ffffff', userId]],
         ['DELETE FROM world_players WHERE user_id=?', [userId]],
         ['UPDATE world_houses SET owner_id=NULL, purchased_at=NULL WHERE owner_id=?', [userId]],
-        ['DELETE FROM user_achievements_v2 WHERE user_id=?', [userId]]
+        ['DELETE FROM user_achievements_v2 WHERE user_id=?', [userId]],
+        ['DELETE FROM user_stats WHERE user_id=?', [userId]],
+        ['DELETE FROM ach_progress WHERE user_id=?', [userId]]
     ]);
+    for (const k of [...achLiveSeen.keys()]) if (k.startsWith(userId + '\u0000')) achLiveSeen.delete(k);
     const r = Users.map.get(userId); if (r) Object.assign(r, { coins: 0, unlocked_colors: '["#ffffff"]', selected_color: '#ffffff', high_score: 0, kills: 0 });
     for (const [hid, o] of houseOwner) if (o.owner_id === userId) houseOwner.delete(hid);
     parkedCars.delete(userId);
@@ -1642,6 +1698,8 @@ async function acRestore(caseId) {
     if (b.world) { const cols = Object.keys(b.world); list.push([`INSERT OR REPLACE INTO world_players (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(k => b.world[k])]); }
     for (const h of b.houses || []) list.push(['UPDATE world_houses SET owner_id=?, purchased_at=? WHERE id=? AND owner_id IS NULL', [c.user_id, acNow(), h]]);
     for (const x of b.ach || []) list.push(['INSERT OR IGNORE INTO user_achievements_v2 (user_id, achievement_id, unlocked_at) VALUES (?,?,?)', [c.user_id, x.achievement_id, x.unlocked_at]]);
+    for (const x of b.prog || []) list.push(['INSERT INTO ach_progress (user_id, achievement_id, value) VALUES (?,?,?) ON CONFLICT(user_id, achievement_id) DO UPDATE SET value=MAX(value, excluded.value)', [c.user_id, x.achievement_id, x.value]]);
+    if (b.stats) { const cols = Object.keys(b.stats); list.push([`INSERT OR REPLACE INTO user_stats (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(k => b.stats[k])]); }
     list.push(["UPDATE ac_cases SET backup=NULL, status='restored' WHERE id=?", [caseId]]);
     await DB.tx(list);
     const cached = Users.map.get(c.user_id); if (cached) { const row = await DB.get('SELECT * FROM users WHERE id=?', c.user_id); if (row) Object.assign(cached, row); }
@@ -3032,8 +3090,11 @@ app.post('/api/admin/accounts/:id/subscription', requirePerm('economy'), ah(asyn
     audit(req, 'account:subscription', `${u.username} (${id}) → ${until ? new Date(until).toISOString().slice(0, 10) : 'ended'}`);
     res.json({ success: true, sub_until: until });
 }));
+// every achievement with its four tiers (target, description, coin reward)
+const ACH_PUBLIC = ACHIEVEMENTS.map(a => ({ id: a.id, name: a.name, badge: a.badge, unit: a.unit || null, goals: a.goals,
+    description: achTierDesc(a, 0), tiers: ACH_TIERS.map((T, t) => ({ id: achRowId(a.id, t), key: T.key, name: T.name, reward: T.reward, goal: a.goals[t], description: achTierDesc(a, t) })) }));
 app.get('/api/achievements', (req, res) => {
-    res.json(ACHIEVEMENTS);
+    res.json(ACH_PUBLIC);
 });
 
 // ===================== LEADERBOARD API =====================
@@ -3087,7 +3148,7 @@ app.get('/api/me/stats', ah(async (req, res) => {
         games: s.games || 0, deaths: s.deaths || 0, kills: Math.max(s.kills || 0, u.kills || 0), playMs: s.play_ms || 0, totalScore: s.total_score || 0,
         bestScore: Math.max(s.best_score || 0, u.high_score || 0), bestTank: s.best_tank || null, bestLevel: s.best_level || 0, shapes: s.shapes || 0,
         coinsEarned: s.coins_earned || 0, longestMs: s.longest_ms || 0, bestKills: s.best_kills || 0, since: s.first_at || null,
-        achievements: a ? a.c : 0, achievementsTotal: ACHIEVEMENTS.length, tanks, modes
+        achievements: a ? a.c : 0, achievementsTotal: ACH_TOTAL, tanks, modes
     });
 }));
 
@@ -3108,21 +3169,10 @@ app.get('/api/me/achievements', ah(async (req, res) => {
             return res.status(404).json({ error: 'Invalid or expired session token' });
         }
 
-        // 2. Fetch Achievements (Fixing 'badge' vs 'icon' based on your frontend)
-        const achievements = await DB.all(`
-            SELECT
-                a.id,
-                a.name,
-                a.description,
-                a.badge,         -- Double check if your SQLite column is 'badge' or 'icon'
-                ua.unlocked_at
-            FROM user_achievements_v2 ua
-            JOIN achievements_v2 a ON ua.achievement_id = a.id
-            WHERE ua.user_id = ?
-            ORDER BY ua.unlocked_at DESC
-        `, user.id);
-
-        res.json(achievements);
+        // 2. Bring the tiers up to date (unlocks anything earned and pays its reward), then list the unlocked tiers
+        const sync = await achSync(user.id, null);
+        const unlocked = await DB.all('SELECT achievement_id AS id, unlocked_at FROM user_achievements_v2 WHERE user_id = ? ORDER BY unlocked_at DESC', user.id);
+        res.json({ unlocked, progress: (sync && sync.progress) || {} });
 
     } catch (dbError) {
         // This catches SQLite errors instead of completely crashing the request pipeline
@@ -4058,25 +4108,60 @@ function recordRunStats(client, e, died, coins) {
     if (!died && ms < 5000 && !e.score) return;                       // opened and closed straight away: not a game
     const uid = client.dbId, ws = client.ws;
     DB.op('statsRecord', { u: uid, died: !!died, ms, score: Math.floor(e.score || 0), tank: e.tankType || 'Basic', level: e.level || 1, kills: e.runKills || 0,
-        shapes: e.runShapes || 0, coins: Math.max(0, coins | 0), mode: room.mode }).then(t => {
-        if (!t) return;
-        if (t.shapes >= 1000) unlockAchievement(uid, 'shape_hunter', ws);
-        if (t.games >= 100) unlockAchievement(uid, 'veteran', ws);
-        if (t.coins_earned >= 100000) unlockAchievement(uid, 'big_earner', ws);
+        shapes: e.runShapes || 0, coins: Math.max(0, (coins | 0) + (e.runBounty | 0)), mode: room.mode }).then(t => {
+        if (t) achSync(uid, ws);
     }).catch(err => console.error('[Stats]', err.message));
 }
 
-// Achievements are written by the database worker; the toast is sent when it confirms a new unlock. Unlocks seen this
-// session are remembered so repeat kills don't send the same request again.
-const achSeen = new Set();
-function unlockAchievement(userId, achievementId, ws = null) {
-    const key = userId + '\u0000' + achievementId;
-    if (!userId || achSeen.has(key)) return;
-    achSeen.add(key);
-    DB.op('achieve', { u: userId, a: achievementId }).then(achievement => {
-        if (achievement && ws && ws.readyState === WebSocket.OPEN) wsSendObj(ws, ({ type: 'achievement_unlocked', achievement }));
-    }).catch(err => { achSeen.delete(key); console.error('[Achievements]', err.message); });
+// Achievements are worked out by the database worker (achSync op) from the player's statistics. Each newly unlocked
+// tier pays its coin reward and sends the unlock notice.
+const ACH_DEFS = ACHIEVEMENTS.map(a => ({ id: a.id, goals: a.goals }));
+const achInfo = (a, t) => ({ id: achRowId(a.id, t), base: a.id, tier: t, tierName: ACH_TIERS[t].name, name: a.name, badge: a.badge,
+    description: achTierDesc(a, t), reward: ACH_TIERS[t].reward });
+function achSync(uid, ws, bump) {
+    if (!uid) return Promise.resolve(null);
+    return DB.op('achSync', { u: uid, defs: ACH_DEFS, bump: bump || null }).then(r => {
+        if (!r) return null;
+        let coins = 0;
+        for (const { a, t } of r.unlocked || []) {
+            const A = ACH_BY_ID.get(a); if (!A || !ACH_TIERS[t]) continue;
+            coins += ACH_TIERS[t].reward;
+            achLiveSeen.set(uid + '\u0000' + a, Math.max(achLiveSeen.get(uid + '\u0000' + a) ?? -1, t));
+            if (ws && ws.readyState === WebSocket.OPEN) wsSendObj(ws, { type: 'achievement_unlocked', achievement: achInfo(A, t), progress: r.progress });
+        }
+        if (coins > 0) {
+            Users.addCoins(uid, coins);
+            const usr = Users.get(uid);
+            if (usr) for (const c of allClients) if (c.dbId === uid && c.ws && c.ws.readyState === WebSocket.OPEN) wsSendObj(c.ws, { type: 'profile_update', profile: usr });
+        }
+        return r;
+    }).catch(err => { console.error('[Achievements]', err.message); return null; });
 }
+// Live progress (score, time alive, kills): asks the database only when a value passes a tier this process hasn't seen
+// the player reach yet, so it costs nothing while nothing new can unlock.
+const achLiveSeen = new Map();          // uid \0 achievement -> highest tier index known to be reached (-1 none)
+function achLive(uid, ws, id, value) {
+    const a = ACH_BY_ID.get(id); if (!uid || !a || !Number.isFinite(value)) return;
+    const key = uid + '\u0000' + id, seen = achLiveSeen.get(key) ?? -1;
+    let t = -1; for (let i = 0; i < a.goals.length; i++) if (value >= a.goals[i]) t = i;
+    if (t <= seen) return;
+    achLiveSeen.set(key, t);
+    achSync(uid, ws, { a: id, v: value });
+}
+setInterval(() => { if (achLiveSeen.size > 200000) achLiveSeen.clear(); }, 3600 * 1000);
+// score and survival, every two seconds for every logged-in player in a game (any mode but a private Sandbox)
+function achLiveTick() {
+    const now = Date.now();
+    for (const room of Object.values(rooms)) {
+        if (!room || room.isSandbox || !room.clients) continue;
+        for (const c of room.clients) {
+            const e = c.player; if (!c.dbId || !e || !e.isPlayer || e.hp <= 0) continue;
+            achLive(c.dbId, c.ws, 'unstoppable', Math.floor((e.score || 0) - (e.boosted ? SANDBOX_SPAWN_SCORE : 0)));   // the score sandbox mode handed out doesn't count
+            achLive(c.dbId, c.ws, 'survivor', now - (e.spawnTime || now));
+        }
+    }
+}
+setInterval(achLiveTick, 2000);
 
 // ===================== GLOBAL LEADERBOARD =====================
 const LEADERBOARD_LIMIT = 50;
@@ -4241,35 +4326,7 @@ getPowerupBulletSpeedMultiplier() {
         
         let prevReq = LEVEL_REQUIREMENTS[this.level];
         this.xp = this.level === MAX_LEVEL ? 0 : Math.max(0, this.score - prevReq);   // World Mode: score can be spent, the level stays 
-        if (this.isPlayer && this.ws && !this.room.isSandbox) {
-    const client = this.room.clients.find(c => c.player === this);
-
-    if (client?.dbId) {
-        if (this.level > levelBefore && this.room.mode !== 'WORLD' && !this.boosted) {   // tier milestones (not for spawns boosted by sandbox mode)
-            if (levelBefore < 15 && this.level >= 15) unlockAchievement(client.dbId, 'tier_two', client.ws);
-            if (levelBefore < 30 && this.level >= 30) unlockAchievement(client.dbId, 'tier_three', client.ws);
-            if (levelBefore < MAX_LEVEL && this.level >= MAX_LEVEL) unlockAchievement(client.dbId, 'max_level', client.ws);
-        }
-
-        if (this.score >= 1000000) {
-            unlockAchievement(
-                client.dbId,
-                'unstoppable',
-                client.ws
-            );
-        }
-
-        const aliveTime = Date.now() - this.spawnTime;
-
-        if (aliveTime >= 900000) {
-            unlockAchievement(
-                client.dbId,
-                'survivor',
-                client.ws
-            );
-        }
-    }
-}
+        // (score and survival achievements are checked by achLiveTick, for every mode)
         return amt;
     }
 
@@ -5654,41 +5711,30 @@ function updateRoom(room) {
             // this life's kills and shapes, for the death summary and the statistics
             if (killer) {
                 killer.runKills = (killer.runKills || 0) + 1;
-                if (killer.runKills >= 10 && killerClient?.dbId && !room.isSandbox) unlockAchievement(killerClient.dbId, 'killing_spree', killerClient.ws);
+                if (killerClient?.dbId && !room.isSandbox) achLive(killerClient.dbId, killerClient.ws, 'killing_spree', killer.runKills);
             } else if (SHAPE_TYPES.has(e.type) && e.lastDamagedBy != null && !e.noReward) {
                 const hunter = room.entities.find(p => p.id === e.lastDamagedBy);
                 if (hunter) hunter.runShapes = (hunter.runShapes || 0) + 1;
             }
 
-            // Award kill achievements whenever a tank/bot dies (not just real players). Nothing counts in a sandbox.
+            // Kills: a notice for the killer, a bounty for big targets, and the kill achievements. Nothing counts in a sandbox.
+            if (['tank', 'ai'].includes(e.type) && killer && killer.isPlayer && killerClient) {
+                const victimScore = Math.floor(e.score || 0);
+                // bounty: tanks with 1,000,000+ score are worth 1 coin per 2,000 score (logged-in players, not in Sandbox)
+                const bounty = !room.isSandbox && victimScore >= BOUNTY_MIN ? Math.floor(victimScore / BOUNTY_PER_COIN) : 0;
+                const paid = bounty > 0 && !!killerClient.dbId;
+                if (paid) { killer.runBounty = (killer.runBounty || 0) + bounty; Users.addCoins(killerClient.dbId, bounty); }
+                wsSendObj(killerClient.ws, { type: 'kill', name: e.name || (e.type === 'ai' ? 'a bot' : 'an unnamed tank'), bot: e.type === 'ai', tank: e.tankType || null,
+                    score: victimScore, bounty, paid, kills: killer.runKills || 0 });
+                if (paid) { const usr = Users.get(killerClient.dbId); if (usr) wsSendObj(killerClient.ws, { type: 'profile_update', profile: usr }); }
+            }
             if (['tank', 'ai'].includes(e.type) && !room.isSandbox) {
-                if (killer && killer.isPlayer) {
-                    if (killerClient?.dbId) {
-                        Users.addKill(killerClient.dbId);
-                        const stats = Users.get(killerClient.dbId) || { kills: 0 };
-
-                        unlockAchievement(
-                            killerClient.dbId,
-                            'first_blood',
-                            killerClient.ws
-                        );
-
-                        if (stats.kills >= 100) {
-                            unlockAchievement(
-                                killerClient.dbId,
-                                'tank_destroyer',
-                                killerClient.ws
-                            );
-                        }
-
-                        if (e.score >= 1000000) {
-                            unlockAchievement(
-                                killerClient.dbId,
-                                'millionaire_hunter',
-                                killerClient.ws
-                            );
-                        }
-                    }
+                if (killer && killer.isPlayer && killerClient?.dbId) {
+                    const uid = killerClient.dbId, kws = killerClient.ws;
+                    Users.addKill(uid);
+                    achLive(uid, kws, 'tank_destroyer', (Users.get(uid) || {}).kills || 0);
+                    achLive(uid, kws, 'millionaire_hunter', Math.floor(e.score || 0));
+                    if (e.type === 'tank' && e.isPlayer) achSync(uid, kws, { a: 'first_blood', v: 1, add: true });   // real players only (counted)
                 }
 
                 // Record this death's score on the global per-mode leaderboard.
@@ -5708,7 +5754,7 @@ function updateRoom(room) {
                 wsSendObj(e.ws, ({ type: 'death', score: e.score, level: e.level, timeAlive: timeAlive, tank: e.tankType, killerId: e.lastDamagedBy,
                     killerName: lastHit ? (SHAPE_TYPES.has(lastHit.type) ? 'a ' + lastHit.type : (lastHit.name || 'an unnamed tank')) : null,
                     killerTank: lastHit && !SHAPE_TYPES.has(lastHit.type) ? lastHit.tankType : null, killerIsBot: !!(lastHit && lastHit.type === 'ai'),
-                    kills: e.runKills || 0, shapes: e.runShapes || 0, coins: runCoins, guest: !(client && client.dbId), sandbox: !!room.isSandbox,
+                    kills: e.runKills || 0, shapes: e.runShapes || 0, coins: runCoins + (e.runBounty || 0), bounty: e.runBounty || 0, guest: !(client && client.dbId), sandbox: !!room.isSandbox,
                     best: !!(client && client.dbId && !room.isSandbox && e.score > prevBest), mode: room.mode }));
                 if (client) recordRunStats(client, e, true, runCoins);
                 if (client && client.dbId && !room.isSandbox) {
@@ -10293,6 +10339,7 @@ wss.on('connection', (ws, req) => {
                 acOnAuth(client);
                 if (client.player) client.player.nameColor = shownNameColor(user);
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: user }));
+                achSync(user.id, client.ws);                              // tiers earned by older progress (and their coins)
             }).catch(err => console.error('[Auth]', err.message)).finally(() => { if (client.authP === p) client.authPending = false; });
         }
 
@@ -10958,7 +11005,7 @@ async function serverStart() {
     const t0 = Date.now();
     checkHeapLimit();
     await waitForHub();
-    await DB.op('seedAchievements', ACHIEVEMENTS);
+    await DB.op('seedAchievements', { rows: ACH_ROWS, legacy: ACH_LEGACY });
     await loadGameConfig();
     await loadIcons();
     await acLoadConfig(); await acLoadBans();
