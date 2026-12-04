@@ -110,15 +110,94 @@
         const box = $('acc-region'); if (!box) return;
         const many = typeof REGIONS !== 'undefined' && REGIONS.length > 1;
         box.style.display = many ? '' : 'none';
-        // a small button – globe + short code (EU, NA…); the list keeps the full names and pings
+        // a small button with a signal icon (3 bars, filled and coloured by ping); the list keeps the full names and pings
         const btn = box.querySelector('.mdd-btn'), r = typeof gameRegion !== 'undefined' ? gameRegion : null;
+        const pingOf = x => (x && typeof regionPing !== 'undefined' && regionPing.has(x.id)) ? regionPing.get(x.id) : null;
         if (many && btn && r) {
-            const code = String(r.id || '').toUpperCase().slice(0, 4), ping = typeof regionPing !== 'undefined' && regionPing.has(r.id) ? regionPing.get(r.id) + ' ms' : '';
-            btn.innerHTML = icon('globe') + `<span class="rg-code">${esc(code)}</span>`;
-            btn.title = `Region: ${r.name}${ping ? ' · ' + ping : ''}`;
+            const ms = pingOf(r);
+            btn.innerHTML = signalSvg(ms, r.online !== false, 18);
+            btn.title = `Region: ${r.name}${ms != null ? ' · ' + ms + ' ms' : ''}`;
             btn.setAttribute('aria-label', `Region: ${r.name}`);
         }
+        if (many) box.querySelectorAll('.mdd-list .mdd-opt').forEach((o, i) => {
+            const reg = REGIONS[i], img = o.querySelector('img.gi, svg.rg-sig'); if (!reg || !img) return;
+            img.outerHTML = signalSvg(pingOf(reg), reg.online !== false, 16);
+        });
     };
+    function signalSvg(ms, online, size) {
+        const n = !online ? 0 : ms == null ? 0 : ms < 90 ? 3 : ms < 180 ? 2 : 1;
+        const on = n === 3 ? '#3fbf5f' : n === 2 ? '#f5a623' : '#e5484d', off = '#cfd4d8';
+        const bar = (i, x, h) => `<rect x="${x}" y="${20 - h}" width="5" height="${h}" rx="1.5" fill="${i < n ? on : off}" stroke="#2a2a2a" stroke-width="1.5"/>`;
+        return `<svg class="rg-sig" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${bar(0, 2.5, 7)}${bar(1, 9.5, 12)}${bar(2, 16.5, 17)}</svg>`;
+    }
+
+    // ---------- icons on coloured buttons: the main shape turns white, its details take the button's colour ----------
+    // (e.g. the shield on the purple admin button is white with a purple tick)
+    const RECOLOR_SEL = '.ui-btn img.gi, .auth-btn img.gi, .btn img.gi, .shop-tab.on img.gi, .shop-tab.active img.gi, .sbx-copy img.gi, #sandbox-panel button img.gi';
+    const recolorCache = new Map();
+    const hexRgb = h => { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const v = parseInt(h, 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; };
+    const rgbHex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+    const lum = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    function cssRgb(str) { const m = String(str).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map(parseFloat); return (p.length > 3 && p[3] === 0) ? null : p.slice(0, 3); }
+    function buttonColor(img) {
+        for (let el = img.parentElement; el && el !== document.body; el = el.parentElement) {
+            const c = cssRgb(getComputedStyle(el).backgroundColor); if (c) return c;
+        }
+        return null;
+    }
+    function recolorSvg(src, bg) {
+        const key = src + '|' + bg; if (recolorCache.has(key)) return recolorCache.get(key);
+        let out = null;
+        try {
+            const b64 = src.indexOf(';base64,') > 0, raw = src.slice(src.indexOf(',') + 1);
+            let svg = b64 ? decodeURIComponent(escape(atob(raw))) : decodeURIComponent(raw);
+            const named = { white: '#ffffff', black: '#000000' };
+            svg = svg.replace(/(fill|stroke)=(["'])(white|black)\2/gi, (m, a, q, n) => `${a}=${q}${named[n.toLowerCase()]}${q}`);
+            const fills = [...svg.matchAll(/fill=["'](#[0-9a-f]{3,6})["']/gi)].map(m => m[1].toLowerCase());
+            const primary = fills.find(f => { const c = hexRgb(f); return lum(c) > 0.22 && lum(c) < 0.97; }) || fills[0];
+            const Pc = primary ? hexRgb(primary) : null;
+            const bgHex = rgbHex(bg);
+            svg = svg.replace(/(fill|stroke)=(["'])(#[0-9a-f]{3,6})\2/gi, (m, a, q, hex) => {
+                const c = hexRgb(hex), L = lum(c);
+                // the outline and the main colour turn white; every other colour or shade (details) takes the button's colour
+                let white = L < 0.22 || hex.toLowerCase() === primary;
+                if (!white && Pc) white = Math.hypot(c[0] - Pc[0], c[1] - Pc[1], c[2] - Pc[2]) < 20;
+                return `${a}=${q}${white ? '#ffffff' : bgHex}${q}`;
+            });
+            out = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+        } catch (e) { out = null; }
+        recolorCache.set(key, out); return out;
+    }
+    function recolorIcon(img) {
+        const src = img.dataset.origSrc || img.getAttribute('src') || '';
+        if (!src) return;
+        const bg = buttonColor(img);
+        if (!bg || lum(bg) > 0.9) { // white / grey buttons keep the normal icon
+            if (img.dataset.origSrc && img.getAttribute('src') !== img.dataset.origSrc) img.src = img.dataset.origSrc;
+            img.classList.remove('gi-white'); return;
+        }
+        const key = String(bg); if (img.dataset.recolored === key && img.dataset.origSrc) return;
+        if (!src.startsWith('data:image/svg+xml')) { img.classList.add('gi-white'); img.dataset.recolored = key; return; }
+        const out = recolorSvg(src, bg);
+        if (!out) { img.classList.add('gi-white'); img.dataset.recolored = key; return; }
+        img.dataset.origSrc = src; img.dataset.recolored = key; img.classList.remove('gi-white');
+        if (img.getAttribute('src') !== out) img.src = out;
+    }
+    function recolorAll(root) {
+        (root || document).querySelectorAll(RECOLOR_SEL).forEach(recolorIcon);
+        // an icon that left a coloured button (e.g. a shop tab turned off) goes back to normal
+        document.querySelectorAll('img.gi[data-orig-src]').forEach(img => { if (!img.matches(RECOLOR_SEL)) { img.src = img.dataset.origSrc; delete img.dataset.origSrc; delete img.dataset.recolored; } });
+        document.querySelectorAll('img.gi.gi-white').forEach(img => { if (!img.matches(RECOLOR_SEL)) { img.classList.remove('gi-white'); delete img.dataset.recolored; } });
+    }
+    let recolorQueued = false;
+    const queueRecolor = () => { if (recolorQueued) return; recolorQueued = true; setTimeout(() => { recolorQueued = false; recolorAll(); }, 120); };
+    new MutationObserver(muts => {
+        // ignore our own src swaps
+        if (muts.every(m => (m.type === 'attributes' && m.attributeName === 'src') || (m.target.closest && m.target.closest('#scoreboard, #leaderboard-list, .toast-wrap')))) return;
+        queueRecolor();
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'src'] });
+    UI.recolorIcons = recolorAll;
+    setTimeout(recolorAll, 0);
 
     // ---------- settings: one window with tabs (menu and in game) ----------
     window.toggleSettings = function () { igSettings(); };
