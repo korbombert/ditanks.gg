@@ -225,6 +225,16 @@
         #touch-ui .t-hint { position: fixed; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 60; font: bold 12px 'Ubuntu', sans-serif; color: rgba(255,255,255,.55); text-shadow: 0 1px 2px #000; pointer-events: none; }
         #touch-ui .t-hint.left { left: calc(18px + env(safe-area-inset-left)); } #touch-ui .t-hint.right { right: calc(18px + env(safe-area-inset-right)); }
         html.t-used #touch-ui .t-hint { display: none; }
+        /* fixed joysticks (Settings → Joysticks): always shown in the bottom corners; the right-edge buttons move above them */
+        html.t-fixed #touch-ui .t-hint { display: none; }
+        html.t-fixed #touch-ui .t-stick { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.3); }
+        html.t-fixed #upgrades-panel { flex-direction: row !important; flex-wrap: wrap; max-width: calc(85px * 2 + 8px); }   /* two columns: clear of the left stick */
+        html.t-fixed #t-btns { bottom: calc(clamp(44px, 15vmin, 70px) * 2 + 40px + env(safe-area-inset-bottom)); }
+        /* the crosshair: where you aim on a touch screen (your "cursor") */
+        #t-cross { position: fixed; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; z-index: 110; pointer-events: none; display: none; will-change: transform; }
+        #t-cross svg { width: 100%; height: 100%; overflow: visible; }
+        #t-cross .c-ring, #t-cross .c-line { stroke: #fff; }
+        #t-cross.fire .c-ring, #t-cross.fire .c-line { stroke: #ff5a5a; }
         #t-btns { position: fixed; z-index: 130; right: calc(12px + env(safe-area-inset-right)); bottom: calc(26% + env(safe-area-inset-bottom)); display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; pointer-events: none; }
         #t-top { position: fixed; z-index: 130; left: calc(100px + env(safe-area-inset-left)); top: calc(8px + env(safe-area-inset-top)); display: flex; gap: 6px; pointer-events: none; }
         .t-btn { pointer-events: auto; display: flex; align-items: center; gap: 6px; min-width: 48px; height: 46px; padding: 0 12px 0 8px; border-radius: 23px; border: 2px solid rgba(255,255,255,.35);
@@ -1058,6 +1068,14 @@
         <path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><polyline points="20.5 3.5 20.5 8.5 15.5 8.5"/>
     </svg>
 </div>
+<div id="ig-full-btn" class="ig-auto" title="Full screen" role="button" aria-label="Full screen">
+    <svg class="fs-in" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="3 9 3 3 9 3"/><polyline points="15 3 21 3 21 9"/><polyline points="21 15 21 21 15 21"/><polyline points="9 21 3 21 3 15"/>
+    </svg>
+    <svg class="fs-out" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+        <polyline points="9 3 9 9 3 9"/><polyline points="21 9 15 9 15 3"/><polyline points="15 21 15 15 21 15"/><polyline points="3 15 9 15 9 21"/>
+    </svg>
+</div>
 <div id="ig-settings" onclick="if (event.target === this) igSettings(false)">
     <div class="igs-box" role="dialog" aria-label="Settings"><button class="igs-x" type="button" onclick="igSettings(false)" aria-label="Close settings">✕</button><div id="igs-slot"></div></div>
 </div>
@@ -1127,6 +1145,9 @@
         <div class="gfx-desc">Auto turns the thumb sticks on for phones and tablets without a mouse.</div>
         <div id="joy-opts">
             <h3 style="margin:14px 0 6px; color:#333;">Joysticks</h3>
+            <div class="joy-row">Position</div>
+            <div id="joy-pos" class="gfx-pick" role="radiogroup" aria-label="Joystick position"><button type="button" data-p="float">Floating</button><button type="button" data-p="fixed">Fixed</button></div>
+            <div class="gfx-desc">Floating: a stick appears wherever your thumb lands. Fixed: one stick in each bottom corner, always in the same place.</div>
             <label class="joy-row">Aim sensitivity <input type="range" id="joy-sens" min="0.5" max="2.5" step="0.1" value="1"><output id="joy-sens-v">1.0×</output></label>
             <div class="gfx-desc">Higher: a shorter thumb movement aims further (drones fly further out, shots lead further).</div>
             <label class="gfx-row"><input type="checkbox" id="joy-fire" checked> Show the Auto-fire button next to Settings</label>
