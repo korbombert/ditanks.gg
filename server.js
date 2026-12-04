@@ -233,6 +233,8 @@ const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const os = require('os');
 const { Client, GatewayIntentBits, EmbedBuilder } = require('discord.js');
+const compression = require('compression');
+const { createAssets, folderFiles } = require('./assets');
 // ===================== SERVER CONFIG =====================
 const ServerState = { "gateway": true, "game": true };
 const { game: isGame, gateway: isGateway } = ServerState;
@@ -243,10 +245,14 @@ const { game: isGame, gateway: isGateway } = ServerState;
 const DEPLOY_TARGET_DEFAULT = 'auto';
 const DEPLOY_TARGET = (() => {
     const v = String(process.env.DEPLOY_TARGET || DEPLOY_TARGET_DEFAULT).toLowerCase().trim();
-    if (v === 'local' || v === 'railway') return v;
+    if (v === 'local' || v === 'railway' || v === 'vps') return v;
     return (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_PROJECT_ID) ? 'railway' : 'local';
 })();
 const IS_RAILWAY = DEPLOY_TARGET === 'railway';
+// 'vps': your own Linux server (Vultr, Akamai/Linode, Hetzner…) behind Caddy, which handles HTTPS – see deploy/README.md.
+// Like Railway it trusts the proxy's X-Forwarded-For for players' IPs (Caddy replaces any the player sends) and runs
+// the Discord bot; addresses come from BASE_URL (hub) and PUBLIC_URL (every server).
+const IS_VPS = DEPLOY_TARGET === 'vps';
 const DEPLOY = {
     target: DEPLOY_TARGET,
     // Port: 8000 everywhere, exactly like the original server (the Railway domain is set up to route to port 8000).
@@ -258,6 +264,7 @@ const DEPLOY = {
     // game's domain. Local: LOCAL_BASE_URL, else http://localhost:<port>.
     get baseUrl() {
         if (IS_RAILWAY) return (process.env.BASE_URL || 'https://ditanks.up.railway.app').replace(/\/+$/, '');
+        if (IS_VPS) return (process.env.BASE_URL || process.env.PUBLIC_URL || `http://localhost:${this.port}`).replace(/\/+$/, '');
         return (process.env.LOCAL_BASE_URL || `http://localhost:${this.port}`).replace(/\/+$/, '');
     },
     // Discord login on Railway keeps the exact redirect the original code used (the one registered with Discord).
@@ -267,13 +274,13 @@ const DEPLOY = {
     },
     // Railway sits behind its proxy, so the player's IP is the first X-Forwarded-For entry. Locally that header could be
     // made up by anyone (ban dodging), so the socket address is used.
-    trustProxy: IS_RAILWAY,
+    trustProxy: IS_RAILWAY || IS_VPS,
     // Where game.db lives: next to server.js (as before), or DB_DIR – e.g. a Railway volume's mount path.
     dbDir: process.env.DB_DIR || __dirname,
     // The Discord bot (slash commands, leaderboard post, 12-hour backups) runs on Railway only by default, so a local
     // copy using the same token doesn't answer every command twice. LOCAL_DISCORD_BOT=true turns it on locally.
     // Staff roles are read over Discord's REST API with the bot token either way, so they work locally too.
-    discordBot: IS_RAILWAY ? process.env.DISCORD_BOT !== 'false' : process.env.LOCAL_DISCORD_BOT === 'true'
+    discordBot: (IS_RAILWAY || IS_VPS) ? process.env.DISCORD_BOT !== 'false' : process.env.LOCAL_DISCORD_BOT === 'true'
 };
 // ===================== REGIONS =====================
 // The same code runs as every region. One instance is the HUB: it keeps the only database – every account, coins,
@@ -818,13 +825,70 @@ async function loadLobbyConfig(roomId) {
 }
 // ===================== EXPRESS SETUP =====================
 
+// ===================== ADS =====================
+// Ads pay for the servers. They are OFF until ADSENSE_CLIENT is set (on the hub – it serves the website). Settings:
+//   ADSENSE_CLIENT        your AdSense publisher ID, e.g. ca-pub-1234567890123456 (turns ads on)
+//   ADSENSE_SLOT_MENU     ad unit ID of a display unit shown under the main menu (optional)
+//   ADSENSE_SLOT_DEATH    ad unit ID of a display unit shown on the "You were killed!" screen (optional)
+//   ADS_INTERSTITIAL      on = a full-screen ad between rounds (after "Continue" on the death screen). Needs AdSense
+//                         "H5 Games Ads" approval; without it nothing is shown. Default off.
+//   ADS_INTERSTITIAL_GAP  seconds between two full-screen ads for one player (default 180)
+//   ADS_FIRST_AFTER       seconds of play before a player's first full-screen ad (default 120)
+//   ADS_TEST              on = test ads (no real money; use while setting up)
+//   ADS_TXT               extra lines for /ads.txt from other ad networks, separated by "|" (optional)
+// Ads are never shown while a tank is alive: only on the menu, the death screen and between rounds. In the AdSense
+// dashboard keep "Auto ads" OFF for this site (they would put ads over the game) and turn on Privacy & messaging's
+// GDPR message, which asks UK / EU visitors for consent. The privacy policy changes to match automatically.
+const ADS = (() => {
+    const client = String(process.env.ADSENSE_CLIENT || '').trim();
+    const ok = /^ca-pub-\d{10,20}$/.test(client);
+    if (client && !ok) console.warn(`[Ads] ADSENSE_CLIENT "${client}" doesn't look like ca-pub-<digits> – ads stay off.`);
+    const slot = v => (/^\d{6,20}$/.test(String(v || '').trim()) ? String(v).trim() : '');
+    const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : d; };
+    return {
+        on: ok, client: ok ? client : '',
+        menu: slot(process.env.ADSENSE_SLOT_MENU), death: slot(process.env.ADSENSE_SLOT_DEATH),
+        inter: ok && String(process.env.ADS_INTERSTITIAL || '').toLowerCase() === 'on',
+        gap: num(process.env.ADS_INTERSTITIAL_GAP, 180, 30, 3600), first: num(process.env.ADS_FIRST_AFTER, 120, 0, 3600),
+        test: String(process.env.ADS_TEST || '').toLowerCase() === 'on',
+        txt: String(process.env.ADS_TXT || '').split('|').map(l => l.trim()).filter(l => l && !/[<>]/.test(l))
+    };
+})();
+if (ADS.on) console.log(`[Ads] on – ${ADS.client}${ADS.test ? ' (TEST ads)' : ''}; menu banner ${ADS.menu ? 'yes' : 'no'}, death banner ${ADS.death ? 'yes' : 'no'}, between rounds ${ADS.inter ? 'every ' + ADS.gap + ' s' : 'off'}`);
+// The AdSense tag and the H5 Games Ad Placement API set-up, put in index.html's <head> (Google needs it there to
+// review the site). public/ads.js does the rest.
+function adsHeadHtml() {
+    if (!ADS.on) return '';
+    const cfg = { on: true, client: ADS.client, menu: ADS.menu, death: ADS.death, inter: ADS.inter, gap: ADS.gap, first: ADS.first, test: ADS.test };
+    return `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADS.client}" crossorigin="anonymous"`
+        + (ADS.inter ? ` data-ad-frequency-hint="${ADS.gap}s"` : '') + (ADS.test ? ' data-adbreak-test="on"' : '') + '></script>\n'
+        + `<script>window.adsbygoogle=window.adsbygoogle||[];window.adBreak=window.adConfig=function(o){window.adsbygoogle.push(o)};window.ADS_CFG=${JSON.stringify(cfg)};</script>`;
+}
+
 const app = express();
+// ads.txt tells ad buyers who may sell ads on this site (AdSense warns and earns less without it)
+app.get('/ads.txt', (req, res) => {
+    const lines = [...(ADS.on ? [`google.com, ${ADS.client.replace(/^ca-/, '')}, DIRECT, f08c47fec0942fa0`] : []), ...ADS.txt];
+    if (!lines.length) return res.status(404).type('text/plain').send('No ads.txt\n');
+    res.set('Cache-Control', 'public, max-age=3600').type('text/plain').send(lines.join('\n') + '\n');
+});
 if (DEPLOY.trustProxy) app.set('trust proxy', true);          // Railway sits behind a proxy: req.ip / req.protocol come from X-Forwarded-*
 // A region server only runs arenas and its world: the website, logins and the admin panel live on the hub.
 if (!REGION.isHub) {
     app.get(['/', '/index.html'], (req, res) => res.redirect(`${REGION.hubUrl}/?region=${REGION.id}`));
     app.use((req, res, next) => req.method === 'GET' && /^\/(app|admin|admin\.html|auth|login)(\/|$|\?)/.test(req.path) ? res.redirect(REGION.hubUrl + req.originalUrl) : next());
 }
+// Website files: minified and pre-compressed once at startup (assets.js), then anything else that is worth it –
+// API answers, the region servers' database calls to the hub – is compressed on the fly (Brotli or gzip).
+const ASSETS = createAssets([
+    ...folderFiles(path.join(__dirname, 'public')),
+    { route: '/__admin.html', file: path.join(__dirname, 'admin.html'), type: 'text/html; charset=utf-8', internal: true },
+    { route: '/__tankbuilder.html', file: path.join(__dirname, 'tankbuilder.html'), type: 'text/html; charset=utf-8', internal: true }
+], { minify: String(process.env.MINIFY || 'on').toLowerCase() !== 'off', htmlInject: adsHeadHtml() });
+// a prepared file if it is ready, else the file from disk
+function sendPage(req, res, route, file, status = 200) { if (!ASSETS.send(req, res, route, status)) res.status(status).sendFile(file); }
+app.use(ASSETS.middleware);
+app.use(compression({ threshold: 1024, level: 6, brotli: { params: { [require('zlib').constants.BROTLI_PARAM_QUALITY]: 5 } } }));
 app.use(express.static(path.join(__dirname, 'public')));
 const jsonBody = express.json(), jsonBig = express.json({ limit: '16mb' });
 app.use((req, res, next) => (req.path === '/api/hub/db' ? jsonBig : jsonBody)(req, res, next));
@@ -1037,7 +1101,7 @@ function tokenFrom(req) {
 }
 const requirePerm = (perm, json = true) => ah(async (req, res, next) => {
     const token = tokenFrom(req);
-    const deny = (code, msg) => json ? res.status(code).json({ error: msg }) : res.status(code).sendFile(path.join(__dirname, 'public', code + '.html'));
+    const deny = (code, msg) => json ? res.status(code).json({ error: msg }) : sendPage(req, res, `/${code}.html`, path.join(__dirname, 'public', code + '.html'), code);
     // passed on by the hub's admin panel (it already checked the login); the hub key proves where it came from
     if (!REGION.isHub && hubKeyOk(req) && req.get('x-staff-role')) {
         const role = req.get('x-staff-role');
@@ -2391,6 +2455,8 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
 //   LEGAL_OPERATOR  who runs the game, e.g. "Jane Doe" or "Ditanks Ltd"          (default: "the Ditanks team")
 //   LEGAL_CONTACT   an e-mail address or a link people can reach you at        (default: the staff on the Discord server)
 //   LEGAL_LAW       the law the terms follow                                   (default: "England and Wales")
+//   LEGAL_HOST      who hosts the servers, e.g. "Vultr (The Constant Company, LLC, USA)" (default: Railway on Railway)
+// When ads are on (ADSENSE_CLIENT), the privacy policy describes Google's ads, cookies and consent by itself.
 // =====================================================================================================================
 const LEGAL_UPDATED = '4 December 2026';
 function legalEsc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -2400,7 +2466,10 @@ function legalInfo() {
     const contact = !raw ? 'the Ditanks staff (Owner or Developer) on the game\'s Discord server'
         : /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw) ? `<a href="mailto:${legalEsc(raw)}">${legalEsc(raw)}</a>`
         : /^https?:\/\//.test(raw) ? `<a href="${legalEsc(raw)}" rel="noopener">${legalEsc(raw)}</a>` : legalEsc(raw);
-    return { op: legalEsc(op), contact, law: legalEsc(process.env.LEGAL_LAW || 'England and Wales'), ipqs: !!process.env.IPQS_KEY };
+    const host = (process.env.LEGAL_HOST || '').trim();
+    return { op: legalEsc(op), contact, law: legalEsc(process.env.LEGAL_LAW || 'England and Wales'), ipqs: !!process.env.IPQS_KEY, ads: ADS.on,
+        host: host ? legalEsc(host) : IS_RAILWAY ? 'Railway (Railway Corporation, USA)' : 'our hosting provider',
+        hostShort: host ? legalEsc(host.replace(/\s*\(.*$/, '')) : IS_RAILWAY ? 'Railway' : 'our hosting provider' };
 }
 function legalShell(title, other, body) {
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2443,7 +2512,7 @@ function privacyPage() {
     return legalShell('Privacy Policy', ['/terms-of-service', 'Terms of Service'], `
 <h1>Privacy Policy</h1>
 <p class="upd">Last updated ${LEGAL_UPDATED}</p>
-<div class="box">The short version: you can play as a guest. If you log in, we keep your Discord or Google name and picture, and your game progress. To keep games fair, the anticheat checks the game while you play. It looks at your IP address and the game's own screen (never your desktop, camera or other tabs). We have no ads, no analytics trackers and nothing to buy, and we never sell your data.</div>
+<div class="box">The short version: you can play as a guest. If you log in, we keep your Discord or Google name and picture, and your game progress. To keep games fair, the anticheat checks the game while you play. It looks at your IP address and the game's own screen (never your desktop, camera or other tabs). ${L.ads ? 'The game shows ads from Google to pay for the servers (never while you are playing a round). In the UK, EU and similar countries Google asks for your consent first, and you can change your choice at any time. We have no analytics trackers and nothing to buy, and we never sell your data.' : 'We have no ads, no analytics trackers and nothing to buy, and we never sell your data.'}</div>
 <ol class="toc">
 <li><a href="#who">Who we are</a></li><li><a href="#what">What we collect</a></li><li><a href="#anticheat">The anticheat</a></li><li><a href="#why">Why we use it (legal bases)</a></li>
 <li><a href="#share">Who else gets it</a></li><li><a href="#where">Where it is stored</a></li><li><a href="#keep">How long we keep it</a></li><li><a href="#storage">Cookies and browser storage</a></li>
@@ -2493,14 +2562,16 @@ Now and then Aegis also asks for a <b>picture of the game's own canvas</b>. This
 <tr><td>The anticheat, bans, keeping the servers safe and stopping abuse</td><td>Our legitimate interest, and every other player's, in fair and safe games</td></tr>
 <tr><td>Staff logs and keeping evidence for appeals</td><td>Legitimate interest (accountability, handling disputes)</td></tr>
 <tr><td>Keeping data when the law requires it</td><td>Legal obligation</td></tr>
+${L.ads ? '<tr><td>Showing ads (personalised ads and ad cookies only if you agree)</td><td>Your consent, where the law asks for it (UK, EU, EEA, Switzerland). Elsewhere, our legitimate interest in paying for the game</td></tr>' : ''}
 </table>
-<p>We do not use your data for advertising or profiling for marketing.</p>
+${L.ads ? '<p>We do not use your data for profiling or marketing ourselves. Ads are chosen by Google, as described in <a href="#ads">section 5</a>.</p>' : '<p>We do not use your data for advertising or profiling for marketing.</p>'}
 
 <h2 id="share">5. Who else gets your data</h2>
 <ul>
 <li><b>Discord / Google</b>, only if you choose to log in with them. Their own privacy policies apply to that login.</li>
 <li><b>${L.ipqs ? 'IPQualityScore' : 'ip-api.com'}</b> receives your IP address for the connection-type check in section 3.</li>
-<li><b>Railway</b> (Railway Corporation, USA) hosts our servers and database. It processes data for us.</li>
+<li><b>${L.host}</b> hosts our servers and database. It processes data for us.</li>
+${L.ads ? `<li id="ads"><b>Google</b> (Google Ireland Ltd / Google LLC) shows the ads, through Google AdSense. Google and its partners use cookies and similar technology to show ads, limit how often you see the same one, count them and stop fraud, and, if you agree, to show ads based on your earlier visits to this and other websites. Your browser sends Google your IP address and browser details. Read <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">how Google uses information from sites that use its services</a>. You can turn off personalised ads in <a href="https://adssettings.google.com" rel="noopener">Google's Ad Settings</a> or at <a href="https://www.aboutads.info/choices" rel="noopener">aboutads.info</a>, and change your consent with the "Privacy &amp; cookie settings" link under the game's menu.</li>` : ''}
 <li><b>Google Fonts</b> sends the game's fonts, and <b>Discord's and Google's image servers</b> send profile pictures. Your browser contacts them directly, so they see your IP address and browser details.</li>
 <li><b>Other players</b> see your tank name, profile picture (if logged in), scores and the messages you send them.</li>
 <li><b>Our staff</b> can see accounts, anticheat cases and evidence in the admin panel when they need to.</li>
@@ -2509,7 +2580,7 @@ Now and then Aegis also asks for a <b>picture of the game's own canvas</b>. This
 <p>We do not sell or rent personal data.</p>
 
 <h2 id="where">6. Where your data is stored</h2>
-<p>Our main database is on our <b>Europe</b> server. It keeps accounts, leaderboards, staff data and anticheat records for every region. If you play on our <b>North America</b> server, your gameplay runs there, but account data is sent to and stored in Europe. Railway is a US company, and North America servers are in the USA. Where data leaves the UK or EU, Railway's data processing terms protect it with the standard contractual clauses (and the UK addendum).</p>
+<p>Our main database is on our <b>Europe</b> server. It keeps accounts, leaderboards, staff data and anticheat records for every region. If you play on one of our other regions (for example <b>North America</b> or <b>Asia</b>), your gameplay runs on a server there, but account data is sent to and stored in Europe. Where data leaves the UK or EU, ${L.hostShort}'s data processing terms protect it with the standard contractual clauses (and the UK addendum)${L.ads ? ', and Google relies on the same safeguards for ads' : ''}.</p>
 
 <h2 id="keep">7. How long we keep it</h2>
 <table><tr><th>Data</th><th>Kept for</th></tr>
@@ -2521,7 +2592,7 @@ Now and then Aegis also asks for a <b>picture of the game's own canvas</b>. This
 <tr><td>Anticheat cases with evidence, account backups</td><td>12 months, or longer while the ban they belong to lasts</td></tr>
 <tr><td>Bans</td><td>As long as the ban lasts. IP addresses in bans are stored only as a one-way hash</td></tr>
 <tr><td>IP connection-type results</td><td>7 days</td></tr>
-<tr><td>Server and staff logs</td><td>Staff action list: the last 300 actions, in memory. Server logs: as long as Railway keeps them</td></tr>
+<tr><td>Server and staff logs</td><td>Staff action list: the last 300 actions, in memory. Server logs: as long as ${L.hostShort} keeps them${IS_RAILWAY ? '' : ' (a few weeks on our own servers)'}</td></tr>
 </table>
 
 <h2 id="storage">8. Cookies and browser storage</h2>
@@ -2532,7 +2603,8 @@ Now and then Aegis also asks for a <b>picture of the game's own canvas</b>. This
 <tr><td><code>diepColors</code>, <code>gfxQuality</code>, <code>showFps</code>, <code>touchCtl</code>, <code>touchOpts</code></td><td>Your appearance, graphics and touch control settings</td></tr>
 <tr><td><code>acDid</code>, <code>acIntro</code></td><td>The anticheat's random device ID, and whether you have seen its introduction</td></tr>
 </table>
-<p>Because these are strictly necessary, we do not ask for cookie consent. You can delete them in your browser at any time. You will be logged out and your settings will reset.</p>
+<p>Because these are strictly necessary, we do not ask for cookie consent for them. You can delete them in your browser at any time. You will be logged out and your settings will reset.</p>
+${L.ads ? '<p><b>Ad cookies.</b> Google sets its own cookies and similar storage (for example <code>__gads</code>, <code>__gpi</code> and <code>IDE</code>) to show and measure ads. In the UK, EU, EEA and Switzerland Google asks for your consent before using them for personalised ads; you can change your choice with the "Privacy &amp; cookie settings" link under the game\'s menu. See <a href="https://policies.google.com/technologies/cookies" rel="noopener">how Google uses cookies</a>.</p>' : ''}
 
 <h2 id="rights">9. Your rights</h2>
 <p>You can ask us to:</p>
@@ -2653,11 +2725,11 @@ app.get(['/privacy-policy', '/privacy'], (req, res) => { if (req.path !== '/priv
 app.get(['/terms-of-service', '/terms', '/tos'], (req, res) => { if (req.path !== '/terms-of-service') return res.redirect(301, '/terms-of-service'); res.set('Cache-Control', 'public, max-age=600').type('html').send(termsPage()); });
 
 app.get('/app', requirePerm('view', false), (req, res) => {
-    res.sendFile(path.join(__dirname, 'admin.html'));
+    sendPage(req, res, '/__admin.html', path.join(__dirname, 'admin.html'));
 });
 
 app.get('/app/build/tank', requirePerm('view', false), (req, res) => {
-    res.sendFile(path.join(__dirname, 'tankbuilder.html'));
+    sendPage(req, res, '/__tankbuilder.html', path.join(__dirname, 'tankbuilder.html'));
 });
 
 app.get('/api/servers', (req, res) => { cors(res); res.json(serverListData()); });
@@ -3229,13 +3301,31 @@ app.post('/api/admin/downtime', requirePerm('settings'), ah(async (req, res) => 
 }));
 
 app.use((req, res, next) => {
-    res.status(404).sendFile(path.join(__dirname, 'public', '404.html'));
+    sendPage(req, res, '/404.html', path.join(__dirname, 'public', '404.html'), 404);
 });
 
 // ===================== HTTP & WEBSOCKET SERVER =====================
 
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, maxPayload: 512 * 1024 });     // the largest real message (an anticheat snapshot PNG) is kept under ~360 KB by the client
+// Compression (permessage-deflate). Outbound traffic is most of the hosting bill, and the 30 Hz snapshots are very
+// repetitive, so each connection keeps its compression dictionary between messages (server context takeover): a
+// snapshot is then mostly "same as last time" and shrinks to ~10–15 % of its size. Costs ~300 KB of memory per player
+// and some CPU on libuv's thread pool (not the game loop). WS_DEFLATE=off turns it off; WS_DEFLATE_LEVEL (1–9, default 6)
+// trades CPU for size (1 ≈ 20 % more traffic for about half the compression CPU). Browsers support it natively.
+const WS_DEFLATE_LEVEL = Math.max(1, Math.min(9, Number(process.env.WS_DEFLATE_LEVEL) || 6));
+const wss = new WebSocket.Server({
+    server,
+    maxPayload: 512 * 1024,                // the largest real message (an anticheat snapshot PNG) is kept under ~360 KB by the client
+    perMessageDeflate: String(process.env.WS_DEFLATE || 'on').toLowerCase() === 'off' ? false : {
+        zlibDeflateOptions: { level: WS_DEFLATE_LEVEL, memLevel: 8 },
+        zlibInflateOptions: { chunkSize: 16 * 1024 },
+        serverNoContextTakeover: false,    // keep the dictionary between snapshots – this is where most of the saving comes from
+        clientNoContextTakeover: true,     // players' messages are tiny inputs: don't keep an inflate dictionary per player
+        serverMaxWindowBits: 15,
+        threshold: 128,                    // pings, inputs and other small messages go out uncompressed
+        concurrencyLimit: Math.max(4, os.cpus().length * 2)
+    }
+});
 
 // ===================== GAME CLASSES =====================
 
@@ -9793,7 +9883,10 @@ wss.on('connection', (ws, req) => {
         return;
     }
 
-    let client = { ws: ws, player: null, room: null, spectatingId: null, ipHash: ipHash, country: 'xx', cid: ++clientSeq, connectedAt: Date.now() };
+    // Clients that connect with ?p=2 understand the compact snapshot format (see slimState); older pages still open
+    // during a deploy get the original format, so they keep working until they reload.
+    const wsProto = (() => { try { return Number(new URL(req.url || '/', 'http://x').searchParams.get('p')) || 1; } catch (e) { return 1; } })();
+    let client = { ws: ws, player: null, room: null, spectatingId: null, ipHash: ipHash, country: 'xx', cid: ++clientSeq, connectedAt: Date.now(), slim: wsProto >= 2 };
     allClients.add(client);
     if (!acOnConnect(client)) { allClients.delete(client); client.closed = true; return; }   // banned by an officer
     if (GameConfig.motd) wsSendObj(ws, { type: 'broadcast', msgType: 'motd', message: GameConfig.motd });
@@ -10081,6 +10174,49 @@ function bcDrone(d, tick) {
     }
     return (d._d = o);
 }
+// ---- compact snapshot format (clients that connect with ?p=2; restored by normalizeState in client.js) ----
+// Default values are left out (inView true, powerupType null, no powerups, opacity 1, no bullet effects), health is
+// whole numbers, angles are sent as hundredths of a radian and radii as tenths (integers are 1–3 bytes, floats 5–9),
+// and tanks outside the view only carry what the scoreboard needs. Together with compression this roughly halves the
+// traffic again. The bc* objects above are rebuilt every tick, so a WeakMap caches one slim copy per object per tick
+// however many players see it. The copy hangs off a Symbol key: faster than a WeakMap, and the encoder's for..in skips it.
+const SLIM = Symbol('slim');
+const SLIM_HIDDEN_KEEP = new Set(['id', 'type', 'team', 'tankType', 'name', 'score', 'nameColor', 'inView']);
+function slimEntity(e) {
+    let o = e[SLIM]; if (o) return o;
+    o = {};
+    const hiddenTank = e.inView === false && 'tankType' in e;
+    for (const k in e) {
+        const v = e[k];
+        if (v === undefined || (hiddenTank && !SLIM_HIDDEN_KEEP.has(k))) continue;
+        switch (k) {
+            case 'inView': if (v === true) continue; o.inView = false; break;
+            case 'powerupType': if (v != null) o.powerupType = v; break;
+            case 'powerups': if (v && typeof v === 'object' && Object.keys(v).length) o.powerups = v; break;
+            case 'opacity': if (v !== 1) o.opacity = v; break;
+            case 'hp': o.hp = typeof v === 'number' ? Math.ceil(v) : v; break;            // ceil: a living thing never shows 0
+            case 'maxHp': o.maxHp = typeof v === 'number' ? Math.round(v) : v; break;
+            case 'angle': o.angle = typeof v === 'number' ? Math.round(v * 100) : v; break;
+            case 'radius': o.radius = typeof v === 'number' ? Math.round(v * 10) : v; break;
+            case 'x': case 'y': if (v !== null) o[k] = v; break;
+            default: o[k] = v;
+        }
+    }
+    e[SLIM] = o; return o;
+}
+function slimBullet(b) {
+    let o = b[SLIM]; if (o) return o;
+    o = { id: b.id, x: b.x, y: b.y, r: typeof b.r === 'number' ? Math.round(b.r * 10) : b.r, team: b.team };
+    if (b.powerupEffects && b.powerupEffects.length) o.powerupEffects = b.powerupEffects;
+    b[SLIM] = o; return o;
+}
+function slimDrone(d) {
+    let o = d[SLIM]; if (o) return o;
+    o = { ...d };
+    if (typeof o.angle === 'number') o.angle = Math.round(o.angle * 100);
+    if (typeof o.radius === 'number') o.radius = Math.round(o.radius * 10);
+    d[SLIM] = o; return o;
+}
 
 setInterval(() => {
     tickCount++;
@@ -10145,7 +10281,8 @@ setInterval(() => {
                     if (!d.markedForDeletion && Math.abs(d.y - focalY) < VDY) payloadDrones.push(bcDrone(d, tickCount));
                 }
 
-                wsSendObj(c.ws, ({ type: 'state', entities: payloadEntities, bullets: payloadBullets, drones: payloadDrones }));
+                if (c.slim) wsSendObj(c.ws, ({ type: 'state', f: 2, entities: payloadEntities.map(slimEntity), bullets: payloadBullets.map(slimBullet), drones: payloadDrones.map(slimDrone) }));
+                else wsSendObj(c.ws, ({ type: 'state', entities: payloadEntities, bullets: payloadBullets, drones: payloadDrones }));
                 
                 if(c.player && !c.player.markedForDeletion) {
                     const ps = { type: 'playerStats', xp: c.player.xp, level: c.player.level, statPoints: c.player.statPoints, stats: c.player.stats, tankType: c.player.tankType, score: c.player.score, powerups: getActivePowerups(c.player, now),
