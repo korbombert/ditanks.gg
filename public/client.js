@@ -1576,6 +1576,27 @@ let serverData = {};
 // shared; each region has its own arenas and World Mode, so picking a region connects the game to that server.
 let REGIONS = [], gameRegion = null;
 const regionPing = new Map();                     // region id -> round-trip ms
+// The server sends snapshots in a compact form (slimEntity / slimBullet / slimDrone in server.js): default values left
+// out, angles in hundredths of a radian, radii in tenths. This puts every field back exactly as the rest of the client
+// expects it, so nothing else has to know. (Fields must be restored, not left missing: tanks are copied onto their
+// interpolated copy with Object.assign, which would otherwise keep an old value.)
+function normalizeState(s) {
+    const ents = s.entities || [], bl = s.bullets || [], dr = s.drones || [];
+    for (let i = 0; i < ents.length; i++) {
+        const e = ents[i];
+        if (e.inView === undefined) e.inView = true;
+        if (e.powerupType === undefined) e.powerupType = null;
+        if (e.powerups === undefined) e.powerups = {};
+        if (typeof e.angle === 'number') e.angle /= 100;
+        if (typeof e.radius === 'number') e.radius /= 10;
+        if ('tankType' in e) {
+            if (e.opacity === undefined) e.opacity = 1;
+            if (!e.inView) { e.x = null; e.y = null; }
+        }
+    }
+    for (let i = 0; i < bl.length; i++) { const b = bl[i]; if (typeof b.r === 'number') b.r /= 10; if (b.powerupEffects === undefined) b.powerupEffects = []; }
+    for (let i = 0; i < dr.length; i++) { const d = dr[i]; if (typeof d.angle === 'number') d.angle /= 100; if (typeof d.radius === 'number') d.radius /= 10; }
+}
 function regionWsUrl() {
     const r = gameRegion, proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     if (!r || !r.url || r.url === location.origin || r.hub) return proto + location.host;
@@ -1987,7 +2008,9 @@ wsSendObj(({
 
 
 
-function continueToMenu() {
+// Between rounds: public/ads.js may show a full-screen ad first (only when ads are set up; otherwise straight on)
+function continueToMenu() { if (window.Ads && Ads.between) Ads.between(continueToMenuNow); else continueToMenuNow(); }
+function continueToMenuNow() {
 
     isSpectating = false;
 
@@ -6028,7 +6051,9 @@ function drawWorldMinimap() {
 }
 
 function connectWS(regionStr, modeStr) {
-    ws = new WebSocket(regionWsUrl());           // the selected region's server (this site itself for the hub)
+    // the selected region's server (this site itself for the hub); p=2 asks for the compact snapshot format (normalizeState)
+    const wsUrl = regionWsUrl();
+    ws = new WebSocket(wsUrl + (wsUrl.includes('?') ? '&' : (/^wss?:\/\/[^/]+$/.test(wsUrl) ? '/?' : '?')) + 'p=2');
 
     ws.binaryType = 'arraybuffer'
 
@@ -6235,9 +6260,10 @@ function connectWS(regionStr, modeStr) {
 
         }
 
-        else if(data.type === 'state') { 
+        else if(data.type === 'state') {
 
-            gameState = data; 
+            if (data.f === 2) normalizeState(data);       // compact format (an older server sends the full one)
+            gameState = data;
 
             if (!window.drawing) { window.drawing = true; requestAnimationFrame(draw); }
 
@@ -6263,6 +6289,7 @@ function connectWS(regionStr, modeStr) {
             if (spectateBar) spectateBar.style.display = 'none';
 
             document.getElementById('death-screen').style.display = 'flex';
+            if (window.Ads) Ads.death();                     // banner on the death screen (if ads are set up)
 
             document.getElementById('ds-level').innerText = data.level + " " + data.tank;
 
@@ -8637,6 +8664,7 @@ const AEGIS = (() => {
     // the game's own functions, as loaded – replacing one of them (a common way to inject a zoom hack or ESP) is reported
     const GAME = { draw, updateVisualFov, worldToScreenX, worldToScreenY, screenToWorldX, screenToWorldY, getAimAngle, connectWS, wsSendObj, resizeGame };
     const startToString = Function.prototype.toString;
+    const AD_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(googlesyndication\.com|googleadservices\.com|googletagservices\.com|doubleclick\.net|google\.com|gstatic\.com|adtrafficquality\.google)\//i;
     let untrusted = 0, lastTrustedTouch = 0;
     const onTouch = e => { if (e.isTrusted) lastTrustedTouch = performance.now(); };
     // the mobile buttons send their own synthetic key events right after a real tap – those don't count
@@ -8663,7 +8691,8 @@ const AEGIS = (() => {
         const natives = Object.entries(NATIVES).filter(([, get]) => { try { return !isNative(get()); } catch (e) { return false; } }).map(([k]) => k);
         if (Function.prototype.toString !== startToString && !natives.includes('Function.toString')) natives.push('Function.toString');
         const globals = Object.entries(GAME).filter(([k, f]) => window[k] !== f).map(([k]) => k);
-        const ext = [...document.scripts].map(s => s.src).filter(src => src && !src.startsWith(location.origin)).slice(0, 6);
+        // the site's own ad scripts (Google AdSense, set up in public/ads.js) are not something a player added
+        const ext = [...document.scripts].map(s => s.src).filter(src => src && !src.startsWith(location.origin) && !AD_HOSTS.test(src)).slice(0, 6);
         const ov = overlays().map(({ el, ...o }) => o);
         const r = { fov, fovT: fovTarget, base: baseFov, cw: canvas.width, ch: canvas.height, iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio,
             tank: myStats && myStats.tankType, world: !!isWorldMode, natives, globals, ext, overlays: ov, untrusted, hidden: document.hidden, ver: 1 };
