@@ -98,8 +98,7 @@
     window.updateAccountUI = function () { try { _updateAccountUI && _updateAccountUI(); } catch (e) { console.error(e); } UI.account(); };
     function updateAchCount() {
         const el = $('ach-count'); if (!el) return;
-        const total = typeof achievementsData !== 'undefined' ? achievementsData.length : 0;
-        const got = typeof unlockedAchievements !== 'undefined' ? unlockedAchievements.length : 0;
+        const { got, total } = achCounts();
         el.textContent = total ? `${got}/${total}` : '';
     }
 
@@ -282,33 +281,81 @@
     document.addEventListener('mouseover', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && c.dataset.id !== previewColor) { previewColor = c.dataset.id; setPreview(previewColor); } });
     document.addEventListener('mouseout', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && !c.contains(e.relatedTarget)) { previewColor = null; setPreview(null); } });
 
-    // ---------- achievements ----------
-    window.openAchievements = function () {
-        const list = $('achievement-list'); if (!list) return;
-        const all = typeof achievementsData !== 'undefined' ? achievementsData : [], got = typeof unlockedAchievements !== 'undefined' ? unlockedAchievements : [];
-        const byId = new Map(got.map(a => [a.id || a.achievement_id, a]));
+    // ---------- achievements: four tiers each (bronze, silver, gold, diamond) ----------
+    const TIER_KEYS = ['bronze', 'silver', 'gold', 'diamond'], TIER_NAMES = ['Bronze', 'Silver', 'Gold', 'Diamond'];
+    const achDefs = () => (typeof achievementsData !== 'undefined' && Array.isArray(achievementsData) ? achievementsData : []).filter(a => a && Array.isArray(a.tiers));
+    const achRows = () => (typeof unlockedAchievements !== 'undefined' && Array.isArray(unlockedAchievements) ? unlockedAchievements : []);
+    const rowId = r => r && (r.id || r.achievement_id);
+    // highest tier reached (0–3), -1 for none; and when it was reached
+    function achTier(a) {
+        const have = new Map(achRows().map(r => [rowId(r), r]));
+        let t = -1, at = 0; a.tiers.forEach((T, i) => { const r = have.get(T.id); if (r) { t = i; at = Math.max(at, r.unlocked_at || 0); } });
+        return { t, at };
+    }
+    const achVal = (a, v) => a.unit === 'time' ? dur(v / 1000) : fmt(v);
+    const badgeHtml = (a, t, cls) => {
         const B = typeof ACHIEVEMENT_BADGES !== 'undefined' ? ACHIEVEMENT_BADGES : {};
-        const sorted = [...all].sort((a, b) => (byId.has(b.id) ? 1 : 0) - (byId.has(a.id) ? 1 : 0));
-        list.innerHTML = sorted.map(a => {
-            const u = byId.get(a.id), when = u && u.unlocked_at ? new Date(u.unlocked_at).toLocaleDateString() : '';
-            return `<div class="achievement-card${u ? ' unlocked' : ''}"><div class="achievement-badge">${B[a.badge] || B.star || ''}${u ? '' : `<span class="ach-lock">${icon('lock')}</span>`}</div>
-                <div class="achievement-info"><div class="achievement-name">${esc(a.name)}</div><div class="achievement-desc">${esc(a.description)}</div>${when ? `<div class="achievement-date">Unlocked ${esc(when)}</div>` : ''}</div></div>`;
-        }).join('') || '<div class="empty-note">No achievements yet.</div>';
-        const n = all.filter(a => byId.has(a.id)).length;
-        $('ach-bar-fill').style.width = (all.length ? n / all.length * 100 : 0) + '%';
-        $('ach-progress-text').textContent = `${n} / ${all.length} unlocked`;
-        openModal('achievements-modal');
+        return `<div class="achievement-badge ${t < 0 ? 'tb-none' : 'tb-' + TIER_KEYS[t]}${cls ? ' ' + cls : ''}">${B[a.badge] || B.star || ''}</div>`;
+    };
+    function achCard(a) {
+        const { t, at } = achTier(a), done = t >= a.tiers.length - 1, next = a.tiers[Math.min(t + 1, a.tiers.length - 1)];
+        const prog = window.achievementProgress || {}, v = prog[a.id];
+        const pct = v == null ? null : done ? 100 : Math.max(0, Math.min(100, v / next.goal * 100));
+        const pips = a.tiers.map((T, i) => `<i class="pip ${i <= t ? 'on t-' + T.key : ''}" title="${esc(T.name)}: ${esc(T.description)} (+${fmt(T.reward)} coins)"></i>`).join('');
+        return `<div class="achievement-card ${t < 0 ? 'locked' : 'unlocked tier-' + TIER_KEYS[t]}">
+            ${badgeHtml(a, t)}
+            <div class="achievement-info">
+                <div class="achievement-name">${esc(a.name)}${t >= 0 ? ` <span class="ach-tier t-${TIER_KEYS[t]}">${TIER_NAMES[t]}</span>` : ''}</div>
+                <div class="achievement-desc">${done ? esc(a.tiers[t].description) + ' · all tiers done' : esc(next.description)}</div>
+                ${pct == null ? '' : `<div class="ach-prog"><i class="${done ? 't-' + TIER_KEYS[t] : 't-' + next.key}" style="width:${pct.toFixed(1)}%"></i></div>`}
+                <div class="ach-meta"><span class="ach-pips">${pips}</span>${done ? `<span>${at ? 'Completed ' + esc(new Date(at).toLocaleDateString()) : 'Completed'}</span>`
+                    : `<span>${v != null ? `${achVal(a, Math.min(v, next.goal))} / ${achVal(a, next.goal)} · ` : ''}${icon('coin')} +${fmt(next.reward)}</span>`}</div>
+            </div></div>`;
+    }
+    function achCounts() {
+        const defs = achDefs(), ids = new Set(defs.flatMap(a => a.tiers.map(T => T.id)));
+        return { got: achRows().filter(r => ids.has(rowId(r))).length, total: ids.size };
+    }
+    function renderAchievements() {
+        const list = $('achievement-list'); if (!list) return;
+        const defs = achDefs();
+        // furthest along first: highest tier, then closest to the next one
+        const prog = window.achievementProgress || {};
+        const score = a => { const { t } = achTier(a), n = a.tiers[Math.min(t + 1, 3)], v = prog[a.id] || 0; return t * 10 + Math.min(v / n.goal, 0.99) * 9; };
+        list.innerHTML = [...defs].sort((a, b) => score(b) - score(a)).map(achCard).join('') || '<div class="empty-note">No achievements yet.</div>';
+        const { got, total } = achCounts();
+        $('ach-bar-fill').style.width = (total ? got / total * 100 : 0) + '%';
+        $('ach-progress-text').textContent = `${got} / ${total} tiers`;
+    }
+    UI.renderAchievements = renderAchievements;
+    window.openAchievements = async function () {
+        renderAchievements(); openModal('achievements-modal');
+        try { if (typeof loadAchievements === 'function') { await loadAchievements(); if (isOpen('achievements-modal')) renderAchievements(); updateAchCount(); } } catch (e) { }
     };
     window.closeAchievements = () => closeModal('achievements-modal');
-    window.showAchievementPopup = function (a) {
+    window.showAchievementPopup = function (a, progress) {
         if (!a) return;
-        try { if (typeof unlockedAchievements !== 'undefined' && !unlockedAchievements.some(x => (x.id || x.achievement_id) === a.id)) unlockedAchievements.push({ ...a, unlocked_at: Date.now() }); } catch (e) { }
+        try {
+            if (typeof unlockedAchievements !== 'undefined' && !unlockedAchievements.some(x => rowId(x) === a.id)) unlockedAchievements.push({ id: a.id, unlocked_at: Date.now() });
+            if (progress) window.achievementProgress = Object.assign(window.achievementProgress || {}, progress);
+        } catch (e) { }
         updateAchCount();
+        if (isOpen('achievements-modal')) renderAchievements();
         const feed = $('achievement-feed'); if (!feed) return;
-        const B = typeof ACHIEVEMENT_BADGES !== 'undefined' ? ACHIEVEMENT_BADGES : {};
-        const el = document.createElement('div'); el.className = 'achievement-popup';
-        el.innerHTML = `<div class="achievement-badge">${B[a.badge] || ''}</div><div><div class="ap-label">Achievement unlocked</div><div class="ap-name">${esc(a.name)}</div><div class="ap-desc">${esc(a.description)}</div></div>`;
-        feed.appendChild(el); setTimeout(() => el.remove(), 5000);
+        const t = Math.max(0, Math.min(3, a.tier | 0)), def = achDefs().find(d => d.id === a.base) || { badge: a.badge };
+        const el = document.createElement('div'); el.className = 'achievement-popup ap-' + TIER_KEYS[t];
+        el.innerHTML = `${badgeHtml(def, t)}<div><div class="ap-label">${esc(a.tierName || TIER_NAMES[t])} achievement</div><div class="ap-name">${esc(a.name)}</div><div class="ap-desc">${esc(a.description || '')}</div>${a.reward ? `<div class="ap-reward">${icon('coin')} +${fmt(a.reward)} coins</div>` : ''}</div>`;
+        feed.appendChild(el); setTimeout(() => el.remove(), 5500);
+    };
+
+    // ---------- kill notices (top of the screen, like the auto-fire notice) ----------
+    UI.onKill = function (d) {
+        if (!d) return;
+        const name = `<b>${esc(d.name || 'a tank')}</b>`;
+        if (d.bounty > 0) {           // tanks with 1,000,000+ score: a gold notice with the bounty
+            const coins = `<span class="kt-bounty">${icon('coin')}${fmt(d.bounty)}</span>`;
+            UI.toast(`<span class="kt-text">You've destroyed ${name} at ${fmt(d.score)}! ${coins}${d.paid ? '' : ' <small class="kt-login">(log in to collect)</small>'}</span>`, 'gold', 3200);
+        } else UI.toast(`<span class="kt-text">You've killed ${name}</span>`, 'good', 1800);
     };
 
     // ---------- leaderboard ----------
@@ -388,18 +435,23 @@
                 <div><div>${nm}${s.subscriber ? ' <span class="sub-badge">★ Subscriber</span>' : ''}</div>
                 <div class="pf-sub">${s.since ? 'Playing since ' + esc(new Date(s.since).toLocaleDateString(undefined, { dateStyle: 'medium' })) : 'No games recorded yet'} · ${icon('coin')} ${fmt(s.coins)} coins</div></div></div>
             <div class="set-sub">Overall</div>
-            <div class="pf-grid">
+            <div class="pf-grid" id="pf-overall">
                 ${stat('Best score', fmt(s.bestScore), true)}${stat('Games played', fmt(s.games))}${stat('Tanks destroyed', fmt(s.kills))}${stat('Deaths', fmt(s.deaths))}
+                <div class="pf-more">
                 ${stat('K / D', kd.toFixed(2))}${stat('Shapes destroyed', fmt(s.shapes))}${stat('Time played', dur(s.playMs / 1000))}${stat('Longest life', dur(s.longestMs / 1000))}
                 ${stat('Most kills in a life', fmt(s.bestKills))}${stat('Highest level', s.bestLevel || '—')}${stat('Total score', fmt(s.totalScore))}${stat('Coins earned', fmt(s.coinsEarned))}
                 ${stat('Best tank', esc(s.bestTank || '—'))}${stat('Achievements', `${s.achievements} / ${s.achievementsTotal}`)}
+                </div>
             </div>
+            <button type="button" class="pf-expand" id="pf-expand" aria-expanded="false"><span>Show all statistics</span><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             <div class="set-sub">Most played tanks</div>
             ${tanks.length ? `<div class="pf-list">${tanks.map(([t, v]) => `<div class="pf-row">${typeof getCachedTankIcon === 'function' ? `<img src="${getCachedTankIcon(t, teamCol)}" alt="">` : '<span></span>'}<span>${esc(t)}</span><small>${fmt(v.g)} games</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">Play a few games to see your favourite tanks here.</div>'}
             <div class="set-sub">Modes</div>
             ${Object.keys(s.modes || {}).length ? `<div class="pf-list">${Object.entries(s.modes).sort((a, b) => b[1].g - a[1].g).map(([m, v]) => `<div class="pf-row"><span style="width:30px;display:flex;justify-content:center">${icon(MODE_ICONS[m] || 'mode_ffa')}</span><span>${esc(MODE_LABELS[m] || m)}</span><small>${fmt(v.g)} games · ${fmt(v.k || 0)} kills</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">No games recorded yet.</div>'}
             <div class="pf-empty" style="font-size:12px">Statistics count games played while logged in (not Sandbox or World Mode), from this update on.</div>`;
         setAvatar($('pf-av'), $('pf-img'), $('pf-fb'), s.pfp, s.username);
+        const ex = $('pf-expand');
+        if (ex) ex.onclick = () => { const g = $('pf-overall'), open = !g.classList.contains('open'); g.classList.toggle('open', open); ex.classList.toggle('open', open); ex.setAttribute('aria-expanded', open); ex.querySelector('span').textContent = open ? 'Show less' : 'Show all statistics'; };
     };
 
     // ---------- how to play ----------
@@ -407,10 +459,12 @@
 
     // ---------- random names ----------
     const NA = ['Swift', 'Silent', 'Iron', 'Lucky', 'Rapid', 'Brave', 'Shadow', 'Crimson', 'Neon', 'Frost', 'Turbo', 'Atomic', 'Cosmic', 'Sly', 'Mighty', 'Quantum', 'Solar', 'Rusty', 'Wild', 'Zen'];
-    const NB = ['Tank', 'Falcon', 'Square', 'Hex', 'Wolf', 'Comet', 'Bolt', 'Viper', 'Titan', 'Panda', 'Ranger', 'Nova', 'Raptor', 'Kraken', 'Badger', 'Pixel', 'Orbit', 'Spark', 'Golem', 'Fox'];
+    // "<adjective> <tank>", e.g. "Swift Overlord" (names are at most 15 characters)
+    const tankNames = () => { try { if (typeof TANK_LEVEL !== 'undefined') return Object.keys(TANK_LEVEL); } catch (e) { } return ['Basic', 'Twin', 'Sniper', 'Overlord', 'Booster', 'Fighter', 'Ranger', 'Predator']; };
     UI.randomName = function () {
-        const pick = a => a[Math.floor(Math.random() * a.length)];
-        let n; do { n = pick(NA) + pick(NB); } while (n.length > 15);
+        const pick = a => a[Math.floor(Math.random() * a.length)], NB = tankNames();
+        let n, tries = 0; do { n = pick(NA) + ' ' + pick(NB); } while (n.length > 15 && ++tries < 200);
+        if (n.length > 15) n = pick(NA) + ' Tank';
         const el = $('nameInput'); if (el) { el.value = n; el.dispatchEvent(new Event('input')); el.focus(); }
     };
 
