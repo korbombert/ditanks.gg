@@ -8351,15 +8351,17 @@ resizeGame();
 var TOUCH = {
     on: false, pref: 'auto', inGame: false, portraitOk: false, statsOpen: false, statsAuto: false, lastPts: 0, used: false,
     move: { id: null, x0: 0, y0: 0 }, aim: { id: null, x0: 0, y0: 0, t0: 0, moved: false }, el: {},
-    opt: { sens: 1, fire: true, spin: true }                              // Settings → Joysticks
+    opt: { sens: 1, fire: true, spin: true, fixed: false }               // Settings → Joysticks
 };
 try { TOUCH.pref = localStorage.getItem('touchCtl') || 'auto'; } catch (e) { }
-try { const o = JSON.parse(localStorage.getItem('touchOpts') || '{}'); if (Number.isFinite(+o.sens)) TOUCH.opt.sens = Math.max(0.5, Math.min(2.5, +o.sens)); if (o.fire === false) TOUCH.opt.fire = false; if (o.spin === false) TOUCH.opt.spin = false; } catch (e) { }
+try { const o = JSON.parse(localStorage.getItem('touchOpts') || '{}'); if (Number.isFinite(+o.sens)) TOUCH.opt.sens = Math.max(0.5, Math.min(2.5, +o.sens)); if (o.fire === false) TOUCH.opt.fire = false; if (o.spin === false) TOUCH.opt.spin = false; if (o.fixed === true) TOUCH.opt.fixed = true; } catch (e) { }
 function touchOptsSave() { try { localStorage.setItem('touchOpts', JSON.stringify(TOUCH.opt)); } catch (e) { } }
 function touchOptsUi() {
     const s = document.getElementById('joy-sens'), v = document.getElementById('joy-sens-v'), f = document.getElementById('joy-fire'), p = document.getElementById('joy-spin');
     if (s) s.value = TOUCH.opt.sens; if (v) v.textContent = TOUCH.opt.sens.toFixed(1) + '×';
     if (f) f.checked = TOUCH.opt.fire; if (p) p.checked = TOUCH.opt.spin;
+    const pos = document.getElementById('joy-pos'); if (pos) for (const b of pos.querySelectorAll('[data-p]')) b.classList.toggle('on', (b.dataset.p === 'fixed') === TOUCH.opt.fixed);
+    document.documentElement.classList.toggle('t-fixed', !!(TOUCH.on && TOUCH.opt.fixed));
 }
 // the Auto-fire / Auto-spin icons next to the settings button (touch)
 function igAutoToggle(k) { if (k === 'fire') autoFire = !autoFire; else autoSpin = !autoSpin; TOUCH.used = true; touchSync(); }
@@ -8373,6 +8375,7 @@ function touchApply() {
     else { keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; for (const b of document.querySelectorAll('.ig-auto')) b.style.display = 'none'; }
     const pick = document.getElementById('touch-pick');
     if (pick) for (const b of pick.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === TOUCH.pref);
+    touchOptsUi();
     touchSync();
 }
 function touchSetPref(p) { TOUCH.pref = p; try { localStorage.setItem('touchCtl', p); } catch (e) { } touchApply(); }
@@ -8384,6 +8387,7 @@ function touchBuild() {
       <div class="t-stick" id="t-move"><div class="t-knob"></div></div>
       <div class="t-stick aim" id="t-aim"><div class="t-knob"></div></div>
       <div class="t-hint left">Move</div><div class="t-hint right">Aim · shoot</div>
+      <div id="t-cross"><svg viewBox="-15 -15 30 30" fill="none" stroke-linecap="round"><g stroke="rgba(0,0,0,.55)" stroke-width="4.5"><circle r="8"/><path d="M0 -14V-4M0 4V14M-14 0H-4M4 0H14"/></g><circle class="c-ring" r="8" stroke-width="2"/><path class="c-line" stroke-width="2" d="M0 -14V-4M0 4V14M-14 0H-4M4 0H14"/></svg></div>
       <div id="t-btns">
         <button type="button" class="t-btn big" id="t-use" data-k="use"><span class="t-ic">${ico('check')}</span><b>Use</b></button>
         <button type="button" class="t-btn" id="t-ability" data-k="ability"><span class="t-ic">${ico('shield')}</span><b>Repel</b></button>
@@ -8392,13 +8396,13 @@ function touchBuild() {
       </div>
       <div id="t-top">
         <button type="button" class="t-btn small" id="t-stats" data-k="stats"><span class="t-ic">${ico('level')}</span><b>Stats</b><i class="t-badge"></i></button>
-        <button type="button" class="t-btn small" id="t-full" data-k="full"><span class="t-ic">${ico('graphics')}</span><b>Full screen</b></button>
       </div>
       <div id="t-rotate"><div class="t-rot-card"><div class="t-rot-ic">⟳</div><b>Turn your phone sideways</b><p>Ditanks is made for landscape – you'll see much more of the arena.</p><button type="button" data-k="portrait">Keep playing upright</button></div></div>`;
     document.body.appendChild(root);
     const $ = id => root.querySelector('#' + id);
     TOUCH.el = { root, move: $('t-move'), aim: $('t-aim'), btns: $('t-btns'), use: $('t-use'), ability: $('t-ability'), fire: document.getElementById('ig-fire-btn'), spin: document.getElementById('ig-spin-btn'), top: $('t-top'), gig: $('t-gig'), nav: $('t-nav'),
-        stats: $('t-stats'), full: $('t-full'), rotate: $('t-rotate') };
+        stats: $('t-stats'), full: document.getElementById('ig-full-btn'), cross: $('t-cross'), rotate: $('t-rotate') };
+    requestAnimationFrame(touchCrossLoop);
     // buttons: act on pointerdown (no 300 ms click delay); the ability button is held
     root.addEventListener('pointerdown', e => {
         const b = e.target.closest('[data-k]'); if (!b) return;
@@ -8409,7 +8413,6 @@ function touchBuild() {
         else if (k === 'gig') wcGigKey();
         else if (k === 'nav') wcNavCycle();
         else if (k === 'stats') { TOUCH.statsOpen = !TOUCH.statsOpen; TOUCH.statsAuto = false; refreshStatsPanel(); }
-        else if (k === 'full') touchFullscreen();
         else if (k === 'portrait') { TOUCH.portraitOk = true; }
         touchSync();
     });
@@ -8426,16 +8429,36 @@ function touchBuild() {
 const stickR = () => Math.max(44, Math.min(70, Math.min(innerWidth, innerHeight) * 0.15));
 function stickShow(el, x, y) { el.style.display = 'block'; el.style.left = x + 'px'; el.style.top = y + 'px'; el.firstElementChild && (el.querySelector('.t-knob').style.transform = 'translate(-50%,-50%)'); }
 function stickKnob(el, dx, dy, R) { const d = Math.hypot(dx, dy), k = d > R ? R / d : 1; el.querySelector('.t-knob').style.transform = `translate(calc(-50% + ${dx * k}px), calc(-50% + ${dy * k}px))`; }
+// the notch / home-bar insets in pixels (custom properties can't resolve env(), so a probe element measures them)
+let SAFE = null;
+function safeInsets() {
+    if (SAFE) return SAFE;
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;left:0;top:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    document.body.appendChild(d); const cs = getComputedStyle(d);
+    SAFE = { l: parseFloat(cs.paddingLeft) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, t: parseFloat(cs.paddingTop) || 0 };
+    d.remove(); return SAFE;
+}
+addEventListener('resize', () => { SAFE = null; }); addEventListener('orientationchange', () => { SAFE = null; });
+// fixed joysticks: one in each bottom corner (inside the safe area)
+function stickHome(left) {
+    const R = stickR(), ins = safeInsets();
+    return { x: left ? ins.l + R + 30 : innerWidth - ins.r - R - 30, y: innerHeight - ins.b - R - 26 };
+}
 function touchDown(e) {
     if (!TOUCH.on || e.pointerType === 'mouse') return;
     e.preventDefault(); TOUCH.used = true; document.documentElement.classList.add('t-used');
     const left = e.clientX < innerWidth * 0.45, S = left ? TOUCH.move : TOUCH.aim;
     if (S.id != null) return;                                            // that thumb is already busy
-    S.id = e.pointerId; S.x0 = e.clientX; S.y0 = e.clientY; S.t0 = performance.now(); S.moved = false;
+    S.id = e.pointerId; S.t0 = performance.now(); S.moved = false;
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
-    stickShow(left ? TOUCH.el.move : TOUCH.el.aim, e.clientX, e.clientY);
+    if (TOUCH.opt.fixed) {                                               // the stick stays put; the thumb's offset from it counts
+        const h = stickHome(left); S.x0 = h.x; S.y0 = h.y; S.tx = e.clientX; S.ty = e.clientY;
+        stickShow(left ? TOUCH.el.move : TOUCH.el.aim, h.x, h.y);
+        if (Math.hypot(e.clientX - h.x, e.clientY - h.y) > 6) touchMoveEv(e, true);
+    } else { S.x0 = e.clientX; S.y0 = e.clientY; stickShow(left ? TOUCH.el.move : TOUCH.el.aim, e.clientX, e.clientY); }
 }
-function touchMoveEv(e) {
+function touchMoveEv(e, first) {
     if (!TOUCH.on) return;
     const R = stickR();
     if (e.pointerId === TOUCH.move.id) {
@@ -8451,10 +8474,10 @@ function touchMoveEv(e) {
         e.preventDefault();
         const k = TOUCH.opt.sens, dx = e.clientX - TOUCH.aim.x0, dy = e.clientY - TOUCH.aim.y0, d = Math.hypot(dx, dy);
         stickKnob(TOUCH.el.aim, dx * k, dy * k, R);
-        if (d > 8) TOUCH.aim.moved = true;
+        if (TOUCH.opt.fixed ? Math.hypot(e.clientX - TOUCH.aim.tx, e.clientY - TOUCH.aim.ty) > 8 : d > 8) TOUCH.aim.moved = true;
         if (d < 1) return;                                                 // no dead zone: any movement aims and fires
         const push = Math.min(1, d * k / R);
-        mobileAim.active = true; mobileAim.angle = Math.atan2(dy, dx);
+        mobileAim.active = true; mobileAim.angle = Math.atan2(dy, dx); TOUCH.aimed = true;
         // how far away you aim: drones fly to the aim point, so the push decides the distance (up to the screen edge)
         mobileAim.dist = 140 + push * 780 * (TANK_FOV[myStats.tankType] || 1);
         mobileAim.firing = true;
@@ -8463,10 +8486,12 @@ function touchMoveEv(e) {
 }
 function touchUp(e) {
     if (e.pointerId === TOUCH.move.id) {
-        TOUCH.move.id = null; keys.w = keys.a = keys.s = keys.d = false; TOUCH.el.move.style.display = 'none';
+        TOUCH.move.id = null; keys.w = keys.a = keys.s = keys.d = false;
+        if (TOUCH.opt.fixed) TOUCH.el.move.querySelector('.t-knob').style.transform = 'translate(-50%,-50%)'; else TOUCH.el.move.style.display = 'none';
     } else if (e.pointerId === TOUCH.aim.id) {
         const tap = !TOUCH.aim.moved && performance.now() - TOUCH.aim.t0 < 260;
-        TOUCH.aim.id = null; TOUCH.el.aim.style.display = 'none'; TOUCH.el.aim.classList.remove('firing');
+        TOUCH.aim.id = null; TOUCH.el.aim.classList.remove('firing');
+        if (TOUCH.opt.fixed) TOUCH.el.aim.querySelector('.t-knob').style.transform = 'translate(-50%,-50%)'; else TOUCH.el.aim.style.display = 'none';
         if (tap) {                                                       // a quick tap: one shot towards that spot
             const sx = worldToScreenX(myPos().x), sy = worldToScreenY(myPos().y);
             mobileAim.active = true; mobileAim.angle = Math.atan2(e.clientY - sy, e.clientX - sx);
@@ -8474,6 +8499,23 @@ function touchUp(e) {
             clearTimeout(TOUCH.tapT); TOUCH.tapT = setTimeout(() => { if (TOUCH.aim.id == null) { mobileAim.active = false; mobileAim.firing = false; } }, 180);
         } else { mobileAim.active = false; mobileAim.firing = false; }
     }
+}
+// the crosshair: drawn where your shots go, like a mouse cursor (a page element, not part of the game picture)
+function touchCrossLoop() {
+    requestAnimationFrame(touchCrossLoop);
+    const el = TOUCH.el.cross; if (!el) return;
+    const on = TOUCH.on && TOUCH.inGame && TOUCH.aimed && !(typeof PIL !== 'undefined' && PIL.on) && !(isWorldMode && gameState.entities.find(q => q.id === myId && (q.veh || q.fl)));
+    if (!on) { if (el.style.display !== 'none') el.style.display = 'none'; return; }
+    const p = myPos(), sx = worldToScreenX(p.x), sy = worldToScreenY(p.y);
+    const r = Math.max(30, (mobileAim.dist || 300) / (fov || 1)), a = mobileAim.angle;
+    // keep it on screen along the aim line (so it still points the right way)
+    const ux = Math.cos(a), uy = Math.sin(a); let t = r;
+    if (ux > 0) t = Math.min(t, (innerWidth - 18 - sx) / ux); else if (ux < 0) t = Math.min(t, (18 - sx) / ux);
+    if (uy > 0) t = Math.min(t, (innerHeight - 18 - sy) / uy); else if (uy < 0) t = Math.min(t, (18 - sy) / uy);
+    const cx = sx + ux * Math.max(20, t), cy = sy + uy * Math.max(20, t);
+    if (el.style.display !== 'block') el.style.display = 'block';
+    el.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px)`;
+    el.classList.toggle('fire', !!(mobileAim.firing || autoFire));
 }
 function myPos() { const me = gameState.entities.find(q => q.id === myId); return me ? { x: me.renderX ?? me.x, y: me.renderY ?? me.y } : { x: camera.x + canvas.width * fov / 2, y: camera.y + canvas.height * fov / 2 }; }
 function touchFullscreen() {
@@ -8491,7 +8533,7 @@ function touchSync() {
     const inGame = !!(gu && gu.style.display !== 'none' && getComputedStyle(gu).display !== 'none') && !(ds && getComputedStyle(ds).display !== 'none') && !(mo && getComputedStyle(mo).display !== 'none') && myId != null;
     if (inGame !== TOUCH.inGame) {
         TOUCH.inGame = inGame; document.documentElement.classList.toggle('t-ingame', inGame);
-        if (!inGame) { E.fire.style.display = E.spin.style.display = 'none'; keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; TOUCH.move.id = TOUCH.aim.id = null; E.move.style.display = E.aim.style.display = 'none'; mouse.repel = mouse.rightDown = false; if (TOUCH.statsOpen) { TOUCH.statsOpen = false; refreshStatsPanel(); } document.documentElement.classList.remove('t-stats-open'); }
+        if (!inGame) { E.fire.style.display = E.spin.style.display = E.full.style.display = E.cross.style.display = 'none'; keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; TOUCH.move.id = TOUCH.aim.id = null; E.move.style.display = E.aim.style.display = 'none'; mouse.repel = mouse.rightDown = false; if (TOUCH.statsOpen) { TOUCH.statsOpen = false; refreshStatsPanel(); } document.documentElement.classList.remove('t-stats-open'); }
     }
     if (!inGame) return;
     const me = gameState.entities.find(q => q.id === myId), tank = myStats.tankType, world = !!isWorldMode, pil = typeof PIL !== 'undefined' && PIL.on;
@@ -8505,11 +8547,18 @@ function touchSync() {
     const ab = driving && !pil ? 'Brake' : DRONE_TANKS.has(tank) ? 'Repel' : tank === 'Predator' && !world ? 'Scope' : '';
     show(E.ability, !!ab && !pil); if (ab && E.ability.querySelector('b').textContent !== ab) E.ability.querySelector('b').textContent = ab;
     // ✕ ⚙ [auto-fire] [auto-spin] [Stats] [Full screen] – one row, whatever shows lines up
-    const fireOn = TOUCH.opt.fire && !pil && !driving, spinOn = TOUCH.opt.spin && !world && !pil;
+    const fireOn = TOUCH.opt.fire && !pil && !driving, spinOn = TOUCH.opt.spin && !world && !pil, fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
     let x = 98;
-    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin]]) {
-        el.style.display = on ? 'flex' : 'none'; el.classList.toggle('on', !!st); el.setAttribute('aria-pressed', st ? 'true' : 'false');
+    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin], [E.full, canFullscreen(), null]]) {
+        el.style.display = on ? 'flex' : 'none';
+        if (st !== null) { el.classList.toggle('on', !!st); el.setAttribute('aria-pressed', st ? 'true' : 'false'); }
         if (on) { el.style.left = `calc(${x}px + env(safe-area-inset-left))`; x += 46; }
+    }
+    E.full.querySelector('.fs-in').style.display = fs ? 'none' : ''; E.full.querySelector('.fs-out').style.display = fs ? '' : 'none';
+    E.full.title = fs ? 'Exit full screen' : 'Full screen';
+    // fixed sticks: always on screen in the bottom corners
+    if (TOUCH.opt.fixed) for (const [el, left, S] of [[E.move, true, TOUCH.move], [E.aim, false, TOUCH.aim]]) {
+        const h = stickHome(left); el.style.display = 'block'; el.style.left = h.x + 'px'; el.style.top = h.y + 'px'; if (S.id != null) { S.x0 = h.x; S.y0 = h.y; } else el.querySelector('.t-knob').style.transform = 'translate(-50%,-50%)';
     }
     E.top.style.left = `calc(${x + 2}px + env(safe-area-inset-left))`;
     show(E.gig, world && WC.scene === 'ext' && !pil); show(E.nav, world && WC.scene === 'ext' && !pil);
@@ -8522,7 +8571,6 @@ function touchSync() {
     document.documentElement.classList.toggle('t-stats-open', TOUCH.statsOpen && !world);
     if (TOUCH.statsOpen && TOUCH.lastPts > 0 && pts === 0 && TOUCH.statsAuto) { TOUCH.statsOpen = false; refreshStatsPanel(); }
     TOUCH.lastPts = pts;
-    show(E.full, canFullscreen()); E.full.querySelector('b').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
     // portrait: suggest turning the phone
     E.rotate.style.display = innerHeight > innerWidth * 1.1 && !TOUCH.portraitOk ? 'flex' : 'none';
 }
@@ -8717,7 +8765,11 @@ function acIntroOnce() {
     const pick = document.getElementById('touch-pick');
     if (pick) pick.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) touchSetPref(b.dataset.t); });
     touchApply();
-    for (const b of document.querySelectorAll('.ig-auto')) b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); igAutoToggle(b.dataset.auto); });
+    for (const b of document.querySelectorAll('.ig-auto[data-auto]')) b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); igAutoToggle(b.dataset.auto); });
+    const fsb = document.getElementById('ig-full-btn'); if (fsb) fsb.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); touchFullscreen(); setTimeout(touchSync, 300); });
+    const pos = document.getElementById('joy-pos');
+    if (pos) pos.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (!b) return; TOUCH.opt.fixed = b.dataset.p === 'fixed'; touchOptsSave(); touchOptsUi();
+        if (!TOUCH.opt.fixed && TOUCH.el.move) { if (TOUCH.move.id == null) TOUCH.el.move.style.display = 'none'; if (TOUCH.aim.id == null) TOUCH.el.aim.style.display = 'none'; } touchSync(); });
     // Settings → Joysticks
     touchOptsUi();
     const sens = document.getElementById('joy-sens');
