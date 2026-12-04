@@ -1787,7 +1787,7 @@ function aegisVisionLib() {
                     `${fit.matched} objects line up only if the arena is drawn at ${r2(fit.k)}× the normal size: the player sees ${zoom > 1 ? Math.round((zoom - 1) * 100) + '% further than' : 'less than'} a ${job.tank || 'tank'} may. At the normal zoom only ${at1.matched} objects line up.`);
                 marks.push({ t: 'bad', type: 'rect', x: fit.C[0] - W * fit.k / 2, y: fit.C[1] - H * fit.k / 2, w: W * fit.k, h: H * fit.k, label: 'allowed view' });
             } else if (support) add('ok', 'Normal zoom', `${fit.matched} of the ${fit.total} objects in the picture sit exactly where the server has them at the allowed zoom.`);
-            if (!support && fit.total >= 8 && cand.length >= 8) { F.nomatch = 1; add('warn', 'Picture does not match the game', `The server had ${fit.total} objects in this player's view but only ${fit.matched} could be found in the picture. It may be old, edited, or drawn by a different program.`); }
+            if (!support && fit.total >= 10 && fit.matched < fit.total * 0.25 && cand.length >= 8) { F.nomatch = 1; add('warn', 'Picture does not match the game', `The server had ${fit.total} objects in this player's view but only ${fit.matched} could be found in the picture. It may be old, edited, or drawn by a different program.`); }
             for (const [p, b, px, py, rp] of fit.hit) {
                 if (b) { b.used = true; marks.push({ t: 'ok', type: 'circle', x: b.cx, y: b.cy, r: Math.max(3, rp) }); }
                 else marks.push({ t: 'miss', type: 'circle', x: px, y: py, r: Math.max(3, rp) });
@@ -1798,7 +1798,15 @@ function aegisVisionLib() {
             // ---------- everything the server knows explains a part of the picture ----------
             const all = V.ents.map(e => ({ k: e[0], x: fit.C[0] + e[1] * fit.ppw, y: fit.C[1] + e[2] * fit.ppw, r: Math.max(2, e[3] * fit.ppw), enemy: !!e[4], ff: !!e[5] }));
             const self = { x: fit.C[0] + (V.sdx || 0) * fit.ppw, y: fit.C[1] + (V.sdy || 0) * fit.ppw, r: Math.max(3, (V.selfR || 20) * fit.ppw) };
+            // maze walls and the shaded area outside the arena are the game's own
+            const walls = (V.walls || []).map(w => [fit.C[0] + w[0] * fit.ppw - 6, fit.C[1] + w[1] * fit.ppw - 6, w[2] * fit.ppw + 12, w[3] * fit.ppw + 12]);
+            const B = V.bounds ? [fit.C[0] + V.bounds[0] * fit.ppw, fit.C[1] + V.bounds[1] * fit.ppw, fit.C[0] + V.bounds[2] * fit.ppw, fit.C[1] + V.bounds[3] * fit.ppw] : null;
+            const onWall = b => walls.some(w => b.x0 >= w[0] && b.y0 >= w[1] && b.x1 <= w[0] + w[2] && b.y1 <= w[1] + w[3]) ||
+                walls.some(w => b.cx > w[0] && b.cy > w[1] && b.cx < w[0] + w[2] && b.cy < w[1] + w[3] && b.n > 0.4 * b.bw * b.bh);
+            const outside = b => B && (b.cx < B[0] || b.cy < B[1] || b.cx > B[2] || b.cy > B[3]);
+            if (walls.length) details.push(['Maze', `${walls.length} wall${walls.length > 1 ? 's' : ''} in view – the game's own, not counted`]);
             const explained = b => {
+                if (onWall(b) || outside(b)) return true;
                 if (Math.hypot(b.cx - self.x, b.cy - self.y) < self.r * 3.2 + 10) return true;
                 if (b.cy > self.y && b.cy < self.y + self.r * 4 + 30 && Math.abs(b.cx - self.x) < W * 0.25) return true;   // text under your own tank
                 for (const e of all) {
@@ -1833,6 +1841,11 @@ function aegisVisionLib() {
                 for (let y = 0; y < H; y++) if (rt[y] > W * 0.35) gr[y] = 1;
                 for (let x = 0; x < W; x++) if (ct[x] > H * 0.35) gc[x] = 1;
                 for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (gr[y] || gc[x] || (y > 0 && gr[y - 1]) || gr[y + 1] || (x > 0 && gc[x - 1]) || gc[x + 1]) thin[y * W + x] = 0;
+            }
+            // nothing on a maze wall or outside the arena counts as a drawn line (wall seams, the edge shading's grid)
+            if (walls.length || B) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+                if (!thin[y * W + x]) continue;
+                if ((B && (x < B[0] || y < B[1] || x > B[2] || y > B[3])) || walls.some(w => x >= w[0] && y >= w[1] && x <= w[0] + w[2] && y <= w[1] + w[3])) thin[y * W + x] = 0;
             }
             const isThin = (x, y) => { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && thin[y * W + x] === 1; };
             // the server's tanks moved a little since its look: snap each to the tank-sized object nearest to it
@@ -1924,7 +1937,7 @@ function aegisVisionLib() {
 
             // other outlines that enclose something (boxes or rings not caught above)
             for (const b of big) {
-                if (b.bw < minBox || b.bh < minBox || b.n < 30 || b.n / (b.bw * b.bh) > 0.3) continue;
+                if (b.bw < minBox || b.bh < minBox || b.n < 30 || b.n / (b.bw * b.bh) > 0.3 || onWall(b) || outside(b)) continue;
                 if (boxes.some(q => Math.abs(q.x - b.x0) < 8 && Math.abs(q.y - b.y0) < 8)) continue;
                 let edge = 0, ring = 0; const ex = (b.x0 + b.x1) / 2, ey = (b.y0 + b.y1) / 2, ax = b.bw / 2, ay = b.bh / 2;
                 for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) {
@@ -1946,7 +1959,7 @@ function aegisVisionLib() {
 
             // long free lines anywhere else
             for (const b of big) {
-                if (b.used || b.len < 50 || b.wid > 3.5 || b.n / b.len > 4.5) continue;
+                if (b.used || b.len < 50 || b.wid > 3.5 || b.n / b.len > 4.5 || onWall(b) || outside(b)) continue;
                 F.lines++; b.used = true;
                 const hx = Math.cos(b.ang) * b.len / 2, hy = Math.sin(b.ang) * b.len / 2;
                 marks.push({ t: 'bad', type: 'line', x1: b.cx - hx, y1: b.cy - hy, x2: b.cx + hx, y2: b.cy + hy, label: 'line' });
@@ -2026,7 +2039,11 @@ function acSnapView(client) {
     });
     room.grid.eachIn(f.x, f.y, R, 'bullets', b => { if (ents.length < 600) ents.push(['b', Math.round(b.x - f.x), Math.round(b.y - f.y), Math.round(b.r || 8), 0]); });
     room.grid.eachIn(f.x, f.y, R, 'drones', d => { if (ents.length < 700 && !d.markedForDeletion) ents.push(['d', Math.round(d.x - f.x), Math.round(d.y - f.y), Math.round(d.radius || 10), 0]); });
-    return { mul, vd: VIEW_DISTANCE * mul, vdy: VIEW_DISTANCE * mul / 1.8, sdx: Math.round(p.x - f.x), sdy: Math.round(p.y - f.y), selfR: p.radius || 20, scoped: !!f.scoped, ents };
+    // maze walls and the arena's edge are drawn by the game too
+    const walls = room.maze ? (room.maze.rects || []).filter(([x, y, w, h]) => x < f.x + R && x + w > f.x - R && y < f.y + R && y + h > f.y - R).slice(0, 120)
+        .map(([x, y, w, h]) => [Math.round(x - f.x), Math.round(y - f.y), Math.round(w), Math.round(h)]) : [];
+    const S = room.size || 0, bounds = S ? [Math.round(-f.x), Math.round(-f.y), Math.round(S - f.x), Math.round(S - f.y)] : null;
+    return { walls, bounds, mul, vd: VIEW_DISTANCE * mul, vdy: VIEW_DISTANCE * mul / 1.8, sdx: Math.round(p.x - f.x), sdy: Math.round(p.y - f.y), selfR: p.radius || 20, scoped: !!f.scoped, ents };
 }
 // ---- Aegis Vision worker: started on the first snapshot, stopped after 5 idle minutes (it holds ~20 MB) ----
 const AV = { worker: null, seq: 0, wait: new Map(), idleT: null };
