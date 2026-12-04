@@ -221,12 +221,32 @@ button.acc-avatar:hover { border-color: var(--blue); }
 .sb-text .nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
 
 /* ---------- achievements ---------- */
-#achievement-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; max-height: none; overflow: visible; }
+#achievement-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; max-height: none; overflow: visible; }
 .achievement-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: #fff; border: 3px solid var(--line-soft); border-radius: 12px; opacity: 1; min-width: 0; }
-.achievement-card .achievement-badge { width: 48px; height: 48px; filter: grayscale(1) opacity(.45); position: relative; }
-.achievement-card .achievement-badge .ach-lock { position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px; border-radius: 50%; background: #6b737a; border: 2px solid #fff; display: flex; align-items: center; justify-content: center; filter: none; }
-.achievement-card.unlocked { border-color: var(--gold); background: #fffaea; }
-.achievement-card.unlocked .achievement-badge { filter: none; }
+.achievement-card .achievement-badge { width: 52px; height: 52px; position: relative; }
+/* tiers: the card's background and the badge itself take the tier's metal; not earned yet = a silhouette */
+.achievement-badge.tb-none svg { filter: brightness(0) opacity(.2); }
+.achievement-badge.tb-bronze svg { filter: grayscale(1) sepia(1) saturate(2.4) hue-rotate(-14deg) brightness(.92) contrast(1.15) drop-shadow(0 2px 0 rgba(110, 60, 20, .35)); }
+.achievement-badge.tb-silver svg { filter: grayscale(1) brightness(1.12) contrast(1.15) drop-shadow(0 2px 0 rgba(80, 90, 100, .35)); }
+.achievement-badge.tb-gold svg { filter: grayscale(1) sepia(1) saturate(4.5) hue-rotate(4deg) brightness(1.08) contrast(1.05) drop-shadow(0 2px 0 rgba(150, 105, 0, .35)); }
+.achievement-badge.tb-diamond svg { filter: grayscale(1) sepia(1) saturate(3.2) hue-rotate(150deg) brightness(1.15) contrast(1.05) drop-shadow(0 0 4px rgba(80, 220, 255, .8)); }
+.achievement-card.tier-bronze { border-color: #b8743f; background: linear-gradient(135deg, #fbeee2, #f1d6bd); }
+.achievement-card.tier-silver { border-color: #9aa4ad; background: linear-gradient(135deg, #f8fafb, #e1e6ea); }
+.achievement-card.tier-gold { border-color: #e0a800; background: linear-gradient(135deg, #fff9e0, #ffe9a3); }
+.achievement-card.tier-diamond { border-color: #38c3e6; background: linear-gradient(135deg, #effcff, #c9f1fb 55%, #e6f6ff); box-shadow: 0 0 0 2px rgba(56, 195, 230, .18); }
+.achievement-card.locked .achievement-name { color: var(--ink-2); }
+.ach-tier { display: inline-block; vertical-align: 2px; font: 700 10.5px 'Ubuntu', sans-serif; text-transform: uppercase; letter-spacing: .05em; padding: 1px 6px; border-radius: 6px; color: #fff; }
+.ach-tier.t-bronze, .ach-prog i.t-bronze, .pip.t-bronze { background: #b8743f; }
+.ach-tier.t-silver, .ach-prog i.t-silver, .pip.t-silver { background: #8d979f; }
+.ach-tier.t-gold, .ach-prog i.t-gold, .pip.t-gold { background: #e0a800; }
+.ach-tier.t-diamond, .ach-prog i.t-diamond, .pip.t-diamond { background: #26b5da; }
+.ach-prog { height: 7px; border-radius: 5px; background: rgba(0, 0, 0, .1); overflow: hidden; margin: 5px 0 3px; }
+.ach-prog i { display: block; height: 100%; border-radius: 5px; transition: width .4s; }
+.ach-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 700 11.5px 'Ubuntu', sans-serif; color: var(--ink-3); }
+.ach-meta span:last-child { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.ach-meta img.gi { width: 13px; height: 13px; }
+.ach-pips { display: inline-flex; gap: 3px; }
+.pip { width: 9px; height: 9px; border-radius: 50%; background: rgba(0, 0, 0, .14); }
 .achievement-info { min-width: 0; flex: 1; }
 .achievement-name { font-weight: 700; font-size: 15px; color: var(--ink); }
 .achievement-desc { color: var(--ink-2); font-size: 13px; line-height: 1.3; }
@@ -246,6 +266,17 @@ button.acc-avatar:hover { border-color: var(--blue); }
 .achievement-popup .ap-label { color: #b38600; font: 700 12px 'Ubuntu', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
 .achievement-popup .ap-name { font: 700 17px 'Ubuntu', sans-serif; color: var(--ink); margin-top: 1px; }
 .achievement-popup .ap-desc { font-size: 13px; color: var(--ink-2); margin-top: 1px; }
+.achievement-popup .ap-reward { display: flex; align-items: center; gap: 4px; margin-top: 3px; font: 700 13px 'Ubuntu', sans-serif; color: #a07a00; }
+.achievement-popup .ap-reward img.gi { width: 15px; height: 15px; }
+.achievement-popup.ap-bronze { border-color: #b8743f; } .achievement-popup.ap-bronze .ap-label { color: #9a5a2a; }
+.achievement-popup.ap-silver { border-color: #9aa4ad; } .achievement-popup.ap-silver .ap-label { color: #6f7a83; }
+.achievement-popup.ap-gold { border-color: #e0a800; }
+.achievement-popup.ap-diamond { border-color: #38c3e6; } .achievement-popup.ap-diamond .ap-label { color: #1795b8; }
+.ui-toast .kt-text { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ui-toast .kt-bounty { display: inline-flex; align-items: center; gap: 4px; color: #a07a00; }
+.ui-toast .kt-bounty { gap: 2px; }
+.ui-toast .kt-login { color: var(--ink-3); font-weight: 700; }
+.ui-toast .lb-bot { font-size: 10px; }
 #ui-toasts { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 9998; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .ui-toast { display: flex; align-items: center; gap: 8px; background: #fff; color: var(--ink); border: 3px solid var(--line); border-radius: 10px; padding: 7px 14px; font: 700 14px 'Ubuntu', sans-serif; box-shadow: 0 6px 16px rgba(0, 0, 0, .3); animation: toastIn .2s ease; }
 .ui-toast.good { border-color: #2a8f45; } .ui-toast.bad { border-color: var(--red-d); } .ui-toast.gold { border-color: var(--gold-d); }
@@ -313,6 +344,12 @@ button.acc-avatar:hover { border-color: var(--blue); }
 .pf-stat small { display: block; font: 700 11.5px 'Ubuntu', sans-serif; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; }
 .pf-stat b { display: block; font: 700 20px 'Ubuntu', sans-serif; color: var(--ink); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-stat.hl { border-color: var(--gold); background: #fffaea; }
+.pf-more { display: none; }
+.pf-grid.open .pf-more { display: contents; }
+.pf-expand { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; padding: 7px 10px; border: 2px solid var(--line-soft); border-radius: 10px; background: #fff; color: var(--ink-2); font: 700 13px 'Ubuntu', sans-serif; cursor: pointer; }
+.pf-expand:hover { background: #f3f5f7; color: var(--ink); }
+.pf-expand svg { transition: transform .2s; }
+.pf-expand.open svg { transform: rotate(180deg); }
 .pf-list { display: grid; gap: 6px; }
 .pf-row { display: grid; grid-template-columns: 36px 1fr auto auto; gap: 10px; align-items: center; background: #fff; border: 2px solid var(--line-soft); border-radius: 10px; padding: 5px 10px; font-size: 14px; font-weight: 700; }
 .pf-row img { width: 30px; height: 30px; }
