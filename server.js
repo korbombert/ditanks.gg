@@ -551,6 +551,10 @@ function statPointsBetween(from, to) { let n = 0; for (let l = from + 1; l <= to
 function statsSpent(e) { let n = 0; for (const v of e.stats || []) n += v; return n; }
 // Reload interval multiplier for every tank: 0.75 (earlier change) × 1.25 (fire rate −20%) = 0.9375.
 const RELOAD_SCALE = 0.75 * 1.25;
+// Ticks between shots by reload stat (0–7), before RELOAD_SCALE and the powerup: 26 with no points (was 30), 10.5 at
+// 7 points (was 9.2), so the gap between the slowest and fastest reload is smaller.
+const RELOAD_BASE = 26, RELOAD_PER_POINT = (26 - 10.5) / 7;
+const reloadTicks = stat => Math.max(5, RELOAD_BASE - (stat || 0) * RELOAD_PER_POINT);
 // Field of view per tank (arenas): the server sends a wider area and the client zooms out by the same factor.
 const TANK_FOV = { 'Sniper': 1.15, 'Overseer': 1.15, 'Overlord': 1.15, 'Manager': 1.15, 'Hunter': 1.22, 'Predator': 1.26, 'Necromancer': 1.26, 'Assassin': 1.32, 'Ranger': 1.45 };
 // How far a scoping Predator's camera is pushed ahead (world units, before the FOV factor).
@@ -576,7 +580,9 @@ const BOT_BUILD_OF = {
     'Destroyer': 'destroyer', 'Hybrid': 'destroyer', 'Annihilator': 'destroyer',
     'Tri-angle': 'rammer', 'Booster': 'rammer', 'Fighter': 'rammer'
 };
+// Bots change tank on a 0.7–1.5 s rhythm and spend stat points twice as often (0.35–0.75 s), on separate timers.
 const botUpgradeGap = () => 700 + Math.random() * 800;
+const botStatGap = () => botUpgradeGap() / 2;
 function botUpgradeStep(bot) {
     const opts = (UPGRADE_TREE[bot.tankType] || []).filter(t => bot.level >= TANK_LEVEL[t]);
     if (opts.length) {
@@ -586,6 +592,9 @@ function botUpgradeStep(bot) {
         bot.activeDrones = 0;
         return true;
     }
+    return false;
+}
+function botStatStep(bot) {
     if (bot.statPoints > 0 && statsSpent(bot) < MAX_STAT_POINTS) {
         const goal = BOT_BUILDS[BOT_BUILD_OF[bot.tankType] || 'bullet'];
         let best = -1, gap = 0;
@@ -809,7 +818,6 @@ const ACH_TIERS = [
     { key: 'diamond', name: 'Diamond', reward: 3000 }
 ];
 const ACHIEVEMENTS = [
-    { id: 'first_blood', name: 'First Blood', badge: 'blood', goals: [1, 10, 50, 250], desc: 'Destroy {n} players', first: 'Get your first player kill' },
     { id: 'millionaire_hunter', name: 'Bounty Hunter', badge: 'millionaire', goals: [500000, 1000000, 2500000, 5000000], desc: 'Destroy a player with {n}+ score' },
     { id: 'tank_destroyer', name: 'Tank Destroyer', badge: 'destroyer', goals: [25, 100, 500, 2500], desc: 'Destroy {n} tanks' },
     { id: 'killing_spree', name: 'Killing Spree', badge: 'spree', goals: [5, 10, 20, 40], desc: 'Destroy {n} tanks in one run' },
@@ -832,7 +840,7 @@ const achTierDesc = (a, t) => t === 0 && a.first ? a.first : a.desc.replace('{n}
 // one row per tier for the achievements_v2 table (names / descriptions for the admin pages and old clients)
 const ACH_ROWS = ACHIEVEMENTS.flatMap(a => ACH_TIERS.map((T, t) => ({ id: achRowId(a.id, t), name: `${a.name} (${T.name})`, description: achTierDesc(a, t), badge: a.badge })));
 // What older versions unlocked, so players keep at least that tier's worth of progress (one-time migration).
-const ACH_LEGACY = { millionaire_hunter: 1000000, first_blood: 1, tank_destroyer: 100, unstoppable: 1000000, survivor: 900000, killing_spree: 10, shape_hunter: 1000, veteran: 100, big_earner: 100000 };
+const ACH_LEGACY = { millionaire_hunter: 1000000, tank_destroyer: 100, unstoppable: 1000000, survivor: 900000, killing_spree: 10, shape_hunter: 1000, veteran: 100, big_earner: 100000 };
 // diep.io-style tree. Tier 2 opens at level 15, tier 3 at level 30, tier 4 at level 45 (TANK_LEVEL).
 const UPGRADE_TREE = {
     'Basic': ['Twin', 'Sniper', 'Machine Gun', 'Flank Guard'],
@@ -967,6 +975,18 @@ function saveLobbyConfig(roomId, config) {
     DB.w('INSERT OR REPLACE INTO lobby_configs (room_id, config) VALUES (?, ?)', roomId, JSON.stringify(config));
 }
 
+// One time (per region): bot counts that admins saved for a lobby are halved along with the new defaults.
+async function halveSavedBotCounts() {
+    try {
+        if (await DB.get("SELECT value FROM bot_config WHERE key = 'bots_halved_v1'")) return;
+        for (const row of await DB.all('SELECT room_id, config FROM lobby_configs')) {
+            let c; try { c = JSON.parse(row.config); } catch (e) { continue; }
+            if (!c || !Number.isFinite(Number(c.botCount))) continue;
+            c.botCount = Math.round(Number(c.botCount) / 2); saveLobbyConfig(row.room_id, c);
+        }
+        await DB.run("INSERT OR REPLACE INTO bot_config (key, value) VALUES ('bots_halved_v1', ?)", String(Date.now()));
+    } catch (err) { console.error('[Bots] halving saved bot counts:', err.message); }
+}
 async function loadLobbyConfig(roomId) {
     const row = await DB.get('SELECT config FROM lobby_configs WHERE room_id = ?', roomId);
     try { return row ? JSON.parse(row.config) : {}; } catch (e) { return {}; }
@@ -3811,7 +3831,7 @@ class Room {
         this.mode = mode;
         this.config = {
             shapeCount: config.shapeCount ?? 300,
-            botCount: config.botCount ?? 40, // increased default
+            botCount: config.botCount ?? 20,     // halved (was 40)
             shapeRespawn: config.shapeRespawn ?? true,
             ...config
         };
@@ -4894,11 +4914,7 @@ if (tooDeep) {
             this.stillTicks = 0;
         }
 
-        const baseReload =
-    Math.max(
-        5,
-        ((30 * 1.002) - (this.stats[6] * (3 * 0.995)))
-    ) * this.getPowerupReloadMultiplier() * RELOAD_SCALE;
+        const baseReload = reloadTicks(this.stats[6]) * this.getPowerupReloadMultiplier() * RELOAD_SCALE;
 
         if (this.vehicle || this.flight || this.taxiRide || (this.room && this.room.noCombat)) isShooting = false;   // no shooting from a car, a plane or indoors
         if (isShooting && !this.wasShooting) {
@@ -4913,10 +4929,12 @@ if (tooDeep) {
         else if (specs.maxDrones && !specs.isDroneSpawner && !(this.frozenUntil > Date.now()) && !this.vehicle && !this.flight && !this.taxiRide && !(this.room && this.room.noCombat)) shoot(this, true);   // Hybrid drones
         this.wasShooting = isShooting;
         
-        if (this.type === 'ai') {                     // upgrades on a 0.7–1.5 s rhythm from spawn (also while frozen)
+        if (this.type === 'ai') {                     // tank upgrades every 0.7–1.5 s, stat points twice as often (also while frozen)
             const now = Date.now();
             if (!this.nextUpgradeAt) this.nextUpgradeAt = now + botUpgradeGap();
             else if (now >= this.nextUpgradeAt) { botUpgradeStep(this); this.nextUpgradeAt = now + botUpgradeGap(); }
+            if (!this.nextStatAt) this.nextStatAt = now + botStatGap();
+            else if (now >= this.nextStatAt) { botStatStep(this); this.nextStatAt = now + botStatGap(); }
         }
     }
 }
@@ -4959,6 +4977,8 @@ function getActivePowerups(entity, now = Date.now()) {
     return result || NO_POWERUPS;
 }
 const DRONE_SWARM = new Set(['Overlord', 'Overseer', 'Necromancer']);   // drone tanks whose idle drones orbit the owner
+// Drones (Overseer line, Necromancer squares, Hybrid) have 25% less health and damage than before.
+const DRONE_NERF = 0.75;
 class Drone {
     constructor(room, x, y, owner) {
         this.room = room;
@@ -4969,14 +4989,14 @@ class Drone {
         this.markedForDeletion = false;
         
         if (owner.tankType === 'Necromancer') {
-            this.hp = (15 + (owner.stats[4] * 5)) * 2;
-            this.dmg = 12 + (owner.stats[5] * 3); 
+            this.hp = (15 + (owner.stats[4] * 5)) * 2 * DRONE_NERF;
+            this.dmg = (12 + (owner.stats[5] * 3)) * DRONE_NERF;
             this.radius = 12;                     // 20% smaller
             this.isNecroSquare = true;
         } else {
             this.radius = 14.4;                   // drawn as an equilateral triangle (20% smaller than 18)
-            this.hp = (20 + (owner.stats[4] * 5)) * 2.5;
-            this.dmg = 15 + (owner.stats[5] * 5);
+            this.hp = (20 + (owner.stats[4] * 5)) * 2.5 * DRONE_NERF;
+            this.dmg = (15 + (owner.stats[5] * 5)) * DRONE_NERF;
         }
         
         owner.activeDrones++;
@@ -5111,7 +5131,7 @@ class Drone {
 // The arena rooms are created at startup once their saved lobby configs have been read (see serverStart below).
 const rooms = {};
 const DEFAULT_ROOMS = [["FFA-S1", "FFA"], ["2TDM-S1", "2TDM"], ["4TDM-S1", "4TDM"], ["MAZE-S1", "MAZE"]];
-const ROOM_DEFAULTS = { MAZE: { botCount: 30 } };     // the maze has less open floor, so a few fewer bots by default
+const ROOM_DEFAULTS = { MAZE: { botCount: 15 } };     // the maze has less open floor, so a few fewer bots by default (halved, was 30)
 
 // WORLD is a real arena Room: the same Entity, input, firing, collision,
 // projectile, XP and broadcast loops process its players and shape targets.
@@ -5171,7 +5191,7 @@ function shoot(who, droneOnly) {
     }
 
     // the reload powerup used to be left out here, so it never changed how fast you fired
-    let baseReload = Math.max(5, ((30 * 1.002) - (who.stats[6] * (3 * 0.995)))) * who.getPowerupReloadMultiplier() * RELOAD_SCALE;
+    let baseReload = reloadTicks(who.stats[6]) * who.getPowerupReloadMultiplier() * RELOAD_SCALE;
     let baseSpeed =
     ((6 * 0.998) + (who.stats[3] * (0.4 * 0.995))) *
     who.getPowerupBulletSpeedMultiplier();
@@ -5734,7 +5754,6 @@ function updateRoom(room) {
                     Users.addKill(uid);
                     achLive(uid, kws, 'tank_destroyer', (Users.get(uid) || {}).kills || 0);
                     achLive(uid, kws, 'millionaire_hunter', Math.floor(e.score || 0));
-                    if (e.type === 'tank' && e.isPlayer) achSync(uid, kws, { a: 'first_blood', v: 1, add: true });   // real players only (counted)
                 }
 
                 // Record this death's score on the global per-mode leaderboard.
@@ -11010,6 +11029,7 @@ async function serverStart() {
     await loadIcons();
     await acLoadConfig(); await acLoadBans();
     for (const r of await DB.all('SELECT ip_hash FROM banned_ips_v2')) bannedIps.add(r.ip_hash);
+    await halveSavedBotCounts();
     for (const [id, mode] of DEFAULT_ROOMS) rooms[id] = new Room(id, mode, { ...(ROOM_DEFAULTS[mode] || {}), ...((await loadLobbyConfig(id)) || {}) });
 
     // World Mode is built when the first player enters it (and released again when nobody has used it for a while),
