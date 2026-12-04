@@ -990,6 +990,14 @@ const TANK_LEVEL = (() => {
 })();
 
 const ACHIEVEMENT_BADGES = {
+    // badges for the newer achievements (levels, sprees, totals)
+    star: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="#3fa9f5"/><path d="M32 13l5.6 11.4 12.6 1.8-9.1 8.9 2.1 12.5L32 41.7l-11.2 5.9 2.1-12.5-9.1-8.9 12.6-1.8z" fill="#fff"/></svg>`,
+    medal: `<svg viewBox="0 0 64 64"><path d="M20 4h10l6 18h-10zM44 4H34l-6 18h10z" fill="#e2484d"/><circle cx="32" cy="40" r="19" fill="#c0c7cf" stroke="#8a939b" stroke-width="3"/><path d="M32 29l3.4 6.9 7.6 1.1-5.5 5.4 1.3 7.5L32 46.3l-6.8 3.6 1.3-7.5-5.5-5.4 7.6-1.1z" fill="#fff"/></svg>`,
+    crown: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#2b2f33"/><path d="M14 44l-3-22 12 9 9-15 9 15 12-9-3 22z" fill="#ffcf3f" stroke="#c99a14" stroke-width="2" stroke-linejoin="round"/><rect x="14" y="44" width="36" height="6" rx="2" fill="#ffcf3f" stroke="#c99a14" stroke-width="2"/></svg>`,
+    spree: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="#f14e54"/><circle cx="32" cy="32" r="16" fill="none" stroke="#fff" stroke-width="4"/><path d="M32 6v14M32 44v14M6 32h14M44 32h14" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="32" r="4" fill="#fff"/></svg>`,
+    shapes: `<svg viewBox="0 0 64 64"><rect x="6" y="8" width="22" height="22" rx="2" fill="#ffe869" stroke="#bfae4e" stroke-width="3"/><path d="M45 7l13 23H32z" fill="#fc7677" stroke="#bd5859" stroke-width="3" stroke-linejoin="round"/><path d="M32 36l14 10-5 16H23l-5-16z" fill="#768dfc" stroke="#5869bd" stroke-width="3" stroke-linejoin="round"/></svg>`,
+    veteran: `<svg viewBox="0 0 64 64"><path d="M32 4l24 9v17c0 15-10 26-24 30C18 56 8 45 8 30V13z" fill="#3fbf5f" stroke="#2a8f45" stroke-width="3"/><path d="M20 26l12 8 12-8M20 36l12 8 12-8" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    coins: `<svg viewBox="0 0 64 64"><ellipse cx="32" cy="46" rx="22" ry="8" fill="#c99a14"/><rect x="10" y="30" width="44" height="16" fill="#c99a14"/><ellipse cx="32" cy="30" rx="22" ry="8" fill="#ffcf3f"/><ellipse cx="32" cy="22" rx="18" ry="6.5" fill="#e3b22a"/><rect x="14" y="14" width="36" height="8" fill="#e3b22a"/><ellipse cx="32" cy="14" rx="18" ry="6.5" fill="#ffe27a"/><text x="32" y="18.5" text-anchor="middle" font-size="10" font-weight="700" fill="#b38600" font-family="Ubuntu,sans-serif">$</text></svg>`,
 
     millionaire: `
 
@@ -1397,6 +1405,40 @@ function getAimAngle(originX, originY) {
 
 }
 
+// ---- name colours: '#rrggbb' plain, 'gr:rrggbb-rrggbb' two-tone (Exotic), 'fx:<name>' animated (subscribers) ----
+// For the page (scoreboard, shop, profile): a class + inline style. The CSS for the classes is in /ui.css.
+const NAME_FX = new Set(['rainbow', 'gold', 'neon', 'fire', 'galaxy', 'frost']);
+function nameStyleAttr(color) {
+    const c = String(color || '#ffffff');
+    if (c.startsWith('gr:')) { const [a, b] = c.slice(3).split('-'); if (/^[0-9a-f]{6}$/i.test(a) && /^[0-9a-f]{6}$/i.test(b)) return { cls: 'nm-fancy', style: `background-image:linear-gradient(90deg,#${a},#${b})` }; }
+    if (c.startsWith('fx:') && NAME_FX.has(c.slice(3))) return { cls: 'nm-fancy nm-fx-' + c.slice(3), style: '' };
+    return { cls: '', style: `color:${/^#[0-9a-f]{3,8}$/i.test(c) ? c : '#ffffff'}` };
+}
+// For the canvas: fill + outline for a name drawn centred at (x, y) in the current font. Gradients run across the text.
+function nameFillStyle(c2d, color, x, y, text) {
+    const c = String(color || '#ffffff');
+    if (c[0] === '#' || (!c.startsWith('gr:') && !c.startsWith('fx:'))) {
+        const white = !color || c === 'white' || c === '#fff' || c === '#ffffff' || c[0] !== '#';
+        return { fill: white ? '#ffffff' : c, stroke: white ? '#000000' : (darkenColor(c, 50) || '#000000') };
+    }
+    const w = Math.max(12, c2d.measureText(text || '').width), x0 = x - w / 2, x1 = x + w / 2, t = performance.now() / 1000;
+    const lin = (stops) => { const g = c2d.createLinearGradient(x0, y, x1, y); for (const [o, col] of stops) g.addColorStop(Math.max(0, Math.min(1, o)), col); return g; };
+    if (c.startsWith('gr:')) {
+        const [a, b] = c.slice(3).split('-');
+        if (!/^[0-9a-f]{6}$/i.test(a) || !/^[0-9a-f]{6}$/i.test(b)) return { fill: '#ffffff', stroke: '#000000' };
+        return { fill: lin([[0, '#' + a], [1, '#' + b]]), stroke: darkenColor('#' + b, 62) };
+    }
+    const k = (t * 0.55) % 1;                                    // 0..1, loops – the "light" moving across the name
+    switch (c.slice(3)) {
+        case 'rainbow': { const h = (t * 120) % 360; return { fill: lin([0, .25, .5, .75, 1].map(o => [o, `hsl(${(h + o * 300) % 360},100%,62%)`])), stroke: '#1a1a1a' }; }
+        case 'gold': return { fill: lin([[0, '#b8860b'], [k - .18, '#ffd84d'], [k, '#fffbe6'], [k + .18, '#ffd84d'], [1, '#b8860b']]), stroke: '#4d3800' };
+        case 'neon': { const l = 55 + 12 * Math.sin(t * 4); return { fill: `hsl(110,100%,${l}%)`, stroke: '#0b3d05', glow: '#39ff14' }; }
+        case 'fire': { const f = Math.sin(t * 9) * 0.08; return { fill: lin([[0, '#ff2a00'], [.35 + f, '#ff7a00'], [.55 + f, '#ffe14d'], [.75 - f, '#ff7a00'], [1, '#ff2a00']]), stroke: '#3d0a00', glow: '#ff5a00' }; }
+        case 'galaxy': { const h = (t * 40) % 360; return { fill: lin([[0, `hsl(${265 + 20 * Math.sin(t)},90%,60%)`], [.5, `hsl(${(200 + h * .2) % 360},95%,62%)`], [1, `hsl(${315 + 20 * Math.cos(t)},90%,62%)`]]), stroke: '#160832' }; }
+        case 'frost': return { fill: lin([[0, '#4fb7e8'], [k - .2, '#8fe9ff'], [k, '#ffffff'], [k + .2, '#8fe9ff'], [1, '#4fb7e8']]), stroke: '#08324a' };
+    }
+    return { fill: '#ffffff', stroke: '#000000' };
+}
 function darkenColor(hex, percent) {
 
     hex = hex.replace('#', '');
@@ -6290,16 +6332,7 @@ function connectWS(regionStr, modeStr) {
 
             document.getElementById('death-screen').style.display = 'flex';
             if (window.Ads) Ads.death();                     // banner on the death screen (if ads are set up)
-
-            document.getElementById('ds-level').innerText = data.level + " " + data.tank;
-
-            document.getElementById('ds-score').innerText = numberWithCommas(Math.floor(data.score));
-
-            let m = Math.floor(data.timeAlive / 60); let s = data.timeAlive % 60;
-
-            document.getElementById('ds-time').innerText = `${m}m ${s}s`;
-
-            renderDeathBuild();
+            if (window.UI && UI.onDeath) UI.onDeath(data);   // the summary: stats, coins earned, log-in prompt (ui.js)
 
             
 
@@ -6396,12 +6429,10 @@ function connectWS(regionStr, modeStr) {
         document.getElementById('death-screen').style.display = 'flex';
 
         document.querySelector('.ds-title').innerText = "Disconnected";
-
-        document.getElementById('ds-level').innerText = "Connection lost.";
-
+        document.getElementById('ds-level').innerText = "--";
         document.getElementById('ds-score').innerText = "--";
-
         document.getElementById('ds-time').innerText = "--";
+        if (window.UI && UI.onDisconnect) UI.onDisconnect();
 
     }
 
@@ -7043,11 +7074,7 @@ const escapeHTML = (str) => {
 
                         <img src="${iconUrl}" style="width: 25px; height: 25px; margin-right: 8px; flex-shrink: 0;">
 
-                        <span style="color: ${s.nameColor || '#fff'}; overflow: hidden; text-overflow: ellipsis; font-weight: bold;">
-
-                            ${escapeHTML(s.name)}
-
-                        </span>
+                        <span class="${nameStyleAttr(s.nameColor).cls}" style="${nameStyleAttr(s.nameColor).style}; overflow: hidden; text-overflow: ellipsis; font-weight: bold;">${escapeHTML(s.name)}</span>
 
                         <span style="color: white; font-weight: bold;"> - ${displayScore}</span>
 
@@ -7789,27 +7816,19 @@ if (e.square) {
 
     // 2. Set Font Size (Already correctly scaled in your code)
 
-    let fontSize = Math.max(7, 14 / fov); 
-
+    let fontSize = Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1); 
     ctx.font = `bold ${fontSize}px Ubuntu`;
-
     ctx.textAlign = "center";
-
-    
-
-    // 3. Render Name
-
-    ctx.fillStyle = e.nameColor || "white";
-
-    ctx.strokeStyle = isWhite ? "black" : (darkenColor(e.nameColor, 50) || "black");
-
+    // 3. Render Name (plain, two-tone or animated colour – nameFillStyle)
+    const ns = nameFillStyle(ctx, e.nameColor, sx, sy - sRadius - nameOffset, e.name);
+    ctx.fillStyle = ns.fill;
+    ctx.strokeStyle = ns.stroke;
     ctx.lineWidth = 3;
-
     // Use sx, sy (which are worldToScreen results) and subtract scaled offsets
-
     ctx.strokeText(e.name, sx, sy - sRadius - nameOffset);
-
+    if (ns.glow) { ctx.shadowColor = ns.glow; ctx.shadowBlur = 8; }
     ctx.fillText(e.name, sx, sy - sRadius - nameOffset);
+    if (ns.glow) ctx.shadowBlur = 0;
 
     
 
@@ -7980,30 +7999,20 @@ if (e.square) {
             const effectiveOpacity = isSelf ? 1 : drawOpacity;
 
             ctx.globalAlpha = effectiveOpacity;
-
-
-
-            ctx.fillStyle = en.nameColor || "white";
-
             ctx.lineJoin = "round"; 
-
-            ctx.strokeStyle = isWhite ? "black" : (darkenColor(en.nameColor, 50) || "black");
-
             ctx.lineWidth = 3;
-
             // Instead of 14px constant:
-
-            let fontSize = Math.max(7, 14 / fov); 
-
+            let fontSize = Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1); 
             ctx.font = `bold ${fontSize}px Ubuntu`;
-
             ctx.textAlign = "center";
-
-            
-
-            ctx.strokeText(en.name, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 25);
-
-            ctx.fillText(en.name, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 25);
+            const nameY = sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 25;
+            const ns = nameFillStyle(ctx, en.nameColor, sx, nameY, en.name);   // plain, two-tone or animated colour
+            ctx.fillStyle = ns.fill;
+            ctx.strokeStyle = ns.stroke;
+            ctx.strokeText(en.name, sx, nameY);
+            if (ns.glow) { ctx.shadowColor = ns.glow; ctx.shadowBlur = 8; }
+            ctx.fillText(en.name, sx, nameY);
+            if (ns.glow) ctx.shadowBlur = 0;
 
             
 
