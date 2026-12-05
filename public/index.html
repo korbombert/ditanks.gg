@@ -1067,6 +1067,7 @@
         <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/>
     </svg>
 </div>
+<div id="ig-chat-btn" class="ig-auto" title="Chat" role="button" aria-label="Chat"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 17h-9l-4.5 3.5V17H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z" fill="#fff" stroke="#2a2a2a" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8" cy="11" r="1.3" fill="#2a2a2a"/><circle cx="12" cy="11" r="1.3" fill="#2a2a2a"/><circle cx="16" cy="11" r="1.3" fill="#2a2a2a"/></svg></div>
 <div id="ig-fire-btn" class="ig-auto" data-auto="fire" title="Auto-fire (E)" role="button" aria-label="Auto-fire" aria-pressed="false">
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round">
         <circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="white" stroke="none"/>
@@ -1165,18 +1166,14 @@
             <label class="gfx-row"><input type="checkbox" id="gfx-fps"> Show FPS and ping</label>
         </div>
         <div class="set-pane" data-pane="controls">
-            <div class="set-sub">Keyboard &amp; mouse</div>
-            <div class="keys-grid">
-                <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move</span>
-                <span><kbd>Mouse</kbd></span><span>Aim · click to shoot</span>
-                <span><kbd>E</kbd></span><span>Auto-fire</span>
-                <span><kbd>C</kbd></span><span>Auto-spin</span>
+            <div class="set-sub kb-head">Keybinds <button type="button" id="kb-reset" class="kb-reset">Reset to defaults</button></div>
+            <div class="gfx-desc">Click a key to remove it, or + to add another key or mouse button for that action.</div>
+            <div id="kb-list" class="kb-list"></div>
+            <div class="kb-fixed">
+                <span><kbd>Mouse</kbd></span><span>Aim</span>
                 <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat</span>
-                <span><kbd>M</kbd></span><span>Hold: show upgrades &amp; build</span>
-                <span><kbd>Shift</kbd></span><span>Drones: push away</span>
-                <span><kbd>U</kbd></span><span>Hide / show the HUD</span>
-                <span><kbd>Enter</kbd></span><span>Play · play again</span>
-                <span><kbd>Esc</kbd></span><span>Close a window</span>
+                <span><kbd>Enter</kbd></span><span>Play · play again (menu and death screen)</span>
+                <span><kbd>Esc</kbd></span><span>Close a window · close the chat</span>
             </div>
             <div class="set-sub">Touch controls</div>
             <div id="touch-pick" class="gfx-pick" role="radiogroup" aria-label="Touch controls">
@@ -1199,6 +1196,7 @@
             <label class="gfx-row"><input type="checkbox" id="opt-confirm-exit" checked> Ask before leaving a game</label>
             <label class="gfx-row"><input type="checkbox" id="opt-quick-respawn"> Death screen: skip straight to "Play again" summary</label>
             <label class="gfx-row"><input type="checkbox" id="opt-big-names"> Larger names above tanks</label>
+            <label class="gfx-row"><input type="checkbox" id="opt-chat" checked> Show chat (messages from other players)</label>
         </div>
         <div class="legal-links"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a></div>
     </div>
@@ -1271,6 +1269,7 @@
 ============================================= -->
 <div id="game-ui">
     <div id="upgrades-panel"></div>
+    <div id="powerup-list" aria-live="polite" style="display:none"></div>
 
     <div id="stats-panel">
         <div id="points-label" style="color:#ffe300; font-weight:bold; margin-bottom:5px;">
@@ -1463,15 +1462,8 @@
         <div class="help-card"><b>3 · Survive</b><p>Other tanks hunt you too. A shield protects you right after you spawn – it drops when you move or shoot.</p></div>
         <div class="help-card"><b>4 · Earn</b><p>Logged-in players earn coins every game (1 per 1,000 score). Spend them on name colours in the shop.</p></div>
     </div>
-    <div class="set-sub">Controls</div>
-    <div class="keys-grid">
-        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move (or the left thumb stick)</span>
-        <span><kbd>Mouse</kbd></span><span>Aim · click to shoot (or the right thumb stick)</span>
-        <span><kbd>E</kbd> / <kbd>C</kbd></span><span>Auto-fire / auto-spin</span>
-        <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat · <kbd>M</kbd> shows your build</span>
-        <span><kbd>U</kbd></span><span>Hide the HUD for screenshots</span>
-        <span><kbd>Enter</kbd></span><span>Play · play again after dying</span>
-    </div>
+    <div class="set-sub">Controls <small class="help-kb-note">(change them in Settings → Controls)</small></div>
+    <div class="keys-grid" id="help-keys"></div>
     <div class="set-sub">Modes</div>
     <div class="help-modes">
         <div><b>Free For All</b> – everyone for themselves.</div>
