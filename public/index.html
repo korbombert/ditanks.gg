@@ -1067,7 +1067,6 @@
         <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/>
     </svg>
 </div>
-<div id="ig-chat-btn" class="ig-auto" title="Chat" role="button" aria-label="Chat"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 17h-9l-4.5 3.5V17H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z" fill="#fff" stroke="#2a2a2a" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8" cy="11" r="1.3" fill="#2a2a2a"/><circle cx="12" cy="11" r="1.3" fill="#2a2a2a"/><circle cx="16" cy="11" r="1.3" fill="#2a2a2a"/></svg></div>
 <div id="ig-fire-btn" class="ig-auto" data-auto="fire" title="Auto-fire (E)" role="button" aria-label="Auto-fire" aria-pressed="false">
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round">
         <circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="white" stroke="none"/>
@@ -1111,7 +1110,6 @@
         </div>
 
         <button class="btn" id="playBtn" onclick="spawnPlayer()" disabled aria-label="Play game">Connecting...</button>
-        <button class="btn btn-world" id="worldModeBtn" onclick="enterWorldMode()"><span data-ico="mode_world"></span> Enter World Mode</button>
 
         <div id="disconnect-reason">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
@@ -1173,7 +1171,7 @@
                 <span><kbd>Mouse</kbd></span><span>Aim</span>
                 <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat</span>
                 <span><kbd>Enter</kbd></span><span>Play · play again (menu and death screen)</span>
-                <span><kbd>Esc</kbd></span><span>Close a window · close the chat</span>
+                <span><kbd>Esc</kbd></span><span>Close a window</span>
             </div>
             <div class="set-sub">Touch controls</div>
             <div id="touch-pick" class="gfx-pick" role="radiogroup" aria-label="Touch controls">
@@ -1196,7 +1194,6 @@
             <label class="gfx-row"><input type="checkbox" id="opt-confirm-exit" checked> Ask before leaving a game</label>
             <label class="gfx-row"><input type="checkbox" id="opt-quick-respawn"> Death screen: skip straight to "Play again" summary</label>
             <label class="gfx-row"><input type="checkbox" id="opt-big-names"> Larger names above tanks</label>
-            <label class="gfx-row"><input type="checkbox" id="opt-chat" checked> Show chat (messages from other players)</label>
         </div>
         <div class="legal-links"><a href="/terms-of-service" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a></div>
     </div>
@@ -1407,14 +1404,7 @@
 <!-- =============================================
      ACHIEVEMENTS
 ============================================= -->
-<div id="achievements-modal" class="modal ui-modal wide">
-    <div class="modal-header">
-        <h2><span data-ico="trophy"></span> Achievements</h2>
-        <button class="close-btn" type="button" aria-label="Close" onclick="closeAchievements()">✖</button>
-    </div>
-    <div class="ach-progress"><div class="ach-bar"><i id="ach-bar-fill"></i></div><span id="ach-progress-text"></span></div>
-    <div id="achievement-list"></div>
-</div>
+<!-- (achievements are a tab of the profile card, below) -->
 
 <!-- =============================================
      LEADERBOARD
@@ -1445,7 +1435,17 @@
         <h2><span data-ico="user"></span> Profile</h2>
         <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('profile-modal')">✖</button>
     </div>
-    <div id="profile-content"></div>
+    <div class="pf-tabs" role="tablist">
+        <button type="button" class="pf-tab active" data-tab="stats" role="tab"><span data-ico="score"></span> Statistics</button>
+        <button type="button" class="pf-tab" data-tab="ach" role="tab"><span data-ico="trophy"></span> Achievements</button>
+        <button type="button" class="pf-tab" data-tab="wardrobe" role="tab"><span data-ico="item_wear"></span> Wardrobe</button>
+    </div>
+    <div id="profile-content" class="pf-pane" data-pane="stats"></div>
+    <div class="pf-pane" data-pane="ach" hidden>
+        <div class="ach-progress"><div class="ach-bar"><i id="ach-bar-fill"></i></div><span id="ach-progress-text"></span></div>
+        <div id="achievement-list"></div>
+    </div>
+    <div class="pf-pane" data-pane="wardrobe" id="pf-wardrobe" hidden></div>
 </div>
 
 <!-- =============================================
