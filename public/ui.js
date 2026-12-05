@@ -501,13 +501,13 @@
         box.innerHTML = `
             <div class="pf-head"><div class="acc-avatar" id="pf-av"><img id="pf-img" alt=""><span id="pf-fb" style="font:700 26px Ubuntu,sans-serif;color:#fff"></span></div>
                 <div><div>${nm}${s.subscriber ? ' <span class="sub-badge">★ Subscriber</span>' : ''}</div>
-                <div class="pf-sub">${s.since ? 'Playing since ' + esc(new Date(s.since).toLocaleDateString(undefined, { dateStyle: 'medium' })) : 'No games recorded yet'} · ${icon('coin')} ${fmt(s.coins)} coins</div></div></div>
+                <div class="pf-sub">${s.since ? 'Joined ' + esc(new Date(s.since).toLocaleDateString(undefined, { dateStyle: 'medium' })) : 'No games recorded'} · ${icon('coin')} ${fmt(s.coins)} coins</div></div></div>
             <div class="set-sub">Overall</div>
             <div class="pf-grid" id="pf-overall">
-                ${stat('Best score', fmt(s.bestScore), true)}${stat('Games played', fmt(s.games))}${stat('Tanks destroyed', fmt(s.kills))}${stat('Deaths', fmt(s.deaths))}
+                ${stat('Best score', fmt(s.bestScore), true)}${stat('Games played', fmt(s.games))}${stat('Kills', fmt(s.kills))}${stat('Deaths', fmt(s.deaths))}
                 <div class="pf-more">
-                ${stat('K / D', kd.toFixed(2))}${stat('Shapes destroyed', fmt(s.shapes))}${stat('Time played', dur(s.playMs / 1000))}${stat('Longest life', dur(s.longestMs / 1000))}
-                ${stat('Most kills in a life', fmt(s.bestKills))}${stat('Highest level', s.bestLevel || '—')}${stat('Total score', fmt(s.totalScore))}${stat('Coins earned', fmt(s.coinsEarned))}
+                ${stat('K/D Ratio', kd.toFixed(2))}${stat('Shapes destroyed', fmt(s.shapes))}${stat('Playtime', dur(s.playMs / 1000))}${stat('Longest life', dur(s.longestMs / 1000))}
+                ${stat('Most kills in a run', fmt(s.bestKills))}${stat('Total score', fmt(s.totalScore))}${stat('Coins earned', fmt(s.coinsEarned))}
                 ${stat('Best tank', esc(s.bestTank || '—'))}${stat('Achievements', `${s.achievements} / ${s.achievementsTotal}`)}
                 </div>
             </div>
@@ -516,7 +516,7 @@
             ${tanks.length ? `<div class="pf-list">${tanks.map(([t, v]) => `<div class="pf-row">${typeof getCachedTankIcon === 'function' ? `<img src="${getCachedTankIcon(t, teamCol)}" alt="">` : '<span></span>'}<span>${esc(t)}</span><small>${fmt(v.g)} games</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">Play a few games to see your favourite tanks here.</div>'}
             <div class="set-sub">Modes</div>
             ${Object.keys(s.modes || {}).length ? `<div class="pf-list">${Object.entries(s.modes).sort((a, b) => b[1].g - a[1].g).map(([m, v]) => `<div class="pf-row"><span style="width:30px;display:flex;justify-content:center">${icon(MODE_ICONS[m] || 'mode_ffa')}</span><span>${esc(MODE_LABELS[m] || m)}</span><small>${fmt(v.g)} games · ${fmt(v.k || 0)} kills</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">No games recorded yet.</div>'}
-            <div class="pf-empty" style="font-size:12px">Statistics count games played while logged in (not Sandbox or World Mode), from this update on.</div>`;
+            <div class="pf-empty" style="font-size:12px">Statistics count games played while logged in</div>`;
         setAvatar($('pf-av'), $('pf-img'), $('pf-fb'), s.pfp, s.username);
         const ex = $('pf-expand');
         if (ex) ex.onclick = () => { const g = $('pf-overall'), open = !g.classList.contains('open'); g.classList.toggle('open', open); ex.classList.toggle('open', open); ex.setAttribute('aria-expanded', open); ex.querySelector('span').textContent = open ? 'Show less' : 'Show all statistics'; };
