@@ -580,7 +580,7 @@ const {
     SHOP_ITEMS, AC_DEFAULT_CFG,
     BACKUP_INTERVAL, BACKUP_CHANNEL_ID, LEADERBOARD_CHANNEL_ID
 } = require('./game/settings');
-const { SKINS, SKIN_RARITY, isEventSkin, skinCost, skinOnSale } = require('./game/skins');   // tank skins: game/skins.js
+const { SKINS, SKIN_RARITY, REMOVED_SKINS, isEventSkin, skinCost, skinOnSale } = require('./game/skins');   // tank skins: game/skins.js
 
 // ===================== LEVELS & STAT POINTS =====================
 // Stat points (diep.io-style, capped at MAX_STAT_POINTS): one per level from 2 to 27, then at 29 and 30, then only at 33, 36, 39, 42 and 45.
@@ -706,14 +706,34 @@ const SKIN_BY_ID = new Map(SKINS.map(s => [s.id, s]));
 function ownedSkins(user) { try { const a = JSON.parse((user && user.unlocked_skins) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
 // the skin a player's tank shows: only one they own that still exists
 function shownSkin(user) { const id = user && user.selected_skin; return id && SKIN_BY_ID.has(id) && ownedSkins(user).includes(id) ? id : undefined; }
-// bots wear one now and then (never an event skin), so skins are seen around the arena
-const BOT_SKINS = SKINS.filter(s => !isEventSkin(s) && !s.hidden && ['common', 'uncommon', 'rare'].includes(s.rarity)).map(s => s.id);
-const botSkin = () => (BOT_SKINS.length && Math.random() < 0.3) ? BOT_SKINS[Math.floor(Math.random() * BOT_SKINS.length)] : undefined;
+// bots wear one now and then (6% of them; only common and uncommon skins, never an event skin)
+const BOT_SKIN_CHANCE = 0.06;
+const BOT_SKINS = SKINS.filter(s => !isEventSkin(s) && !s.hidden && ['common', 'uncommon'].includes(s.rarity)).map(s => s.id);
+const botSkin = () => (BOT_SKINS.length && Math.random() < BOT_SKIN_CHANCE) ? BOT_SKINS[Math.floor(Math.random() * BOT_SKINS.length)] : undefined;
+// Skins taken out of the game (REMOVED_SKINS in game/skins.js): owners get the price back, once per skin.
+async function refundRemovedSkins() {
+    for (const [id, refund] of Object.entries(REMOVED_SKINS || {})) {
+        try {
+            const key = 'skin_refund_' + id;
+            if (SKIN_BY_ID.has(id) || await DB.get('SELECT v FROM ac_config WHERE k = ?', key)) continue;
+            const rows = await DB.all('SELECT id, unlocked_skins, selected_skin FROM users WHERE unlocked_skins LIKE ?', '%"' + id + '"%');
+            for (const u of rows) {
+                const owned = ownedSkins(u); if (!owned.includes(id)) continue;
+                const fields = { unlocked_skins: JSON.stringify(owned.filter(x => x !== id)) };
+                if (u.selected_skin === id) fields.selected_skin = '';
+                Users.set(u.id, fields); Users.addCoins(u.id, refund);
+            }
+            await DB.run('INSERT OR REPLACE INTO ac_config (k, v) VALUES (?, ?)', key, String(Date.now()));
+            if (rows.length) console.log(`[Shop] Skin "${id}" was removed: refunded ${refund} coins to ${rows.length} player(s)`);
+        } catch (err) { console.error('[Shop] refunding a removed skin:', err.message); }
+    }
+}
 // what /api/shop lists: the art, the price and whether it can be bought right now
 const shopSkins = () => SKINS.filter(s => !s.hidden).map(s => ({ id: s.id, name: s.name, rarity: s.rarity, rarityName: (SKIN_RARITY[s.rarity] || {}).name || s.rarity, cost: skinCost(s),
     onSale: skinOnSale(s), event: isEventSkin(s) || undefined, isWinter: s.isWinter || undefined, isValentines: s.isValentines || undefined, isSummer: s.isSummer || undefined,
     isHalloween: s.isHalloween || undefined, holidayYear: s.holidayYear || undefined, availableUntil: s.availableUntil || undefined,
-    svg: s.svg || '', spinSvg: s.spinSvg || undefined, spin: s.spin || undefined, backSvg: s.backSvg || undefined, backScale: s.backScale || undefined, pulse: s.pulse || undefined }));
+    svg: s.svg || '', spinSvg: s.spinSvg || undefined, spin: s.spin || undefined, backSvg: s.backSvg || undefined, backScale: s.backScale || undefined, pulse: s.pulse || undefined,
+    barrel: s.barrel || undefined, hueCycle: s.hueCycle || undefined, sparkles: s.sparkles || undefined }));
 function saveLobbyConfig(roomId, config) {
     DB.w('INSERT OR REPLACE INTO lobby_configs (room_id, config) VALUES (?, ?)', roomId, JSON.stringify(config));
 }
@@ -10767,6 +10787,7 @@ async function serverStart() {
     await acLoadConfig(); await acLoadBans();
     for (const r of await DB.all('SELECT ip_hash FROM banned_ips_v2')) bannedIps.add(r.ip_hash);
     await halveSavedBotCounts();
+    if (REGION.isHub) await refundRemovedSkins();
     for (const [id, mode] of DEFAULT_ROOMS) rooms[id] = new Room(id, mode, { ...(ROOM_DEFAULTS[mode] || {}), ...((await loadLobbyConfig(id)) || {}) });
 
     // World Mode is built when the first player enters it (and released again when nobody has used it for a while),
