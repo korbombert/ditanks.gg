@@ -6740,8 +6740,48 @@ function svgBitmap(body, px) {
 function setSkinCatalog(list) {
     for (const s of list || []) {
         if (!s || !s.id || SKIN_ART.has(s.id)) continue;
-        SKIN_ART.set(s.id, { def: s, disc: s.svg ? svgBitmap(s.svg, 256) : null, spin: s.spinSvg ? svgBitmap(s.spinSvg, 256) : null, back: s.backSvg ? svgBitmap(s.backSvg, 256) : null });
+        const bmp = body => body ? (s.hueCycle ? hueBitmaps(body, 256) : svgBitmap(body, 256)) : null;
+        SKIN_ART.set(s.id, { def: s, disc: bmp(s.svg), spin: s.spinSvg ? svgBitmap(s.spinSvg, 256) : null, back: bmp(s.backSvg) });
     }
+}
+// A colour-cycling layer (hueCycle): the same art turned round the colour wheel in HUE_STEPS steps, blended in turn.
+const HUE_STEPS = 8;
+function hueBitmaps(body, px) {
+    const list = [];
+    for (let i = 0; i < HUE_STEPS; i++) list.push(svgBitmap(`<defs><filter id="hc${i}" color-interpolation-filters="sRGB"><feColorMatrix type="hueRotate" values="${i * 360 / HUE_STEPS}"/></filter></defs><g filter="url(#hc${i})">${body}</g>`, px));
+    Object.defineProperty(list, 'ready', { get: () => list.every(b => b.ready) });
+    return list;
+}
+// draws a layer's bitmap; a colour-cycling one blends the two steps it is between (fade: also fade the first out, for
+// see-through layers like glows)
+function drawSkinBitmap(c, bmp, def, now, r, fade) {
+    if (!bmp) return;
+    if (!Array.isArray(bmp)) { if (bmp.ready) c.drawImage(bmp, -r, -r, r * 2, r * 2); return; }
+    const n = bmp.length, p = ((now / 1000) / (def.hueCycle || 10) * n) % n, i = Math.floor(p), f = p - i;
+    const A = bmp[i], B = bmp[(i + 1) % n], ga = c.globalAlpha;
+    if (A.ready) { c.globalAlpha = ga * (fade ? 1 - f : 1); c.drawImage(A, -r, -r, r * 2, r * 2); }
+    if (B.ready && f > 0.01) { c.globalAlpha = ga * f; c.drawImage(B, -r, -r, r * 2, r * 2); }
+    c.globalAlpha = ga;
+}
+// sparkles: little four-pointed stars that pop up around the tank, shine, drift outwards and fade
+const skinHash = x => { x = Math.sin(x * 12.9898) * 43758.5453; return x - Math.floor(x); };
+function drawSkinSparkles(c, sp, radius, now) {
+    const n = sp.count || 6, life = sp.life || 1300;
+    c.save();
+    for (let i = 0; i < n; i++) {
+        const tt = now + i * life / n, cyc = Math.floor(tt / life), f = (tt % life) / life;
+        const a = skinHash(i * 31 + cyc * 7.13) * Math.PI * 2, d = radius * (0.55 + 0.75 * skinHash(i * 17 + cyc * 3.71) + 0.35 * f);
+        const s = radius * (0.18 + 0.14 * skinHash(i * 5 + cyc * 1.9)) * Math.sin(f * Math.PI);
+        if (s <= 0.3) continue;
+        const x = Math.cos(a) * d, y = Math.sin(a) * d;
+        c.globalAlpha = 0.45 * Math.sin(f * Math.PI); c.fillStyle = sp.glow || '#ffffff';
+        c.beginPath(); c.arc(x, y, s * 0.75, 0, Math.PI * 2); c.fill();
+        c.globalAlpha = 1; c.fillStyle = sp.color || '#ffffff';
+        c.beginPath();
+        c.moveTo(x, y - s); c.quadraticCurveTo(x, y, x + s, y); c.quadraticCurveTo(x, y, x, y + s);
+        c.quadraticCurveTo(x, y, x - s, y); c.quadraticCurveTo(x, y, x, y - s); c.fill();
+    }
+    c.restore();
 }
 fetch('/api/shop').then(r => r.json()).then(d => { window.SHOP_DATA = d; setSkinCatalog(d.skins); }).catch(() => { });
 const SKIN_RING = 0.74;                         // the disc's share of the body radius (the rest is the team-colour ring)
@@ -6749,15 +6789,14 @@ function drawSkinLayer(c, id, layer, radius, t) {
     const a = SKIN_ART.get(id); if (!a) return;
     const now = t != null ? t : performance.now();
     if (layer === 'back') {
-        if (!a.back || !a.back.ready) return;
-        const r = radius * (a.def.backScale || 1.4);
-        c.drawImage(a.back, -r, -r, r * 2, r * 2);
+        if (!a.back) return;
+        drawSkinBitmap(c, a.back, a.def, now, radius * (a.def.backScale || 1.4), true);
         return;
     }
     const r = radius * SKIN_RING;
     c.save();
     c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.clip();
-    if (a.disc && a.disc.ready) c.drawImage(a.disc, -r, -r, r * 2, r * 2);
+    drawSkinBitmap(c, a.disc, a.def, now, r, false);
     if (a.spin && a.spin.ready) {
         c.save();
         c.rotate(((a.def.spin || 0) * now / 1000) * Math.PI / 180);
@@ -6770,6 +6809,7 @@ function drawSkinLayer(c, id, layer, radius, t) {
     c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2);                     // a thin dark edge between the design and the ring
     c.lineWidth = Math.max(1, radius * 0.07); c.strokeStyle = 'rgba(0,0,0,0.28)'; c.stroke();
     c.restore();
+    if (a.def.sparkles) drawSkinSparkles(c, a.def.sparkles, radius, now);
 }
 // A tank (Basic, team blue) wearing a skin, for the shop and the Wardrobe.
 function drawSkinPreview(cv, id, t) {
@@ -6778,12 +6818,35 @@ function drawSkinPreview(cv, id, t) {
     c.save(); c.translate(W / 2 - R * 0.25, H / 2 + R * 0.25); c.rotate(-Math.PI / 4);
     if (id) drawSkinLayer(c, id, 'back', R, t);                        // under the barrel, like in the game
     c.lineWidth = Math.max(2, R * 0.13); c.lineJoin = 'round';
-    c.fillStyle = '#999'; c.strokeStyle = '#727272';
-    c.fillRect(0, -R * 0.45, R * 1.9, R * 0.9); c.strokeRect(0, -R * 0.45, R * 1.9, R * 0.9);
+    drawBarrelShape(c, R * 1.9, R * 0.9, R * 0.9, skinBarrel(id));
     c.fillStyle = '#00b2e1'; c.strokeStyle = '#0085a8'; c.lineWidth = Math.max(2, R * 0.13);
     c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.fill(); c.stroke();
     if (id) drawSkinLayer(c, id, 'disc', R, t);
     c.restore();
+}
+// A barrel (a rectangle, or a trapezoid for drone spawners) in the default grey or a skin's barrel style
+// (fill, stroke, diagonal stripes, a coloured tip – see game/skins.js).
+function skinBarrel(id) { const a = id && SKIN_ART.get(id); return a && a.def.barrel ? a.def.barrel : null; }
+function drawBarrelShape(c, length, width, width2, st) {
+    const fill = (st && st.fill) || '#999';
+    c.fillStyle = fill; c.strokeStyle = (st && st.stroke) || darkenColor(fill, 30);
+    c.beginPath();
+    c.moveTo(0, -width / 2); c.lineTo(length, -width2 / 2); c.lineTo(length, width2 / 2); c.lineTo(0, width / 2); c.closePath();
+    c.fill();
+    if (st && (st.stripe || st.tip)) {
+        c.save(); c.clip();
+        const big = Math.max(width, width2);
+        if (st.stripe) {
+            c.fillStyle = st.stripe;
+            const step = big * 1.1;
+            for (let x = -big; x < length + big; x += step) { c.beginPath(); c.moveTo(x, -big); c.lineTo(x + step * 0.45, -big); c.lineTo(x + step * 0.45 - big * 0.8, big); c.lineTo(x - big * 0.8, big); c.closePath(); c.fill(); }
+        }
+        if (st.tip) { c.fillStyle = st.tip; c.fillRect(length - Math.max(length * 0.18, big * 0.35), -big, length, big * 2); }
+        c.restore();
+        c.beginPath();
+        c.moveTo(0, -width / 2); c.lineTo(length, -width2 / 2); c.lineTo(length, width2 / 2); c.lineTo(0, width / 2); c.closePath();
+    }
+    c.stroke();
 }
 function drawEntityBody(context, en) {
 
@@ -6815,6 +6878,7 @@ function drawEntityBody(context, en) {
         // Draw barrels
         // a skin's back layer (petals, glows) goes under everything, barrels included
         if (en.skin) { context.save(); context.rotate(en.angle); drawSkinLayer(context, en.skin, 'back', radius); context.restore(); }
+        const barrelStyle = skinBarrel(en.skin);                         // some skins restyle the barrels
 
         specs.barrels.forEach(b => {
 
@@ -6840,49 +6904,10 @@ function drawEntityBody(context, en) {
 
 
 
-            context.fillStyle = "#999";
-
-            context.strokeStyle = darkenColor("#999", 30);
-
-
-
             const width = radius * (b.w ? b.w / 20 : 0.9);
-
             const length = radius * (b.l || 1.8);
-
-
-
-            if (b.w2) {
-
-                const width2 = radius * (b.w2 / 20);
-
-
-
-                context.beginPath();
-
-                context.moveTo(0, -width / 2);
-
-                context.lineTo(length, -(width2 / 2));
-
-                context.lineTo(length, (width2 / 2));
-
-                context.lineTo(0, width / 2);
-
-                context.closePath();
-
-
-
-                context.fill();
-
-                context.stroke();
-
-            } else {
-
-                context.fillRect(0, -width / 2, length, width);
-
-                context.strokeRect(0, -width / 2, length, width);
-
-            }
+            const width2 = b.w2 ? radius * (b.w2 / 20) : width;
+            drawBarrelShape(context, length, width, width2, barrelStyle);
 
 
 
