@@ -1,568 +1,907 @@
-/* =====================================================================================================================
-   DITANKS UI – one look for every panel, window and notice: light card, dark 4px stroke, rounded corners, chunky 3D
-   buttons. Loaded after the page's own styles, so these rules win where both style the same thing.
-   ===================================================================================================================== */
-:root {
-    --ink: #2b2f33; --ink-2: #5b636b; --ink-3: #8a939b;
-    --card: #f3f4f5; --card-2: #ffffff; --line: #555; --line-soft: #d3d7db;
-    --blue: #00b2e1; --blue-d: #0085a8; --green: #3fbf5f; --green-d: #2a8f45; --gold: #ffcf3f; --gold-d: #c99a14;
-    --red: #f14e54; --red-d: #c83d42; --purple: #9b59b6; --purple-d: #7d3f99; --grey: #7c858c; --grey-d: #5a6268;
-    --discord: #5865f2; --discord-d: #3f4bd1;
-    --radius: 12px; --shadow: 0 8px 24px rgba(0, 0, 0, .35);
-}
+// =====================================================================================================================
+// DITANKS UI – menu, windows and screens around the game (loaded after client.js, which it builds on):
+//   account card (avatar, coins, region), shop, achievements, profile & statistics, leaderboard with filters,
+//   changelog list, settings tabs, the death summary, notices, first-game hints, hotkeys, Discord button and the
+//   height-aware mobile scoreboard. Functions client.js calls by name (openShop, openAchievements, fetchLeaderboard…)
+//   are replaced here, so the game code keeps calling the same names.
+// =====================================================================================================================
+(function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmt = n => Math.floor(Number(n) || 0).toLocaleString();
+    const icon = n => (window.ico ? window.ico(n) : '');
+    const LS = {
+        get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+    };
+    const SITE = window.SITE_CFG || {};
+    const isTouch = () => document.documentElement.classList.contains('touch');
+    const inGame = () => { const g = $('game-ui'); return !!g && getComputedStyle(g).display !== 'none'; };
+    const menuOpen = () => { const m = $('menu-overlay'); return !!m && m.style.display !== 'none' && getComputedStyle(m).display !== 'none'; };
+    const deathOpen = () => { const d = $('death-screen'); return !!d && d.style.display === 'flex'; };
+    const dur = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`; };
+    const MODE_COLORS = { FFA: '#3fd3d6', '2TDM': '#69c944', '4TDM': '#e2484d', MAZE: '#e3c33a', SANDBOX: '#8a4be6', TAG: '#4a7be0' };
+    const UI = window.UI = {};
+    // client.js keeps these in top-level let / const (shared by name between scripts, but not on window)
+    const prof = () => (typeof myProfile !== 'undefined' ? myProfile : null);
+    // the first key bound to an action, as shown to players ("E", "Shift", "Right click"…)
+    const kbName = id => (typeof KB !== 'undefined' ? KB.first(id) : ({ up: 'W', left: 'A', down: 'S', right: 'D', fire: 'Left click', autofire: 'E', autospin: 'C', hud: 'U' }[id] || '—'));
 
-/* ---------- shared pieces ---------- */
-.ui-card { background: var(--card); color: var(--ink); border: 4px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-.ui-btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 12px; min-height: 36px;
-    border: 0; border-bottom: 4px solid var(--blue-d); border-radius: 7px; background: var(--blue); color: #fff;
-    font: 700 14px 'Ubuntu', sans-serif; cursor: pointer; white-space: nowrap; text-decoration: none;
-    transition: transform .08s, border-bottom-width .08s, filter .15s; user-select: none;
-}
-.ui-btn:hover { filter: brightness(1.06); }
-.ui-btn:active { transform: translateY(2px); border-bottom-width: 2px; }
-.ui-btn:disabled { opacity: .55; cursor: not-allowed; transform: none; border-bottom-width: 4px; filter: grayscale(.4); }
-.ui-btn img.gi { width: 18px; height: 18px; }
-/* icons on coloured buttons: white shape, details in the button's own colour (recoloured by ui.js);
-   picture icons that can't be recoloured just turn white */
-img.gi.gi-white { filter: brightness(0) invert(1); }
-.ui-btn svg, .auth-btn svg, .btn svg { color: #fff; }
-.ui-btn.green { background: var(--green); border-bottom-color: var(--green-d); }
-.ui-btn.gold { background: #f5a623; border-bottom-color: #c47f00; color: #fff; }
-.ui-btn.red { background: var(--red); border-bottom-color: var(--red-d); }
-.ui-btn.purple { background: var(--purple); border-bottom-color: var(--purple-d); }
-.ui-btn.grey { background: var(--grey); border-bottom-color: var(--grey-d); }
-.ui-btn.discord { background: var(--discord); border-bottom-color: var(--discord-d); }
-.ui-btn.icon-btn { padding: 8px 10px; }
-.ui-btn.sm { min-height: 30px; padding: 5px 10px; font-size: 13px; }
-.count-pill { background: rgba(0, 0, 0, .18); border-radius: 10px; padding: 1px 7px; font-size: 12px; }
-#achievements-btn { position: relative; }
-#achievements-btn .count-pill { position: absolute; top: -8px; right: -6px; background: var(--red); color: #fff; border: 2px solid #fff; font-size: 11px; line-height: 14px; padding: 0 5px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
-.count-pill:empty { display: none; }
-kbd { display: inline-block; min-width: 20px; padding: 1px 6px; margin: 0 1px; border: 2px solid #c9cdd1; border-bottom-width: 3px; border-radius: 5px; background: #fff; color: var(--ink); font: 700 12px 'Ubuntu', sans-serif; text-align: center; line-height: 16px; }
-.ui-input, .ui-select {
-    width: 100%; margin: 0; padding: 8px 10px; border: 3px solid #ccc; border-bottom-width: 4px; border-radius: 7px; background: #fff; color: var(--ink);
-    font: 700 14px 'Ubuntu', sans-serif;
-}
-.ui-select { padding-right: 34px; background-size: 20px; background-position: right 8px center; }
-.ui-input:focus, .ui-select:focus { border-color: var(--blue); outline: none; }
-.set-sub { margin: 14px 0 6px; font: 700 13px 'Ubuntu', sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
-.set-sub:first-child { margin-top: 2px; }
-img.gi { vertical-align: -3px; }
+    // ---------- options (Settings → Gameplay) ----------
+    const OPTS = { hints: 1, toasts: 1, 'confirm-exit': 1, 'big-names': 0 };
+    const opt = k => LS.get('opt_' + k, String(OPTS[k] ? 1 : 0)) === '1';
+    function applyOpts() {
+        window.UI_NAME_SCALE = opt('big-names') ? 1.3 : 1;
+    }
+    for (const k of Object.keys(OPTS)) {
+        const el = $('opt-' + k); if (!el) continue;
+        el.checked = opt(k);
+        el.addEventListener('change', () => { LS.set('opt_' + k, el.checked ? '1' : '0'); applyOpts(); });
+    }
+    applyOpts();
 
-/* ---------- windows ---------- */
-.modal.ui-modal {
-    background: var(--card); border: 4px solid var(--line); border-radius: 14px; padding: 18px 20px 20px; width: min(94vw, 470px);
-    max-height: min(88vh, 760px); overflow-y: auto; box-shadow: 0 14px 40px rgba(0, 0, 0, .45); z-index: 260; text-align: left;
-}
-.modal.ui-modal.wide { width: min(95vw, 780px); }
-.ui-modal .modal-header { gap: 10px; border-bottom: 3px solid var(--line-soft); padding-bottom: 10px; margin-bottom: 14px; }
-.ui-modal .modal-header h2 { display: flex; align-items: center; gap: 8px; font-size: 22px; margin-right: auto; }
-.ui-modal .modal-header h2 img.gi { width: 24px; height: 24px; }
-.close-btn { width: 38px; height: 38px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-#ui-backdrop { position: fixed; inset: 0; background: rgba(10, 14, 18, .45); z-index: 250; display: none; }
-#ui-backdrop.on { display: block; }
-.filter-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; }
-.filter-row label { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 140px; font: 700 12px 'Ubuntu', sans-serif; color: var(--ink-2); }
-.filter-row label.lb-check { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 6px; min-width: 0; padding-bottom: 10px; font-size: 14px; color: var(--ink); }
-.empty-note { text-align: center; color: var(--ink-3); font-weight: 700; padding: 24px 8px; }
+    // ---------- notices ----------
+    UI.toast = function (html, kind, ms) {
+        if (!opt('toasts') && !/\bforce\b/.test(kind || '')) return;
+        const box = $('ui-toasts'); if (!box) return;
+        const t = document.createElement('div'); t.className = 'ui-toast ' + (kind || ''); t.innerHTML = html; box.appendChild(t);
+        while (box.children.length > 4) box.firstChild.remove();
+        setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 260); }, ms || 2200);
+    };
 
-/* ---------- main menu ---------- */
-#menu-box.ui-card { background: var(--card); border-width: 5px; padding: 22px 26px 16px; width: min(92vw, 380px); }
-.menu-logo { margin: 0; font: 700 34px 'Ubuntu', sans-serif; letter-spacing: .02em; color: var(--ink); display: flex; align-items: center; justify-content: center; }
+    // ---------- windows ----------
+    const MODALS = ['shop-modal', 'leaderboard-modal', 'profile-modal', 'help-modal', 'full-changelog-modal'];
+    const backdrop = document.createElement('div'); backdrop.id = 'ui-backdrop'; document.body.appendChild(backdrop);
+    const isOpen = id => { const m = $(id); return !!m && m.style.display === 'block'; };
+    // windows open with a short rise (ui.css "motion") and fade out before they hide
+    const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function openModal(id) {
+        for (const m of MODALS) if (m !== id && $(m)) { $(m).classList.remove('m-out'); $(m).style.display = 'none'; }
+        const el = $(id); if (!el) return; el.classList.remove('m-out'); el.style.display = 'block'; el.scrollTop = 0; backdrop.classList.remove('out'); backdrop.classList.add('on');
+    }
+    function closeModal(id) {
+        const el = $(id); if (!el || el.style.display !== 'block') { if (!MODALS.some(isOpen)) backdrop.classList.remove('on'); return; }
+        const done = () => { el.classList.remove('m-out'); el.style.display = 'none'; if (!MODALS.some(isOpen)) backdrop.classList.remove('on', 'out'); };
+        if (calm()) return done();
+        if (el.classList.contains('m-out')) return;
+        el.classList.add('m-out');
+        if (!MODALS.some(m => m !== id && isOpen(m))) backdrop.classList.add('out');
+        setTimeout(() => { if (el.classList.contains('m-out')) done(); }, 160);
+    }
+    UI.open = openModal; UI.close = closeModal;
+    backdrop.addEventListener('click', () => MODALS.forEach(closeModal));
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        const open = MODALS.filter(isOpen);
+        if (open.length) { open.forEach(closeModal); e.stopImmediatePropagation(); e.preventDefault(); }
+    }, true);
 
-.menu-logo .logo-gg { color: var(--blue); }
-.menu-logo { margin-bottom: 12px; }
-.name-wrap { position: relative; width: 85%; margin: 10px auto 2px; }
-.name-wrap input[type="text"] { width: 100%; margin: 0; padding-right: 44px; }
-.name-dice { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: 0; border-radius: 6px; background: transparent; color: #9aa3ab; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
-.name-dice:hover { color: var(--blue-d); background: #eef1f3; }
-.menu-links { display: flex; justify-content: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.link-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 2px solid #cfd4d8; border-bottom-width: 3px; border-radius: 7px; background: #fff; color: var(--ink-2); font: 700 13px 'Ubuntu', sans-serif; cursor: pointer; text-decoration: none; }
-#settings-btn.link-btn { margin: 0; text-decoration: none; color: var(--ink-2); font-size: 13px; }
-.link-btn:hover { border-color: var(--blue); color: var(--blue-d); }
-.link-btn img.gi { width: 16px; height: 16px; }
-.link-btn.icon-only { padding: 6px 8px; }
-.link-btn.icon-only img.gi { width: 18px; height: 18px; }
-.menu-hint { margin-top: 8px; font-size: 12px; color: var(--ink-3); }
-html.touch .menu-hint, html.touch .ds-keys { display: none; }
+    // ---------- name colours (plain, two-tone, animated) in the page ----------
+    // nameStyleAttr (client.js) gives the class / style for a colour id; this wraps a name in it
+    UI.nameHtml = (text, color, cls) => { const a = window.nameStyleAttr ? nameStyleAttr(color) : { cls: '', style: `color:${color || '#fff'}` }; return `<span class="${cls || ''} ${a.cls}" style="${a.style}">${esc(text)}</span>`; };
 
-/* ---------- account card ---------- */
-#account-panel.ui-card { padding: 12px 14px; width: 320px; background: var(--card); }
-#account-panel .acc-head, #acc-info { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.acc-avatar { position: relative; width: 50px; height: 50px; flex-shrink: 0; border-radius: 50%; border: 3px solid var(--line); background: #dfe4e8; padding: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-button.acc-avatar:hover { border-color: var(--blue); }
-.acc-avatar img { width: 100%; height: 100%; object-fit: cover; border: 0 !important; border-radius: 0 !important; display: block; }
-.acc-avatar.no-img img { display: none; }
-#ui-pfp-fallback { display: none; font: 700 20px 'Ubuntu', sans-serif; color: #fff; }
-.acc-avatar.no-img #ui-pfp-fallback { display: block; }
-.acc-avatar.guest { cursor: default; }
-.acc-avatar.guest img.gi { width: 26px; height: 26px; opacity: .7; }
-.acc-meta { min-width: 0; flex: 1; }
-.acc-title { font-weight: 700; font-size: 16px; }
-.acc-sub { font-size: 13px; color: var(--ink-2); }
-.acc-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-#ui-username { font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sub-badge { background: linear-gradient(90deg, #ffcf3f, #ff8a3d); color: #fff; border-radius: 10px; padding: 0 7px; font: 700 12px 'Ubuntu', sans-serif; line-height: 18px; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
-.acc-coins { color: #b38600; font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 5px; margin-top: 2px; }
-.acc-guest-title { font: 700 15px 'Ubuntu', sans-serif; color: var(--ink); margin: 0 0 10px; }
-#view-logged-out .legal-note { margin-top: 8px; max-width: none; }
-.acc-perks { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 13px; color: var(--ink-2); font-weight: 700; }
-.acc-perks li { display: flex; align-items: center; gap: 5px; }
-.acc-perks img.gi { width: 16px; height: 16px; }
-.acc-login { display: flex; gap: 8px; }
-.acc-login .auth-btn { margin: 0; padding: 9px 10px; font-size: 14px; }
-#acc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-#acc-actions .ui-btn { padding: 7px 9px; font-size: 13px; min-width: 0; }
-.acc-corner { display: flex; align-items: center; gap: 6px; align-self: flex-start; flex-shrink: 0; }
-.acc-corner .icon-btn { min-height: 30px; padding: 4px 7px; border-bottom-width: 3px; }
-.acc-corner .icon-btn svg { width: 16px; height: 16px; }
-#admin-panel-btn[style*="block"] { display: inline-flex !important; }
-.acc-region { display: flex; }
-#acc-region .mdd { width: auto; margin: 0; }
-#acc-region .mdd .mdd-btn { gap: 4px; padding: 3px 20px 4px 5px; min-height: 30px; border-width: 2px; border-bottom-width: 3px; border-radius: 6px; font-size: 12px; color: var(--ink-2); background-position: right 2px center; background-size: 18px; }
-#acc-region .mdd .mdd-btn img.gi { width: 16px; height: 16px; flex-basis: 16px; }
-.rg-sig { flex: 0 0 auto; display: block; }
-#acc-region .mdd .mdd-list { left: auto; right: -48px; width: 316px; max-width: calc(100vw - 24px); z-index: 300; }
-#acc-region .mdd .mdd-opt { font-size: 14px; padding: 7px 8px; }
-#acc-region .mdd .mdd-opt img.gi { width: 18px; height: 18px; flex-basis: 18px; }
+    // ---------- account card ----------
+    const avatarColor = s => { let h = 0; for (const ch of String(s || '?')) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 50%)`; };
+    function setAvatar(wrap, img, fb, url, name) {
+        if (!wrap) return;
+        fb.textContent = (String(name || '?').trim()[0] || '?').toUpperCase();
+        wrap.style.background = avatarColor(name);
+        if (!url) { wrap.classList.add('no-img'); return; }
+        img.onerror = () => wrap.classList.add('no-img');
+        img.onload = () => { wrap.classList.remove('no-img'); wrap.style.background = '#dfe4e8'; };
+        if (img.getAttribute('src') !== url) img.src = url; else if (img.complete && img.naturalWidth) img.onload();
+    }
+    const isSub = p => !!p && (p.sub_until || 0) > Date.now();
+    UI.account = function () {
+        const p = prof(); if (!p) return;
+        setAvatar($('acc-avatar'), $('ui-pfp'), $('ui-pfp-fallback'), p.pfp, p.username);
+        $('ui-coins').textContent = fmt(p.coins);
+        $('ui-sub').style.display = isSub(p) ? '' : 'none';
+        const nameEl = $('ui-username'); nameEl.textContent = p.username || 'Player';
+        updateAchCount();
+        if (isOpen('shop-modal')) renderShop();
+        // spot new unlocks (from the shop) for a notice
+        let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
+        if (UI._lastUnlocked) for (const c of un) if (!UI._lastUnlocked.includes(c)) { const it = catalogue().find(i => i.id === c); if (it) UI.toast(`${icon('palette')} Unlocked ${UI.nameHtml(it.name, it.id, 'nm-toast')}`, 'good', 2600); }
+        UI._lastUnlocked = un;
+        if (UI._lastColor && UI._lastColor !== p.selected_color) { const it = catalogue().find(i => i.id === p.selected_color); UI.toast(`${icon('check')} Name colour: ${it ? esc(it.name) : 'White'}`, 'good'); }
+        UI._lastColor = p.selected_color;
+    };
+    const _updateAccountUI = window.updateAccountUI;
+    window.updateAccountUI = function () { try { _updateAccountUI && _updateAccountUI(); } catch (e) { console.error(e); } UI.account(); try { if (typeof renderModePick === 'function') renderModePick(); } catch (e) { } if (UI.refreshWardrobe) UI.refreshWardrobe(); };   // World Mode unlocks when logged in
+    function updateAchCount() {
+        const el = $('ach-count'); if (!el) return;
+        const { got, total } = achCounts();
+        el.textContent = total ? `${got}/${total}` : '';
+    }
 
-/* ---------- what's new ---------- */
-#changelog-panel.ui-card { width: 300px; padding: 12px 14px 14px; background: var(--card); }
-.cl-head { display: flex; align-items: center; gap: 6px; font: 700 17px 'Ubuntu', sans-serif; border-bottom: 3px solid var(--line-soft); padding-bottom: 6px; margin-bottom: 8px; }
-#latest-changelog { max-height: 260px; overflow-y: auto; }
-.cl-latest-title { font-weight: 700; font-size: 15px; }
-.cl-latest-date { font-size: 12px; color: var(--ink-3); margin: 1px 0 6px; display: flex; align-items: center; gap: 6px; }
-.cl-new { background: var(--red); color: #fff; border-radius: 8px; padding: 0 6px; font-size: 11px; font-weight: 700; line-height: 16px; }
-.cl-latest-desc { font-size: 13.5px; color: var(--ink); line-height: 1.4; white-space: pre-wrap; }
-.cl-all { width: 100%; margin-top: 10px; }
-.cl-entry { background: #fff; border: 2px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
-.cl-entry h3 { margin: 0; font-size: 16px; color: var(--blue-d); }
-.cl-entry .cl-date { font-size: 12px; color: var(--ink-3); margin: 2px 0 6px; }
-.cl-entry p { margin: 0 0 6px; font-weight: 700; font-size: 14px; }
-.cl-entry pre { margin: 0; white-space: pre-wrap; font: 13.5px/1.45 'Ubuntu', sans-serif; background: #f1f3f5; border-radius: 6px; padding: 8px 10px; }
-.cl-entry mark { background: #fff1a8; padding: 0 1px; border-radius: 2px; }
+    // region picker lives in the account card (logged-in players only); guests get the closest region automatically
+    const _renderRegionPick = window.renderRegionPick;
+    window.renderRegionPick = function () {
+        _renderRegionPick && _renderRegionPick();
+        const box = $('acc-region'); if (!box) return;
+        const many = typeof REGIONS !== 'undefined' && REGIONS.length > 1;
+        box.style.display = many ? '' : 'none';
+        // a small button with a signal icon (3 bars, filled and coloured by ping); the list keeps the full names and pings
+        const btn = box.querySelector('.mdd-btn'), r = typeof gameRegion !== 'undefined' ? gameRegion : null;
+        const pingOf = x => (x && typeof regionPing !== 'undefined' && regionPing.has(x.id)) ? regionPing.get(x.id) : null;
+        if (many && btn && r) {
+            const ms = pingOf(r);
+            btn.innerHTML = signalSvg(ms, r.online !== false, 18);
+            btn.title = `Region: ${r.name}${ms != null ? ' · ' + ms + ' ms' : ''}`;
+            btn.setAttribute('aria-label', `Region: ${r.name}`);
+        }
+        if (many) box.querySelectorAll('.mdd-list .mdd-opt').forEach((o, i) => {
+            const reg = REGIONS[i], img = o.querySelector('img.gi, svg.rg-sig'); if (!reg || !img) return;
+            img.outerHTML = signalSvg(pingOf(reg), reg.online !== false, 16);
+        });
+    };
+    function signalSvg(ms, online, size) {
+        const n = !online ? 0 : ms == null ? 0 : ms < 90 ? 3 : ms < 180 ? 2 : 1;
+        const on = n === 3 ? '#3fbf5f' : n === 2 ? '#f5a623' : '#e5484d', off = '#cfd4d8';
+        const bar = (i, x, h) => `<rect x="${x}" y="${20 - h}" width="5" height="${h}" rx="1.5" fill="${i < n ? on : off}" stroke="#2a2a2a" stroke-width="1.5"/>`;
+        return `<svg class="rg-sig" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${bar(0, 2.5, 7)}${bar(1, 9.5, 12)}${bar(2, 16.5, 17)}</svg>`;
+    }
 
-/* ---------- bottom-left dock ---------- */
-#global-leaderboard-btn.menu-dock { display: flex; align-items: flex-end; gap: 10px; }
-.dock-btn { padding: 11px 16px; font-size: 15px; border-radius: 9px; }
-.discord-promo {
-    position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 11px; border-radius: 10px;
-    background: var(--discord); border-bottom: 4px solid var(--discord-d); color: #fff; text-decoration: none; opacity: .92; transition: opacity .2s, transform .1s;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, .25);
-}
-.discord-promo:hover { opacity: 1; }
-.discord-promo:active { transform: translateY(2px); border-bottom-width: 2px; }
-.discord-promo .dp-bg { position: absolute; inset: 0; opacity: .18; pointer-events: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23fff' stroke-width='3'%3E%3Ccircle cx='16' cy='16' r='7'/%3E%3Cpath d='M22 16h10'/%3E%3Cpath d='M44 40l8 14H36z'/%3E%3Crect x='6' y='40' width='14' height='14' rx='2'/%3E%3Cpath d='M48 8l7 5-3 8h-8l-3-8z'/%3E%3C/g%3E%3C/svg%3E");
-    background-size: 46px 46px; animation: dpDrift 22s linear infinite; }
-@keyframes dpDrift { to { background-position: 46px 46px; } }
-.discord-promo .dp-ico { position: relative; flex-shrink: 0; }
-.discord-promo .dp-text { position: relative; display: flex; flex-direction: column; line-height: 1.15; }
-.discord-promo .dp-text b { font-size: 14px; }
-.discord-promo .dp-text small { font-size: 11px; opacity: .85; font-weight: 700; }
+    // ---------- icons on coloured buttons: the main shape turns white, its details take the button's colour ----------
+    // (e.g. the shield on the purple admin button is white with a purple tick)
+    const RECOLOR_SEL = '.ui-btn img.gi, .auth-btn img.gi, .btn img.gi, .shop-tab.on img.gi, .shop-tab.active img.gi, .sbx-copy img.gi, #sandbox-panel button img.gi';
+    const recolorCache = new Map();
+    const hexRgb = h => { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const v = parseInt(h, 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; };
+    const rgbHex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+    const lum = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    function cssRgb(str) { const m = String(str).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map(parseFloat); return (p.length > 3 && p[3] === 0) ? null : p.slice(0, 3); }
+    function buttonColor(img) {
+        for (let el = img.parentElement; el && el !== document.body; el = el.parentElement) {
+            const c = cssRgb(getComputedStyle(el).backgroundColor); if (c) return c;
+        }
+        return null;
+    }
+    function recolorSvg(src, bg) {
+        const key = src + '|' + bg; if (recolorCache.has(key)) return recolorCache.get(key);
+        let out = null;
+        try {
+            const b64 = src.indexOf(';base64,') > 0, raw = src.slice(src.indexOf(',') + 1);
+            let svg = b64 ? decodeURIComponent(escape(atob(raw))) : decodeURIComponent(raw);
+            const named = { white: '#ffffff', black: '#000000' };
+            svg = svg.replace(/(fill|stroke)=(["'])(white|black)\2/gi, (m, a, q, n) => `${a}=${q}${named[n.toLowerCase()]}${q}`);
+            const fills = [...svg.matchAll(/fill=["'](#[0-9a-f]{3,6})["']/gi)].map(m => m[1].toLowerCase());
+            const primary = fills.find(f => { const c = hexRgb(f); return lum(c) > 0.22 && lum(c) < 0.97; }) || fills[0];
+            const Pc = primary ? hexRgb(primary) : null;
+            const bgHex = rgbHex(bg);
+            svg = svg.replace(/(fill|stroke)=(["'])(#[0-9a-f]{3,6})\2/gi, (m, a, q, hex) => {
+                const c = hexRgb(hex), L = lum(c);
+                // the outline and the main colour turn white; every other colour or shade (details) takes the button's colour
+                let white = L < 0.22 || hex.toLowerCase() === primary;
+                if (!white && Pc) white = Math.hypot(c[0] - Pc[0], c[1] - Pc[1], c[2] - Pc[2]) < 20;
+                return `${a}=${q}${white ? '#ffffff' : bgHex}${q}`;
+            });
+            out = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+        } catch (e) { out = null; }
+        recolorCache.set(key, out); return out;
+    }
+    function recolorIcon(img) {
+        const src = img.dataset.origSrc || img.getAttribute('src') || '';
+        if (!src) return;
+        const bg = buttonColor(img);
+        if (!bg || lum(bg) > 0.9) { // white / grey buttons keep the normal icon
+            if (img.dataset.origSrc && img.getAttribute('src') !== img.dataset.origSrc) img.src = img.dataset.origSrc;
+            img.classList.remove('gi-white'); return;
+        }
+        const key = String(bg); if (img.dataset.recolored === key && img.dataset.origSrc) return;
+        if (!src.startsWith('data:image/svg+xml')) { img.classList.add('gi-white'); img.dataset.recolored = key; return; }
+        const out = recolorSvg(src, bg);
+        if (!out) { img.classList.add('gi-white'); img.dataset.recolored = key; return; }
+        img.dataset.origSrc = src; img.dataset.recolored = key; img.classList.remove('gi-white');
+        if (img.getAttribute('src') !== out) img.src = out;
+    }
+    function recolorAll(root) {
+        (root || document).querySelectorAll(RECOLOR_SEL).forEach(recolorIcon);
+        // an icon that left a coloured button (e.g. a shop tab turned off) goes back to normal
+        document.querySelectorAll('img.gi[data-orig-src]').forEach(img => { if (!img.matches(RECOLOR_SEL)) { img.src = img.dataset.origSrc; delete img.dataset.origSrc; delete img.dataset.recolored; } });
+        document.querySelectorAll('img.gi.gi-white').forEach(img => { if (!img.matches(RECOLOR_SEL)) { img.classList.remove('gi-white'); delete img.dataset.recolored; } });
+    }
+    let recolorQueued = false;
+    const queueRecolor = () => { if (recolorQueued) return; recolorQueued = true; setTimeout(() => { recolorQueued = false; recolorAll(); }, 120); };
+    new MutationObserver(muts => {
+        // ignore our own src swaps
+        if (muts.every(m => (m.type === 'attributes' && m.attributeName === 'src') || (m.target.closest && m.target.closest('#scoreboard, #leaderboard-list, .toast-wrap')))) return;
+        queueRecolor();
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'src'] });
+    UI.recolorIcons = recolorAll;
+    setTimeout(recolorAll, 0);
 
-/* ---------- settings ---------- */
-#color-menu { width: min(94vw, 560px); padding: 18px 20px 14px; background: var(--card); border: 4px solid var(--line); border-radius: 14px; }
-#color-menu .set-head { display: flex; align-items: center; gap: 8px; font: 700 22px 'Ubuntu', sans-serif; margin: 0 40px 10px 0; color: var(--ink); }
-#color-menu .set-head img.gi { width: 24px; height: 24px; }
-.set-tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
-.set-tab { flex: 1; min-width: 96px; padding: 8px 6px; border: 2px solid #c9cdd1; border-bottom-width: 4px; border-radius: 8px; background: #fff; color: var(--ink-2); font: 700 13px 'Ubuntu', sans-serif; cursor: pointer; }
-.set-tab.on { border-color: var(--blue); background: #e6f8fd; color: var(--blue-d); }
-.set-pane { display: none; min-height: 250px; }
-.set-pane.on { display: block; }
-.color-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
-#color-menu .color-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 5px 8px; background: #fff; border: 2px solid var(--line-soft); border-radius: 8px; font-size: 13.5px; font-weight: 700; color: var(--ink); cursor: pointer; }
-#color-menu .color-row input[type=color] { width: 40px; height: 26px; border: 2px solid #bbb; border-radius: 5px; padding: 0; background: none; cursor: pointer; }
-#color-menu .color-row input[type=range] { width: 90px; accent-color: var(--blue); }
-.set-row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; }
-#color-menu .reset-btn { margin: 0; padding: 8px 12px; width: auto; border-radius: 7px; }
-#color-menu .gfx-row { margin: 8px 0; font-size: 14px; color: var(--ink); font-weight: 700; }
-#color-menu .gfx-row input { width: 18px; height: 18px; accent-color: var(--blue); }
-#color-menu .gfx-desc { min-height: 0; margin: 6px 0 4px; }
-#color-menu .legal-links { margin-top: 12px; text-align: center; }
-#ig-settings #color-menu { max-height: calc(100vh - 24px); }
-.keys-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; font-size: 14px; color: var(--ink); }
-.keys-grid > span:nth-child(odd) { white-space: nowrap; }
+    // ---------- settings: one window with tabs (menu and in game) ----------
+    window.toggleSettings = function () { igSettings(); };
+    document.querySelectorAll('#color-menu .set-tab').forEach(t => t.addEventListener('click', () => {
+        document.querySelectorAll('#color-menu .set-tab').forEach(x => x.classList.toggle('on', x === t));
+        document.querySelectorAll('#color-menu .set-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === t.dataset.pane));
+        LS.set('setTab', t.dataset.pane);
+    }));
+    { const last = LS.get('setTab', ''); const t = last && document.querySelector(`#color-menu .set-tab[data-pane="${last}"]`); if (t) t.click(); }
+    // the in-game window has its own close button; give the menu's copy one too (it's the same window)
+    {
+        const ov = $('ig-settings'); if (ov) ov.addEventListener('click', e => { if (e.target === ov) igSettings(false); });
+        if (ov && !ov.querySelector('.igs-x')) { const x = document.createElement('button'); x.className = 'igs-x'; x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Close settings'); x.onclick = () => igSettings(false); ov.querySelector('.igs-box').appendChild(x); }
+    }
 
-/* ---------- shop ---------- */
-.shop-balance { display: flex; align-items: center; gap: 6px; background: #fff7dc; border: 2px solid #f0d27a; color: #8a6400; border-radius: 9px; padding: 4px 10px; font: 700 15px 'Ubuntu', sans-serif; }
-.shop-preview { display: flex; align-items: center; justify-content: center; gap: 12px; height: 64px; margin-bottom: 12px; border-radius: 10px; border: 3px solid #444; background: #cdcdcd; background-image: linear-gradient(rgba(0,0,0,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,.07) 1px, transparent 1px); background-size: 22px 22px; }
-.shop-preview small { display: none; }
-#shop-preview-name { font: 700 26px 'Ubuntu', sans-serif; color: #fff; -webkit-text-stroke: 0; text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 2px 0 #000, 0 -2px 0 #000, 2px 0 0 #000, -2px 0 0 #000; }
-.shop-tabs { margin-bottom: 12px; }
-.shop-tab.active { transform: none; }
-.shop-section { margin: 4px 0 14px; }
-.shop-section-head { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 8px; }
-.shop-section-head b { font-size: 16px; }
-.shop-section-head small { color: var(--ink-3); font-weight: 700; font-size: 12.5px; }
-.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; }
-.shop-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #2f3337; border: 3px solid #1f2326; border-radius: 10px; cursor: default; transition: transform .1s, border-color .15s; }
-.shop-card:hover { transform: translateY(-1px); border-color: #4a5157; }
-.shop-card.equipped { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(0, 178, 225, .35); }
-.shop-card .sc-name { font: 700 17px 'Ubuntu', sans-serif; color: #fff; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shop-card .sc-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
-.shop-card .ui-btn { width: 100%; }
-.shop-card .sc-owned { font-size: 11.5px; color: #9aa3ab; font-weight: 700; margin-top: -4px; }
-.shop-note { background: #fff; border: 2px dashed #c9cdd1; border-radius: 10px; padding: 10px 12px; color: var(--ink-2); font-size: 13.5px; font-weight: 700; margin-bottom: 8px; }
-.shop-note.sub-on { border-style: solid; border-color: #f0c040; background: #fffaf0; color: #7a5a00; }
+    // ---------- shop ----------
+    let CATALOGUE = null;
+    const catalogue = () => (CATALOGUE && CATALOGUE.colors) || (typeof shopItems !== 'undefined' && shopItems.colors) || [];
+    fetch('/api/shop').then(r => r.ok ? r.json() : null).then(c => { if (c && c.colors) { CATALOGUE = c; if (isOpen('shop-modal')) renderShop(); } }).catch(() => { });
+    let shopTab = 'colors', previewColor = null;
+    window.openShop = function (tab) {
+        if (!prof()) { UI.toast(`${icon('lock')} Log in to use the shop`, 'bad'); return; }
+        shopTab = tab === 'skins' ? 'skins' : 'colors'; previewColor = null;
+        document.querySelectorAll('.shop-tab').forEach(b => b.classList.toggle('active', (b.getAttribute('onclick') || '').includes(shopTab)));
+        openModal('shop-modal'); renderShop();
+    };
+    window.openLibrary = window.openShop;
+    window.switchTab = function (tab, btn) {
+        shopTab = tab;
+        document.querySelectorAll('.shop-tab').forEach(b => b.classList.toggle('active', btn ? b === btn : (b.getAttribute('onclick') || '').includes(tab)));
+        renderShop();
+    };
+    window.renderShopContent = () => renderShop();
+    function shopSend(type, id, category) {
+        if (typeof ws === 'undefined' || !ws || ws.readyState !== 1) { UI.toast('Not connected', 'bad'); return; }
+        wsSendObj({ type, category: category || 'colors', itemId: id });
+    }
+    function setPreview(color) {
+        const p = prof() || {};
+        const name = ($('nameInput') && $('nameInput').value.trim()) || p.username || 'Tank';
+        const el = $('shop-preview-name'); if (!el) return;
+        const a = window.nameStyleAttr ? nameStyleAttr(color || p.selected_color || '#ffffff') : { cls: '', style: '' };
+        el.className = a.cls; el.setAttribute('style', a.style + (a.cls ? ';text-shadow:none;filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000)' : ''));
+        el.textContent = name;
+    }
+    function renderShop() {
+        const box = $('shop-content'), p = prof(); if (!box || !p) return;
+        $('shop-coins').textContent = fmt(p.coins);
+        setPreview(previewColor);
+        $('shop-preview').style.display = shopTab === 'colors' ? '' : 'none';
+        if (shopTab === 'skins') { renderSkinShop(box, p); return; }
+        let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
+        const sub = isSub(p), items = catalogue();
+        const card = it => {
+            const eq = (p.selected_color || '#ffffff') === it.id, owned = it.id === '#ffffff' || (it.sub ? sub : un.includes(it.id));
+            let btn;
+            if (owned) btn = `<button class="ui-btn grey sm" data-act="wardrobe">${eq ? 'Wearing' : 'Owned'} · Wardrobe</button>`;
+            else if (it.sub) btn = `<button class="ui-btn gold sm" disabled>${icon('lock')} Subscribers</button>`;
+            else { const ok = (p.coins || 0) >= it.cost; btn = `<button class="ui-btn green sm" data-act="buy" data-id="${esc(it.id)}" data-cost="${it.cost}" ${ok ? '' : 'disabled title="Not enough coins"'}>${icon('coin')} ${fmt(it.cost)}</button>`; }
+            const a = window.nameStyleAttr ? nameStyleAttr(it.id) : { cls: '', style: `color:${it.id}` };
+            return `<div class="shop-card${eq ? ' equipped' : ''}" data-id="${esc(it.id)}"><span class="sc-name ${a.cls ? 'nm-fancy ' + a.cls : ''}" style="${a.style}">${esc(it.name)}</span>${btn}</div>`;
+        };
+        const sec = (title, note, list) => list.length ? `<div class="shop-section"><div class="shop-section-head"><b>${title}</b><small>${note}</small></div><div class="shop-grid">${list.map(card).join('')}</div></div>` : '';
+        box.innerHTML =
+            sec('Classic', '5,000 coins each', [{ id: '#ffffff', name: 'White', cost: 0, tier: 'classic' }, ...items.filter(i => i.tier === 'classic')]) +
+            sec('Exotic', '12,500 coins · two-tone gradients', items.filter(i => i.tier === 'exotic')) +
+            `<div class="shop-section"><div class="shop-section-head"><b>Animated</b><small>${sub ? 'included with your subscription' : 'subscriber-only'}</small></div>` +
+            `<div class="shop-note${sub ? ' sub-on' : ''}">${sub ? `★ Subscription active until ${new Date(p.sub_until).toLocaleDateString()} – every animated colour is yours.` : '★ Animated and shiny names come with the Ditanks subscription, which is coming soon.'}</div>` +
+            `<div class="shop-grid">${items.filter(i => i.tier === 'animated').map(card).join('')}</div></div>`;
+    }
+    document.addEventListener('click', e => {
+        const b = e.target.closest('#shop-content [data-act]'); if (!b) return;
+        const id = b.dataset.id;
+        if (b.dataset.act === 'wardrobe') { UI.openProfile('wardrobe'); return; }   // what you own is worn from the Wardrobe
+        if (b.dataset.act === 'buy') {
+            const cost = +b.dataset.cost;
+            if (cost >= 10000 && !b.dataset.sure) {                                     // big purchases ask once
+                b.dataset.sure = '1'; b.innerHTML = 'Confirm?'; b.classList.replace('green', 'gold');
+                setTimeout(() => { if (b.isConnected) renderShop(); }, 3000); return;
+            }
+            shopSend('buy_item', id, b.dataset.cat);
+            if (b.dataset.cat === 'skins') UI.toast(`${icon('check')} Bought – wear it from your Wardrobe`, 'good', 2400);
+        }
+    });
+    document.addEventListener('mouseover', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && c.dataset.id !== previewColor) { previewColor = c.dataset.id; setPreview(previewColor); } });
+    document.addEventListener('mouseout', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && !c.contains(e.relatedTarget)) { previewColor = null; setPreview(null); } });
 
-/* ---------- name colours: two-tone (exotic) and animated (subscriber) ---------- */
-.nm-fancy { -webkit-background-clip: text; background-clip: text; color: transparent !important; -webkit-text-fill-color: transparent; background-size: 200% 100%; }
-.nm-fx-rainbow { background-image: linear-gradient(90deg, #ff4d4d, #ffb84d, #fff04d, #4dff88, #4dc3ff, #a64dff, #ff4d4d); animation: nmSlide 3s linear infinite; }
-.nm-fx-gold { background-image: linear-gradient(100deg, #b8860b 0%, #ffd84d 35%, #fffbe6 50%, #ffd84d 65%, #b8860b 100%); animation: nmSlide 2.4s linear infinite; }
-.nm-fx-neon { background-image: linear-gradient(90deg, #39ff14, #a8ff8a, #39ff14); animation: nmSlide 2s linear infinite, nmGlow 1.4s ease-in-out infinite alternate; }
-.nm-fx-fire { background-image: linear-gradient(90deg, #ff2a00, #ff7a00, #ffe14d, #ff7a00, #ff2a00); animation: nmSlide 1.6s linear infinite; }
-.nm-fx-galaxy { background-image: linear-gradient(90deg, #7b2ff7, #2fb8ff, #f72fd6, #7b2ff7); animation: nmSlide 4s linear infinite; }
-.nm-fx-frost { background-image: linear-gradient(100deg, #8fe9ff 0%, #ffffff 45%, #8fe9ff 55%, #4fb7e8 100%); animation: nmSlide 2.8s linear infinite; }
-@keyframes nmSlide { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
-@keyframes nmGlow { from { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #39ff14); } to { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 7px #39ff14); } }
-.sb-text .nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+    // ---------- tank skins: shop cards, the Wardrobe, holiday badges ----------
+    const RARITY_ORDER = ['legendary', 'epic', 'rare', 'uncommon', 'common'];
+    const skinList = () => ((CATALOGUE && CATALOGUE.skins) || (window.SHOP_DATA && SHOP_DATA.skins) || []);
+    const ownedSkinIds = p => { try { const a = Array.isArray(p.unlocked_skins) ? p.unlocked_skins : JSON.parse(p.unlocked_skins || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+    // event badge: the holiday's picture with the year on top
+    const HOLIDAY = {
+        isWinter: { name: 'Winter', col: '#3fa9f5', svg: '<g stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="M12 3l-2 2M12 3l2 2M12 21l-2-2M12 21l2-2"/></g>' },
+        isValentines: { name: "Valentine's", col: '#ff5e9a', svg: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="#fff"/>' },
+        isSummer: { name: 'Summer', col: '#ff9f1c', svg: '<circle cx="12" cy="12" r="4.5" fill="#fff"/><g stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></g>' },
+        isHalloween: { name: 'Halloween', col: '#f57c00', svg: '<path d="M12 7c-5 0-7.5 3-7.5 6.5S7 20 12 20s7.5-3 7.5-6.5S17 7 12 7z" fill="#fff"/><path d="M12 7c0-2 1-3.5 3-4" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M8.5 12l1.5 1.5L11.5 12M12.5 12l1.5 1.5 1.5-1.5M8.5 16.5c2 1.3 5 1.3 7 0" stroke="#f57c00" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' }
+    };
+    function holidayBadge(s) {
+        const k = Object.keys(HOLIDAY).find(f => s[f]); if (!k) return '';
+        const h = HOLIDAY[k];
+        return `<div class="sk-holiday" style="--hc:${h.col}" title="${esc(h.name)} ${s.holidayYear || ''} event skin – limited">${s.holidayYear ? `<b>${esc(s.holidayYear)}</b>` : ''}<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">${h.svg}</svg></div>`;
+    }
+    const skinCanvas = (id, size) => `<canvas class="sk-cv" data-skin="${esc(id || '')}" width="${size}" height="${size}"></canvas>`;
+    function skinCard(s, foot, extraCls) {
+        return `<div class="sk-card r-${esc(s.rarity)}${extraCls ? ' ' + extraCls : ''}" data-id="${esc(s.id)}">
+            ${holidayBadge(s)}${s.event ? '<span class="sk-limited">Limited</span>' : ''}
+            <div class="sk-art">${skinCanvas(s.id, 168)}</div>
+            <div class="sk-band"><b>${esc(s.name)}</b><small>${esc(s.rarityName || s.rarity)}</small></div>
+            <div class="sk-foot">${foot}</div></div>`;
+    }
+    function renderSkinShop(box, p) {
+        const owned = ownedSkinIds(p), list = skinList().filter(s => s.onSale || owned.includes(s.id))
+            .sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.cost - a.cost || a.name.localeCompare(b.name));
+        if (!list.length) { box.innerHTML = '<div class="shop-note">No skins in the shop right now.</div>'; return; }
+        box.innerHTML = `<div class="shop-note">Skins show on your tank's body for everyone to see. Wear the ones you own from your <a href="#" data-act="wardrobe">Wardrobe</a>.</div>
+            <div class="sk-grid">${list.map(s => {
+                let foot;
+                if (owned.includes(s.id)) foot = `<button class="ui-btn grey sm" data-act="wardrobe">${p.selected_skin === s.id ? 'Wearing' : 'Owned'} · Wardrobe</button>`;
+                else { const ok = (p.coins || 0) >= s.cost; foot = `<button class="ui-btn green sm" data-act="buy" data-cat="skins" data-id="${esc(s.id)}" data-cost="${s.cost}" ${ok ? '' : 'disabled title="Not enough coins"'}>${icon('coin')} ${fmt(s.cost)}</button>`; }
+                return skinCard(s, foot, owned.includes(s.id) ? 'owned' : '');
+            }).join('')}</div>`;
+        paintSkins(box);
+    }
+    // ---------- the Wardrobe (profile card): wear what you own ----------
+    function renderWardrobe() {
+        const box = $('pf-wardrobe'), p = prof(); if (!box) return;
+        if (!p) { box.innerHTML = '<div class="empty-note">Log in to use your Wardrobe.</div>'; return; }
+        const owned = ownedSkinIds(p), skins = skinList().filter(s => owned.includes(s.id)).sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || a.name.localeCompare(b.name));
+        const cur = p.selected_skin && owned.includes(p.selected_skin) ? p.selected_skin : '';
+        const none = `<div class="sk-card r-none${cur ? '' : ' on'}" data-wear-skin="">
+            <div class="sk-art">${skinCanvas('', 168)}</div><div class="sk-band"><b>No skin</b><small>Plain</small></div>
+            <div class="sk-foot">${cur ? '<button class="ui-btn sm" data-wear-skin="">Wear</button>' : '<button class="ui-btn grey sm" disabled>Wearing</button>'}</div></div>`;
+        let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
+        const sub = isSub(p), cols = [{ id: '#ffffff', name: 'White' }, ...catalogue().filter(c => c.sub ? sub : un.includes(c.id))];
+        const curCol = p.selected_color || '#ffffff';
+        const colCard = c => {
+            const a = window.nameStyleAttr ? nameStyleAttr(c.id) : { cls: '', style: `color:${c.id}` }, on = curCol === c.id;
+            return `<button type="button" class="wr-col${on ? ' on' : ''}" data-wear-color="${esc(c.id)}" ${on ? 'aria-pressed="true"' : ''}><span class="sc-name ${a.cls ? 'nm-fancy ' + a.cls : ''}" style="${a.style}">${esc(c.name || c.id)}</span><small>${on ? 'Wearing' : 'Wear'}</small></button>`;
+        };
+        box.innerHTML = `
+            <div class="set-sub">Tank skins <small class="wr-count">${skins.length} owned</small></div>
+            <div class="sk-grid">${none}${skins.map(s => skinCard(s, s.id === cur ? '<button class="ui-btn grey sm" disabled>Wearing</button>' : `<button class="ui-btn sm" data-wear-skin="${esc(s.id)}">Wear</button>`, s.id === cur ? 'on' : '')).join('')}</div>
+            ${skins.length ? '' : `<div class="pf-empty">You don't own any skins yet. <a href="#" data-shop="skins">Browse the shop</a></div>`}
+            <div class="set-sub">Name colours <small class="wr-count">${cols.length} owned</small></div>
+            <div class="wr-cols">${cols.map(colCard).join('')}</div>
+            <div class="wr-more"><button type="button" class="ui-btn green sm" data-shop="skins">${icon('shop')} Get more in the shop</button></div>`;
+        paintSkins(box);
+    }
+    document.addEventListener('click', e => {
+        const w = e.target.closest('[data-wear-skin]'), c = e.target.closest('[data-wear-color]'), sh = e.target.closest('[data-shop]');
+        if (sh) { e.preventDefault(); openShop(sh.dataset.shop); return; }
+        if (w && w.closest('#pf-wardrobe')) { const id = w.dataset.wearSkin; if (id === (prof() || {}).selected_skin) return; shopSend('equip_item', id, 'skins'); return; }
+        if (c && c.closest('#pf-wardrobe')) { if (c.dataset.wearColor === ((prof() || {}).selected_color || '#ffffff')) return; shopSend('equip_item', c.dataset.wearColor, 'colors'); }
+        const wl = e.target.closest('#shop-content a[data-act="wardrobe"]'); if (wl) { e.preventDefault(); UI.openProfile('wardrobe'); }
+    });
+    // skin previews: drawn once, and the moving ones keep moving while their window is open
+    let skinAnim = 0;
+    function paintSkins(root) {
+        const draw = () => {
+            const cvs = [...document.querySelectorAll('#shop-content canvas.sk-cv, #pf-wardrobe canvas.sk-cv')].filter(cv => cv.offsetParent);
+            if (!cvs.length) { skinAnim = 0; return; }
+            const t = performance.now();
+            for (const cv of cvs) if (typeof drawSkinPreview === 'function' && (!cv.dataset.drawn || cv.dataset.anim === '1')) {
+                const id = cv.dataset.skin, art = typeof SKIN_ART !== 'undefined' ? SKIN_ART.get(id) : null;
+                drawSkinPreview(cv, id || null, t);
+                const ready = !id || (art && (!art.disc || art.disc.ready) && (!art.spin || art.spin.ready) && (!art.back || art.back.ready));
+                if (ready) { cv.dataset.drawn = '1'; cv.dataset.anim = art && art.spin ? '1' : '0'; }
+            }
+            skinAnim = requestAnimationFrame(draw);
+        };
+        if (typeof setSkinCatalog === 'function') setSkinCatalog(skinList());
+        if (!skinAnim) skinAnim = requestAnimationFrame(draw);
+    }
 
-/* ---------- achievements ---------- */
-#achievement-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; max-height: none; overflow: visible; }
-.achievement-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: #fff; border: 3px solid var(--line-soft); border-radius: 12px; opacity: 1; min-width: 0; }
-.achievement-card .achievement-badge { width: 52px; height: 52px; position: relative; }
-/* tiers: the card's background and the badge itself take the tier's metal; not earned yet = a silhouette */
-.achievement-badge.tb-none svg { filter: brightness(0) opacity(.2); }
-.achievement-badge.tb-bronze svg { filter: grayscale(1) sepia(1) saturate(2.4) hue-rotate(-14deg) brightness(.92) contrast(1.15) drop-shadow(0 2px 0 rgba(110, 60, 20, .35)); }
-.achievement-badge.tb-silver svg { filter: grayscale(1) brightness(1.12) contrast(1.15) drop-shadow(0 2px 0 rgba(80, 90, 100, .35)); }
-.achievement-badge.tb-gold svg { filter: grayscale(1) sepia(1) saturate(4.5) hue-rotate(4deg) brightness(1.08) contrast(1.05) drop-shadow(0 2px 0 rgba(150, 105, 0, .35)); }
-.achievement-badge.tb-diamond svg { filter: grayscale(1) sepia(1) saturate(3.2) hue-rotate(150deg) brightness(1.15) contrast(1.05) drop-shadow(0 0 4px rgba(80, 220, 255, .8)); }
-.achievement-card.tier-bronze { border-color: #b8743f; background: linear-gradient(135deg, #fbeee2, #f1d6bd); }
-.achievement-card.tier-silver { border-color: #9aa4ad; background: linear-gradient(135deg, #f8fafb, #e1e6ea); }
-.achievement-card.tier-gold { border-color: #e0a800; background: linear-gradient(135deg, #fff9e0, #ffe9a3); }
-.achievement-card.tier-diamond { border-color: #38c3e6; background: linear-gradient(135deg, #effcff, #c9f1fb 55%, #e6f6ff); box-shadow: 0 0 0 2px rgba(56, 195, 230, .18); }
-.achievement-card.locked .achievement-name { color: var(--ink-2); }
-.ach-tier { display: inline-block; vertical-align: 2px; font: 700 10.5px 'Ubuntu', sans-serif; text-transform: uppercase; letter-spacing: .05em; padding: 1px 6px; border-radius: 6px; color: #fff; }
-.ach-tier.t-bronze, .ach-prog i.t-bronze, .pip.t-bronze { background: #b8743f; }
-.ach-tier.t-silver, .ach-prog i.t-silver, .pip.t-silver { background: #8d979f; }
-.ach-tier.t-gold, .ach-prog i.t-gold, .pip.t-gold { background: #e0a800; }
-.ach-tier.t-diamond, .ach-prog i.t-diamond, .pip.t-diamond { background: #26b5da; }
-.ach-prog { height: 7px; border-radius: 5px; background: rgba(0, 0, 0, .1); overflow: hidden; margin: 5px 0 3px; }
-.ach-prog i { display: block; height: 100%; border-radius: 5px; transition: width .4s; }
-.ach-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 700 11.5px 'Ubuntu', sans-serif; color: var(--ink-3); }
-.ach-meta span:last-child { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-.ach-meta img.gi { width: 13px; height: 13px; }
-.ach-pips { display: inline-flex; gap: 3px; }
-.pip { width: 9px; height: 9px; border-radius: 50%; background: rgba(0, 0, 0, .14); }
-.achievement-info { min-width: 0; flex: 1; }
-.achievement-name { font-weight: 700; font-size: 15px; color: var(--ink); }
-.achievement-desc { color: var(--ink-2); font-size: 13px; line-height: 1.3; }
-.achievement-date { color: #a07a00; font-size: 11.5px; font-weight: 700; margin-top: 2px; }
-.ach-progress { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-weight: 700; color: var(--ink-2); font-size: 14px; }
-.ach-bar { flex: 1; height: 12px; border-radius: 7px; background: #dfe3e6; border: 2px solid #c6cbcf; overflow: hidden; }
-.ach-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffcf3f, #ff9f1a); transition: width .4s; }
+    // ---------- achievements: four tiers each (bronze, silver, gold, diamond) ----------
+    const TIER_KEYS = ['bronze', 'silver', 'gold', 'diamond'], TIER_NAMES = ['Bronze', 'Silver', 'Gold', 'Diamond'];
+    const achDefs = () => (typeof achievementsData !== 'undefined' && Array.isArray(achievementsData) ? achievementsData : []).filter(a => a && Array.isArray(a.tiers));
+    const achRows = () => (typeof unlockedAchievements !== 'undefined' && Array.isArray(unlockedAchievements) ? unlockedAchievements : []);
+    const rowId = r => r && (r.id || r.achievement_id);
+    // highest tier reached (0–3), -1 for none; and when it was reached
+    function achTier(a) {
+        const have = new Map(achRows().map(r => [rowId(r), r]));
+        let t = -1, at = 0; a.tiers.forEach((T, i) => { const r = have.get(T.id); if (r) { t = i; at = Math.max(at, r.unlocked_at || 0); } });
+        return { t, at };
+    }
+    const achVal = (a, v) => a.unit === 'time' ? dur(v / 1000) : fmt(v);
+    const badgeHtml = (a, t, cls) => {
+        const B = typeof ACHIEVEMENT_BADGES !== 'undefined' ? ACHIEVEMENT_BADGES : {};
+        return `<div class="achievement-badge ${t < 0 ? 'tb-none' : 'tb-' + TIER_KEYS[t]}${cls ? ' ' + cls : ''}">${B[a.badge] || B.star || ''}</div>`;
+    };
+    function achCard(a) {
+        const { t, at } = achTier(a), done = t >= a.tiers.length - 1, next = a.tiers[Math.min(t + 1, a.tiers.length - 1)];
+        const prog = window.achievementProgress || {}, v = prog[a.id];
+        const pct = v == null ? null : done ? 100 : Math.max(0, Math.min(100, v / next.goal * 100));
+        const pips = a.tiers.map((T, i) => `<i class="pip ${i <= t ? 'on t-' + T.key : ''}" title="${esc(T.name)}: ${esc(T.description)} (+${fmt(T.reward)} coins)"></i>`).join('');
+        return `<div class="achievement-card ${t < 0 ? 'locked' : 'unlocked tier-' + TIER_KEYS[t]}">
+            ${badgeHtml(a, t)}
+            <div class="achievement-info">
+                <div class="achievement-name">${esc(a.name)}${t >= 0 ? ` <span class="ach-tier t-${TIER_KEYS[t]}">${TIER_NAMES[t]}</span>` : ''}</div>
+                <div class="achievement-desc">${done ? esc(a.tiers[t].description) + ' · all tiers done' : esc(next.description)}</div>
+                ${pct == null ? '' : `<div class="ach-prog"><i class="${done ? 't-' + TIER_KEYS[t] : 't-' + next.key}" style="width:${pct.toFixed(1)}%"></i></div>`}
+                <div class="ach-meta"><span class="ach-pips">${pips}</span>${done ? `<span>${at ? 'Completed ' + esc(new Date(at).toLocaleDateString()) : 'Completed'}</span>`
+                    : `<span>${v != null ? `${achVal(a, Math.min(v, next.goal))} / ${achVal(a, next.goal)} · ` : ''}${icon('coin')} +${fmt(next.reward)}</span>`}</div>
+            </div></div>`;
+    }
+    function achCounts() {
+        const defs = achDefs(), ids = new Set(defs.flatMap(a => a.tiers.map(T => T.id)));
+        return { got: achRows().filter(r => ids.has(rowId(r))).length, total: ids.size };
+    }
+    function renderAchievements() {
+        const list = $('achievement-list'); if (!list) return;
+        const defs = achDefs();
+        // furthest along first: highest tier, then closest to the next one
+        const prog = window.achievementProgress || {};
+        const score = a => { const { t } = achTier(a), n = a.tiers[Math.min(t + 1, 3)], v = prog[a.id] || 0; return t * 10 + Math.min(v / n.goal, 0.99) * 9; };
+        list.innerHTML = [...defs].sort((a, b) => score(b) - score(a)).map(achCard).join('') || '<div class="empty-note">No achievements yet.</div>';
+        const { got, total } = achCounts();
+        $('ach-bar-fill').style.width = (total ? got / total * 100 : 0) + '%';
+        $('ach-progress-text').textContent = `${got} / ${total} tiers`;
+    }
+    UI.renderAchievements = renderAchievements;
+    const achOpen = () => isOpen('profile-modal') && pfTab === 'ach';
+    async function showAchievementsTab() {
+        renderAchievements();
+        try { if (typeof loadAchievements === 'function') { await loadAchievements(); if (achOpen()) renderAchievements(); updateAchCount(); } } catch (e) { }
+    }
+    window.openAchievements = () => UI.openProfile('ach');                // achievements are a tab of the profile card
+    window.closeAchievements = () => closeModal('profile-modal');
+    window.showAchievementPopup = function (a, progress) {
+        if (!a) return;
+        try {
+            if (typeof unlockedAchievements !== 'undefined' && !unlockedAchievements.some(x => rowId(x) === a.id)) unlockedAchievements.push({ id: a.id, unlocked_at: Date.now() });
+            if (progress) window.achievementProgress = Object.assign(window.achievementProgress || {}, progress);
+        } catch (e) { }
+        updateAchCount();
+        if (achOpen()) renderAchievements();
+        const feed = $('achievement-feed'); if (!feed) return;
+        const t = Math.max(0, Math.min(3, a.tier | 0)), def = achDefs().find(d => d.id === a.base) || { badge: a.badge };
+        const el = document.createElement('div'); el.className = 'achievement-popup ap-' + TIER_KEYS[t];
+        el.innerHTML = `${badgeHtml(def, t)}<div><div class="ap-label">${esc(a.tierName || TIER_NAMES[t])} achievement</div><div class="ap-name">${esc(a.name)}</div><div class="ap-desc">${esc(a.description || '')}</div>${a.reward ? `<div class="ap-reward">${icon('coin')} +${fmt(a.reward)} coins</div>` : ''}</div>`;
+        feed.appendChild(el); setTimeout(() => el.remove(), 5500);
+    };
 
-/* ---------- notices (achievements, toasts): the menu's look ---------- */
-#achievement-feed { right: 16px; top: 16px; }
-.achievement-popup {
-    width: 330px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px;
-    background: #fff; border: 4px solid var(--line); border-left-width: 4px; box-shadow: var(--shadow); color: var(--ink);
-    animation: achievementIn .35s ease, achievementOut .35s ease 4.65s forwards;
-}
-.achievement-popup .achievement-badge { width: 46px; height: 46px; }
-.achievement-popup .ap-label { color: #b38600; font: 700 12px 'Ubuntu', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
-.achievement-popup .ap-name { font: 700 17px 'Ubuntu', sans-serif; color: var(--ink); margin-top: 1px; }
-.achievement-popup .ap-desc { font-size: 13px; color: var(--ink-2); margin-top: 1px; }
-.achievement-popup .ap-reward { display: flex; align-items: center; gap: 4px; margin-top: 3px; font: 700 13px 'Ubuntu', sans-serif; color: #a07a00; }
-.achievement-popup .ap-reward img.gi { width: 15px; height: 15px; }
-.achievement-popup.ap-bronze { border-color: #b8743f; } .achievement-popup.ap-bronze .ap-label { color: #9a5a2a; }
-.achievement-popup.ap-silver { border-color: #9aa4ad; } .achievement-popup.ap-silver .ap-label { color: #6f7a83; }
-.achievement-popup.ap-gold { border-color: #e0a800; }
-.achievement-popup.ap-diamond { border-color: #38c3e6; } .achievement-popup.ap-diamond .ap-label { color: #1795b8; }
-.ui-toast .kt-text { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.ui-toast .kt-bounty { display: inline-flex; align-items: center; gap: 4px; color: #a07a00; }
-.ui-toast .kt-bounty { gap: 2px; }
-.ui-toast .kt-login { color: var(--ink-3); font-weight: 700; }
-.ui-toast .lb-bot { font-size: 10px; }
-#ui-toasts { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 9998; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
-.ui-toast { display: flex; align-items: center; gap: 8px; background: #fff; color: var(--ink); border: 3px solid var(--line); border-radius: 10px; padding: 7px 14px; font: 700 14px 'Ubuntu', sans-serif; box-shadow: 0 6px 16px rgba(0, 0, 0, .3); animation: toastIn .2s ease; }
-.ui-toast.good { border-color: #2a8f45; } .ui-toast.bad { border-color: var(--red-d); } .ui-toast.gold { border-color: var(--gold-d); }
-.ui-toast img.gi { width: 18px; height: 18px; }
-.ui-toast.out { animation: toastOut .25s ease forwards; }
-@keyframes toastIn { from { opacity: 0; transform: translateY(-8px); } }
-@keyframes toastOut { to { opacity: 0; transform: translateY(-8px); } }
+    // ---------- kill notices (top of the screen, like the auto-fire notice) ----------
+    UI.onKill = function (d) {
+        if (!d) return;
+        const name = `<b>${esc(d.name || 'a tank')}</b>`;
+        if (d.bounty > 0) {           // tanks with 1,000,000+ score: a gold notice with the bounty
+            const coins = `<span class="kt-bounty">${icon('coin')}${fmt(d.bounty)}</span>`;
+            UI.toast(`<span class="kt-text">You've destroyed ${name} at ${fmt(d.score)}! ${coins}${d.paid ? '' : ' <small class="kt-login">(log in to collect)</small>'}</span>`, 'gold', 3200);
+        } else UI.toast(`<span class="kt-text">You've killed ${name}</span>`, 'good', 1800);
+    };
 
-/* ---------- death summary: a see-through stat screen over the arena ---------- */
-#death-screen { background: rgba(28, 32, 36, .5); align-items: flex-start; overflow-y: auto; padding: 18px 12px 24px; box-sizing: border-box; color: #fff; text-align: left; }
-.ds-wrap { width: min(520px, 100%); margin: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; }
-.ds-wrap, .ds-wrap small, .ds-wrap span, .ds-wrap b { text-shadow: 0 2px 0 rgba(0,0,0,.55), 0 0 6px rgba(0,0,0,.35); }
-.ds-headline { text-align: center; }
-.ds-title { font: 700 20px 'Ubuntu', sans-serif; color: #fff; margin: 0; }
-.ds-killer { margin-top: 2px; font: 700 30px 'Ubuntu', sans-serif; color: #fff; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-killer .ds-ktank { font-size: 16px; color: #dfe4e8; }
-.ds-killer .lb-bot { text-shadow: none; vertical-align: 5px; }
-.ds-killer:empty { display: none; }
-#death-screen.no-killer .ds-title { font-size: 30px; }
-.ds-body { display: flex; align-items: center; justify-content: center; gap: 40px; width: 100%; margin-top: 4px; }
-.ds-stats { display: grid; grid-template-columns: auto auto; column-gap: 16px; row-gap: 4px; align-items: baseline; }
-.ds-stat { display: contents; }
-.ds-stat small { font: 700 18px 'Ubuntu', sans-serif; color: #e3e7ea; }
-.ds-stat small::after { content: ':'; }
-.ds-stat span { font: 700 20px 'Ubuntu', sans-serif; color: #fff; }
-.ds-tank { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.ds-tank canvas { width: 112px; height: 112px; border-radius: 10px; border: 3px solid rgba(0,0,0,.35); background: linear-gradient(#ee6166 0 55%, #d14b50 55% 100%); }
-.ds-tank-name { font: 700 16px 'Ubuntu', sans-serif; color: #fff; }
-.ds-reward { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; }
-.ds-reward:empty { display: none; }
-.ds-coins { display: flex; align-items: center; gap: 6px; color: #ffd84d; animation: dsPop .35s ease-out; }
-.ds-coins img.gi { width: 24px; height: 24px; }
-.ds-coins b { font: 700 22px 'Ubuntu', sans-serif; color: #ffd84d; }
-.ds-coins small { font: 700 14px 'Ubuntu', sans-serif; color: #e3e7ea; }
-.ds-best { font: 700 15px 'Ubuntu', sans-serif; color: #ffd84d; animation: dsPop .35s .1s both ease-out; }
-@keyframes dsPop { from { transform: scale(.9); opacity: 0; } }
-.ds-actions { display: flex; gap: 10px; margin-top: 4px; width: min(420px, 100%); }
-.ds-actions .ui-btn { min-height: 48px; text-shadow: none; }
-.ds-again { flex: 1; font-size: 20px; }
-.ds-spec { width: 54px; padding: 0; }
-.ds-menu { padding: 0 18px; font-size: 15px; }
-.ds-keys { font-size: 12px; color: #dfe4e8; margin-top: 2px; }
-.ds-keys kbd { text-shadow: none; }
-.ds-login { width: min(460px, 100%); background: #fff; color: var(--ink); border: 4px solid var(--line); border-radius: 14px; padding: 12px 16px 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, .35); animation: dsSlide .35s ease; text-align: left; }
-.ds-login, .ds-login * { text-shadow: none !important; }
-@keyframes dsSlide { from { transform: translateY(8px); opacity: 0; } }
-.dsl-head { display: flex; align-items: center; gap: 8px; font: 700 16px 'Ubuntu', sans-serif; margin-bottom: 8px; }
-.dsl-perks { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 5px; font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
-.dsl-perks li { display: flex; align-items: center; gap: 8px; }
-.dsl-perks img.gi { width: 17px; height: 17px; flex-shrink: 0; }
-.dsl-btns { display: flex; gap: 8px; }
-.dsl-btns .auth-btn { margin: 0; padding: 9px 10px; font-size: 14px; }
-#death-screen #ad-death { text-align: center; }
-@media (max-width: 520px) { .ds-body { gap: 20px; } .ds-stat small { font-size: 16px; } .ds-stat span { font-size: 18px; } .ds-tank canvas { width: 92px; height: 92px; } .ds-killer { font-size: 25px; } }
-#spectate-bar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 210; display: flex; align-items: center; gap: 12px; background: #fff; color: var(--ink); border: 4px solid var(--line); border-radius: 12px; padding: 6px 8px 6px 14px; font: 700 15px 'Ubuntu', sans-serif; box-shadow: var(--shadow); }
+    // ---------- active powerups: a notice per powerup on the left, with what it does and a countdown ----------
+    const PU_FX = { movementSpeed: '+50% movement speed', reload: '+50% fire rate', damage: '+50% bullet damage', fov: '+30% view distance',
+        bulletSpeed: '+50% bullet speed', forceField: 'Damages anything that comes close', maxHealth: '+50% max health', healthRegen: 'Heals 10% of your health a second' };
+    const puState = { src: null, at: 0, left: {}, total: {} };
+    function puLeft(now) {
+        const st = typeof myStats !== 'undefined' ? myStats : null, pw = st && st.powerups;
+        if (st !== puState.src) {          // a new playerStats message: the server sends milliseconds left
+            puState.src = st; puState.at = now; puState.left = {};
+            for (const k in pw || {}) { const v = Number(pw[k]); if (!(v > 0)) continue; const ms = v > 1e12 ? v - Date.now() : v; if (ms > 0) puState.left[k] = ms; }
+        }
+        const out = [];
+        for (const k in puState.left) {
+            const ms = puState.left[k] - (now - puState.at); if (ms <= 0) continue;
+            // the full length: 30 s, or longer if this one started with more (picked up again while running)
+            puState.total[k] = Math.max(puState.total[k] && ms <= puState.total[k] ? puState.total[k] : 0, ms, 30000);
+            out.push([k, ms]);
+        }
+        for (const k in puState.total) if (!puState.left[k] || puState.left[k] - (now - puState.at) <= 0) delete puState.total[k];
+        return out.sort((a, b) => a[1] - b[1]);
+    }
+    function renderPowerups() {
+        const box = $('powerup-list'); if (!box) return;
+        const alive = typeof myId !== 'undefined' && myId != null && !(typeof isWorldMode !== 'undefined' && isWorldMode) && $('game-ui') && getComputedStyle($('game-ui')).display !== 'none';
+        const list = alive ? puLeft(performance.now()) : [];
+        if (!list.length) { if (box.childElementCount) box.innerHTML = ''; box.style.display = 'none'; return; }
+        box.style.display = '';
+        const names = typeof POWERUP_NAMES !== 'undefined' ? POWERUP_NAMES : {};
+        const seen = new Set();
+        for (const [k, ms] of list) {
+            seen.add(k);
+            let el = box.querySelector(`[data-pu="${k}"]`);
+            if (!el) {
+                const col = typeof powerupColor === 'function' ? powerupColor(k) : '#fff';
+                el = document.createElement('div'); el.className = 'pu-card'; el.dataset.pu = k; el.style.setProperty('--pu', col);
+                el.innerHTML = `<i class="pu-dot"></i><div class="pu-txt"><div class="pu-top"><b>${esc(names[k] || k)}</b><span class="pu-time"></span></div><small>${esc(PU_FX[k] || 'Powerup')}</small><div class="pu-bar"><i></i></div></div>`;
+                box.appendChild(el);
+            }
+            const sec = Math.ceil(ms / 1000);
+            el.querySelector('.pu-time').textContent = sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : sec + 's';
+            el.querySelector('.pu-bar i').style.width = Math.max(0, Math.min(100, ms / (puState.total[k] || 30000) * 100)).toFixed(1) + '%';
+            el.classList.toggle('ending', ms < 5000);
+        }
+        for (const el of [...box.children]) if (!seen.has(el.dataset.pu)) el.remove();
+        // soonest to run out on top; nodes are only moved when the order changes (moving one restarts its animation)
+        const order = list.map(x => x[0]);
+        if ([...box.children].some((el, i) => el.dataset.pu !== order[i])) for (const k of order) box.appendChild(box.querySelector(`[data-pu="${k}"]`));
+        // sits just above the stat bars (bottom left); on a touch screen, below the top-left buttons
+        const sp = $('stats-panel'), touch = document.documentElement.classList.contains('touch');
+        if (!touch && sp && getComputedStyle(sp).display !== 'none') {
+            const r = sp.getBoundingClientRect();
+            box.style.top = ''; box.style.bottom = Math.max(12, innerHeight - r.top + 10) + 'px';
+        } else { box.style.bottom = ''; box.style.top = '50%'; }
+        // the tank upgrade choices (top left) stay visible: the notices move to their right while they're up
+        const up = $('upgrades-panel'), ur = up && up.childElementCount && getComputedStyle(up).display !== 'none' ? up.getBoundingClientRect() : null;
+        box.style.left = ur && ur.width ? Math.round(ur.right + 10) + 'px' : '';
+    }
+    setInterval(renderPowerups, 200);
 
-/* ---------- profile ---------- */
-.pf-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
-.pf-head .acc-avatar { width: 64px; height: 64px; cursor: default; }
-.pf-name { font: 700 22px 'Ubuntu', sans-serif; display: inline-block; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; color: #fff; }
-.pf-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
-.pf-sub { color: var(--ink-2); font-size: 13px; font-weight: 700; margin-top: 2px; }
-.pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.pf-stat { background: #fff; border: 2px solid var(--line-soft); border-radius: 10px; padding: 8px 10px; }
-.pf-stat small { display: block; font: 700 11.5px 'Ubuntu', sans-serif; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; }
-.pf-stat b { display: block; font: 700 20px 'Ubuntu', sans-serif; color: var(--ink); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pf-stat.hl { border-color: var(--gold); background: #fffaea; }
-.pf-more { display: none; }
-.pf-grid.open .pf-more { display: contents; }
-.pf-expand { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; padding: 7px 10px; border: 2px solid var(--line-soft); border-radius: 10px; background: #fff; color: var(--ink-2); font: 700 13px 'Ubuntu', sans-serif; cursor: pointer; }
-.pf-expand:hover { background: #f3f5f7; color: var(--ink); }
-.pf-expand svg { transition: transform .2s; }
-.pf-expand.open svg { transform: rotate(180deg); }
-.pf-list { display: grid; gap: 6px; }
-.pf-row { display: grid; grid-template-columns: 36px 1fr auto auto; gap: 10px; align-items: center; background: #fff; border: 2px solid var(--line-soft); border-radius: 10px; padding: 5px 10px; font-size: 14px; font-weight: 700; }
-.pf-row img { width: 30px; height: 30px; }
-.pf-row small { color: var(--ink-3); font-weight: 700; }
-.pf-empty { color: var(--ink-3); font-weight: 700; font-size: 14px; padding: 8px 0; }
+    // ---------- keybinds (Settings → Controls): click a key to remove it, + to add one ----------
+    function renderKeybinds() {
+        const list = $('kb-list'); if (!list || typeof KB === 'undefined') return;
+        list.innerHTML = KB_ACTIONS.map(a => `<div class="kb-row" data-act="${a.id}"><span class="kb-label">${esc(a.label)}</span><span class="kb-keys">${
+            (KB.binds[a.id] || []).map(k => `<button type="button" class="kb-key" data-key="${esc(k)}" title="Remove">${esc(KB.name(k))}</button>`).join('') || '<span class="kb-none">none</span>'
+            }<button type="button" class="kb-add" title="Add a key" aria-label="Add a key for ${esc(a.label)}">+</button></span></div>`).join('');
+    }
+    function kbPopup(anchor, html) {
+        document.querySelectorAll('.kb-pop').forEach(p => p.remove());
+        const p = document.createElement('div'); p.className = 'kb-pop'; p.innerHTML = html;
+        anchor.closest('.kb-row').appendChild(p);
+        return p;
+    }
+    let kbCapture = null;                                                // the "press a key" listener while one is active
+    function stopCapture() { if (kbCapture) { document.removeEventListener('keydown', kbCapture.key, true); document.removeEventListener('mousedown', kbCapture.mouse, true); kbCapture = null; } document.querySelectorAll('.kb-pop').forEach(p => p.remove()); }
+    function addBinding(act, input, pop) {
+        if (KB_RESERVED.has(input)) { pop.innerHTML = `<b>${esc(KB.name(input))}</b> is reserved (${input === 'escape' ? 'closes windows' : 'stat upgrades'}). Try another key.`; setTimeout(stopCapture, 1600); return; }
+        const others = KB.actionsOf(input).filter(id => id !== act);
+        const apply = () => {
+            for (const id of others) KB.binds[id] = KB.binds[id].filter(k => k !== input);
+            if (!KB.binds[act].includes(input)) KB.binds[act].push(input);
+            KB.save(); stopCapture(); renderKeybinds(); setTips();
+        };
+        if (KB.binds[act].includes(input)) return stopCapture();
+        if (!others.length) return apply();
+        const names = others.map(id => (KB_ACTIONS.find(a => a.id === id) || {}).label || id).join(', ');
+        pop.innerHTML = `<b>${esc(KB.name(input))}</b> is already used for <i>${esc(names)}</i>. Move it here?<span class="kb-pop-btns"><button type="button" class="kb-yes">Move</button><button type="button" class="kb-no">Cancel</button></span>`;
+        pop.querySelector('.kb-yes').onclick = apply; pop.querySelector('.kb-no').onclick = stopCapture;
+        document.removeEventListener('keydown', kbCapture.key, true); document.removeEventListener('mousedown', kbCapture.mouse, true);
+    }
+    document.addEventListener('click', e => {
+        const t = e.target;
+        if (t.closest && t.closest('#kb-reset')) { stopCapture(); KB.reset(); renderKeybinds(); setTips(); UI.toast('Keybinds reset to the defaults', 'good', 1500); return; }
+        const keyBtn = t.closest && t.closest('.kb-key'), addBtn = t.closest && t.closest('.kb-add');
+        if (!keyBtn && !addBtn) return;
+        const row = (keyBtn || addBtn).closest('.kb-row'), act = row.dataset.act, a = KB_ACTIONS.find(x => x.id === act);
+        stopCapture();
+        if (keyBtn) {
+            const k = keyBtn.dataset.key;
+            const pop = kbPopup(keyBtn, `Remove <b>${esc(KB.name(k))}</b> from <i>${esc(a.label)}</i>?<span class="kb-pop-btns"><button type="button" class="kb-yes red">Remove</button><button type="button" class="kb-no">Cancel</button></span>`);
+            pop.querySelector('.kb-yes').onclick = () => { KB.binds[act] = KB.binds[act].filter(x => x !== k); KB.save(); KB.releaseAll(); stopCapture(); renderKeybinds(); setTips(); };
+            pop.querySelector('.kb-no').onclick = stopCapture;
+            return;
+        }
+        const pop = kbPopup(addBtn, `<div class="kb-catch" tabindex="-1">Press a key, or click a mouse button in this box…</div><span class="kb-pop-btns"><button type="button" class="kb-no">Cancel</button></span>`);
+        pop.querySelector('.kb-no').onclick = stopCapture;
+        const zone = pop.querySelector('.kb-catch'); zone.addEventListener('contextmenu', ev => ev.preventDefault());
+        kbCapture = {
+            key: ev => {
+                ev.preventDefault(); ev.stopImmediatePropagation();
+                if (ev.key === 'Escape') return stopCapture();
+                addBinding(act, ev.key.toLowerCase(), pop);
+            },
+            mouse: ev => {
+                if (!zone.contains(ev.target)) return;                    // clicks elsewhere (Cancel, other buttons) work normally
+                ev.preventDefault(); ev.stopImmediatePropagation();
+                addBinding(act, 'mouse' + ev.button, pop);
+            }
+        };
+        setTimeout(() => { if (!kbCapture) return; document.addEventListener('keydown', kbCapture.key, true); document.addEventListener('mousedown', kbCapture.mouse, true); }, 0);
+    });
+    renderKeybinds();
+    function renderHelpKeys() {
+        const el = $('help-keys'); if (!el) return;
+        const k = id => (typeof KB !== 'undefined' ? (KB.binds[id] || []) : []).map(x => `<kbd>${esc(KB.name(x))}</kbd>`).join(' ') || '<kbd>—</kbd>';
+        el.innerHTML = `<span>${['up', 'left', 'down', 'right'].map(id => `<kbd>${esc(kbName(id))}</kbd>`).join('')}</span><span>Move (or the left thumb stick)</span>
+            <span><kbd>Mouse</kbd></span><span>Aim · ${esc(kbName('fire'))} to shoot (or the right thumb stick)</span>
+            <span>${k('autofire')} / ${k('autospin')}</span><span>Auto-fire / auto-spin</span>
+            <span>${k('ability')}</span><span>Ability: push drones away · Predator scope</span>
+            <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat · ${k('upgrades')} shows your build</span>
+            <span>${k('hud')}</span><span>Hide the HUD for screenshots</span>
+            <span><kbd>Enter</kbd></span><span>Play · play again after dying</span>`;
+    }
 
-/* ---------- leaderboard ---------- */
-.lb-table-wrap { max-height: min(56vh, 520px); overflow-y: auto; border: 3px solid #cfd4d8; border-radius: 10px; background: #fff; }
-.lb-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.lb-table thead th { position: sticky; top: 0; z-index: 1; background: #3a3f44; color: #fff; text-align: left; padding: 9px 10px; font-size: 13px; }
-.lb-table td { padding: 7px 10px; border-bottom: 1px solid #eceff1; vertical-align: middle; }
-.lb-table tr.r1 td { background: #fff7d1; } .lb-table tr.r2 td { background: #f4f6f8; } .lb-table tr.r3 td { background: #ffecd9; }
-.lb-table tr.mine td { box-shadow: inset 3px 0 0 var(--blue); }
-.lb-rank { font-weight: 700; width: 40px; }
-.lb-medal { display: inline-flex; width: 24px; height: 24px; border-radius: 50%; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 700; }
-.lb-medal.m1 { background: #e6b400; } .lb-medal.m2 { background: #9aa4ad; } .lb-medal.m3 { background: #c97a3a; }
-.lb-player b { display: block; color: var(--ink); }
-.lb-player small { color: var(--ink-3); font-weight: 700; }
-.lb-bot { display: inline-block; background: #fde7c7; color: #9a5a00; border-radius: 5px; padding: 0 5px; font-size: 10.5px; font-weight: 700; margin-left: 4px; vertical-align: 1px; }
-.lb-score { font-weight: 700; color: var(--blue-d); white-space: nowrap; }
-.lb-tank { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.lb-tank img { width: 24px; height: 24px; }
-.lb-mode { background: #e2e8f0; color: #334155; border-radius: 5px; padding: 2px 6px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-.lb-killer { color: #c0392b; font-weight: 700; }
+    // ---------- leaderboard ----------
+    let lbBusy = 0;
+    window.openLeaderboard = function () {
+        const ms = $('leaderboard-mode');
+        if (ms && ms.options.length <= 1) for (const m of (typeof MODE_ORDER !== 'undefined' ? MODE_ORDER : ['FFA', '2TDM', '4TDM', 'MAZE'])) if (m !== 'SANDBOX') ms.add(new Option(MODE_LABELS[m] || m, m));
+        openModal('leaderboard-modal'); window.fetchLeaderboard();
+    };
+    window.fetchLeaderboard = async function () {
+        const tb = $('leaderboard-tbody'); if (!tb) return;
+        const mode = $('leaderboard-mode').value || 'all', tank = $('leaderboard-tank').value, players = $('leaderboard-players').checked;
+        const my = ++lbBusy;
+        tb.innerHTML = '<tr><td colspan="6" class="empty-note">Loading…</td></tr>';
+        let d;
+        try { d = await (await fetch(`/api/scores?mode=${encodeURIComponent(mode)}${tank ? '&tank=' + encodeURIComponent(tank) : ''}${players ? '&players=1' : ''}`, { cache: 'no-store' })).json(); }
+        catch (e) { if (my === lbBusy) tb.innerHTML = '<tr><td colspan="6" class="empty-note">Couldn\'t load the leaderboard.</td></tr>'; return; }
+        if (my !== lbBusy) return;
+        const ts = $('leaderboard-tank'), keep = ts.value;
+        ts.innerHTML = '<option value="">All tanks</option>' + (d.tanks || []).filter(t => t.tank).map(t => `<option value="${esc(t.tank)}">${esc(t.tank)}</option>`).join('');
+        ts.value = [...ts.options].some(o => o.value === keep) ? keep : '';
+        const rows = d.leaderboard || [], me = prof() && prof().id;
+        if (!rows.length) { tb.innerHTML = `<tr><td colspan="6" class="empty-note">No scores yet${tank ? ' with the ' + esc(tank) : ''}${players ? ' by players' : ''}.</td></tr>`; return; }
+        const teamCol = typeof getTeamColor === 'function' ? getTeamColor(1) : '#00b2e1';
+        tb.innerHTML = rows.map((r, i) => {
+            const s = r.scorer || {}, k = r.killer || {}, acct = s.account, mine = acct && me && acct.id === me;
+            const rank = i < 3 ? `<span class="lb-medal m${i + 1}">${i + 1}</span>` : i + 1;
+            const ic = typeof getCachedTankIcon === 'function' && r.tank ? `<img src="${getCachedTankIcon(r.tank, teamCol)}" alt="">` : '';
+            return `<tr class="${i < 3 ? 'r' + (i + 1) : ''}${mine ? ' mine' : ''}"><td class="lb-rank">${rank}</td>
+                <td class="lb-player"><b>${esc(s.name || 'Unnamed')}${s.isBot ? '<span class="lb-bot">BOT</span>' : ''}</b>${acct && acct.username && acct.username !== s.name ? `<small>${esc(acct.username)}</small>` : ''}</td>
+                <td class="lb-score">${fmt(r.score)}</td>
+                <td class="lb-col-tank"><span class="lb-tank">${ic}${esc(r.tank || 'Basic')}</span></td>
+                <td class="lb-col-mode"><span class="lb-mode">${esc(MODE_TITLES[r.mode] || r.mode)}</span></td>
+                <td class="lb-col-killer lb-killer">${k.name ? esc(k.name) + (k.isBot ? '<span class="lb-bot">BOT</span>' : '') : '<span style="color:#999">—</span>'}</td></tr>`;
+        }).join('');
+    };
 
-/* ---------- how to play / first-game hints ---------- */
-.help-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; margin-bottom: 4px; }
-.help-card { background: #fff; border: 2px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; }
-.help-card b { color: var(--blue-d); }
-.help-card p { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); line-height: 1.4; }
-.help-modes { display: grid; gap: 4px; font-size: 14px; color: var(--ink-2); }
-.help-modes b { color: var(--ink); }
-#ig-hints { position: fixed; left: 50%; top: 66px; transform: translateX(-50%); z-index: 90; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; pointer-events: none; transition: opacity .6s; max-width: 92vw; }
-#ig-hints.out { opacity: 0; }
-#ig-hints span { background: rgba(255,255,255,.92); border: 3px solid var(--line); border-radius: 10px; padding: 5px 10px; color: var(--ink); font: 700 13px 'Ubuntu', sans-serif; box-shadow: 0 4px 10px rgba(0,0,0,.25); }
+    // ---------- changelog ----------
+    let CL = [];
+    UI.changelogs = function (list) {
+        CL = Array.isArray(list) ? list : [];
+        const box = $('latest-changelog'); if (!box) return;
+        if (!CL.length) { box.innerHTML = '<div class="empty-note" style="padding:8px 0">No updates posted yet.</div>'; return; }
+        const l = CL[0], fresh = Date.now() - (l.date || 0) < 7 * 86400000;
+        box.innerHTML = `<div class="cl-latest-title">${esc(l.title)}</div><div class="cl-latest-date">${esc(new Date(l.date).toLocaleDateString(undefined, { dateStyle: 'medium' }))}${fresh ? '<span class="cl-new">NEW</span>' : ''}</div><div class="cl-latest-desc">${esc(l.description || '')}</div>`;
+        renderChangelogList();
+    };
+    function renderChangelogList() {
+        const box = $('full-changelog-content'); if (!box) return;
+        const q = ($('cl-search') && $('cl-search').value.trim().toLowerCase()) || '';
+        const hit = l => !q || [l.title, l.description, l.markdown].some(t => String(t || '').toLowerCase().includes(q));
+        const mark = t => { const e = esc(t); if (!q) return e; const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[&<>"']/g, c => esc(c)), 'gi'); return e.replace(re, m => `<mark>${m}</mark>`); };
+        const list = CL.filter(hit);
+        box.innerHTML = list.map(l => `<div class="cl-entry"><h3>${mark(l.title)}</h3><div class="cl-date">${esc(new Date(l.date).toLocaleDateString(undefined, { dateStyle: 'long' }))}</div>${l.description ? `<p>${mark(l.description)}</p>` : ''}${l.markdown ? `<pre>${mark(l.markdown)}</pre>` : ''}</div>`).join('')
+            || `<div class="empty-note">${CL.length ? 'No updates match your search.' : 'No updates posted yet.'}</div>`;
+    }
+    UI.openChangelogs = () => { openModal('full-changelog-modal'); renderChangelogList(); };
+    if ($('cl-search')) $('cl-search').addEventListener('input', renderChangelogList);
+    if (window.UI_CHANGELOGS) UI.changelogs(window.UI_CHANGELOGS);
 
-/* ---------- in-game buttons: labels on hover ---------- */
-[data-tip]::after {
-    content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 0; white-space: nowrap; pointer-events: none;
-    background: #fff; color: var(--ink); border: 3px solid var(--line); border-radius: 8px; padding: 4px 9px; font: 700 13px 'Ubuntu', sans-serif;
-    box-shadow: 0 4px 10px rgba(0,0,0,.3); opacity: 0; transform: translateY(-4px); transition: opacity .12s, transform .12s; z-index: 500;
-}
-[data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transform: none; }
-html.touch [data-tip]::after { display: none; }
-#exit-btn, #ig-set-btn, .ig-auto, #ig-help-btn { background: rgba(60, 66, 72, .55); border: 2px solid rgba(255,255,255,.18); border-radius: 8px; }
-#exit-btn:hover, #ig-set-btn:hover, .ig-auto:hover, #ig-help-btn:hover { background: rgba(60, 66, 72, .85); }
-#ig-help-btn { position: absolute; top: 10px; left: 110px; width: 44px; height: 44px; display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 100; color: #fff; font: 700 20px 'Ubuntu', sans-serif; }
-html.ig-on:not(.touch) .ig-auto.desk { display: flex !important; }   /* only in a game */
-html.touch #ig-help-btn { display: none !important; }
-html.hud-off #game-ui, html.hud-off #exit-btn, html.hud-off #ig-set-btn, html.hud-off .ig-auto, html.hud-off #ig-help-btn, html.hud-off #upgrade-hover-zone { visibility: hidden !important; }
+    // ---------- profile & statistics ----------
+    // The profile card has three tabs: Statistics, Achievements and the Wardrobe (wear your skins and name colours).
+    let pfTab = 'stats';
+    function setProfileTab(tab) {
+        pfTab = ['stats', 'ach', 'wardrobe'].includes(tab) ? tab : 'stats';
+        document.querySelectorAll('#profile-modal .pf-tab').forEach(b => { const on = b.dataset.tab === pfTab; b.classList.toggle('active', on); b.setAttribute('aria-selected', on); });
+        document.querySelectorAll('#profile-modal .pf-pane').forEach(p => { p.hidden = p.dataset.pane !== pfTab; });
+        if (pfTab === 'ach') showAchievementsTab();
+        if (pfTab === 'wardrobe') renderWardrobe();
+        if (pfTab === 'stats' && !$('profile-content').dataset.loaded) loadStats();
+    }
+    document.addEventListener('click', e => { const b = e.target.closest('#profile-modal .pf-tab'); if (b) setProfileTab(b.dataset.tab); });
+    UI.openProfile = function (tab) {
+        const token = typeof sessionToken !== 'undefined' ? sessionToken : LS.get('sessionToken', '');
+        if (!token) { UI.toast(`${icon('lock')} Log in to see your profile`, 'bad'); return; }
+        $('profile-content').dataset.loaded = '';
+        openModal('profile-modal'); setProfileTab(tab || 'stats');
+    };
+    UI.refreshWardrobe = () => { if (isOpen('profile-modal') && pfTab === 'wardrobe') renderWardrobe(); if (isOpen('shop-modal')) renderShop(); };
+    async function loadStats() {
+        const box = $('profile-content'); if (!box) return;
+        const token = typeof sessionToken !== 'undefined' ? sessionToken : LS.get('sessionToken', '');
+        box.dataset.loaded = '1';
+        box.innerHTML = '<div class="empty-note">Loading…</div>';
+        let s;
+        try { const r = await fetch('/api/me/stats', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' }); if (!r.ok) throw 0; s = await r.json(); }
+        catch (e) { box.innerHTML = '<div class="empty-note">Couldn\'t load your statistics.</div>'; return; }
+        const kd = s.deaths ? (s.kills / s.deaths) : s.kills;
+        const stat = (l, v, hl) => `<div class="pf-stat${hl ? ' hl' : ''}"><small>${l}</small><b title="${esc(v)}">${v}</b></div>`;
+        const tanks = Object.entries(s.tanks || {}).sort((a, b) => b[1].g - a[1].g).slice(0, 6);
+        const teamCol = typeof getTeamColor === 'function' ? getTeamColor(1) : '#00b2e1';
+        const nm = UI.nameHtml(s.username || 'Player', s.nameColor || '#ffffff', 'pf-name' + (String(s.nameColor || '').startsWith('#') ? '' : ' nm-fancy'));
+        box.innerHTML = `
+            <div class="pf-head"><div class="acc-avatar" id="pf-av"><img id="pf-img" alt=""><span id="pf-fb" style="font:700 26px Ubuntu,sans-serif;color:#fff"></span></div>
+                <div><div>${nm}${s.subscriber ? ' <span class="sub-badge">★ Subscriber</span>' : ''}</div>
+                <div class="pf-sub">${s.since ? 'Joined ' + esc(new Date(s.since).toLocaleDateString(undefined, { dateStyle: 'medium' })) : 'No games recorded'} · ${icon('coin')} ${fmt(s.coins)} coins</div></div></div>
+            <div class="set-sub">Overall</div>
+            <div class="pf-grid" id="pf-overall">
+                ${stat('Best score', fmt(s.bestScore), true)}${stat('Games played', fmt(s.games))}${stat('Kills', fmt(s.kills))}${stat('Deaths', fmt(s.deaths))}
+                <div class="pf-more">
+                ${stat('K/D Ratio', kd.toFixed(2))}${stat('Shapes destroyed', fmt(s.shapes))}${stat('Playtime', dur(s.playMs / 1000))}${stat('Longest life', dur(s.longestMs / 1000))}
+                ${stat('Most kills in a run', fmt(s.bestKills))}${stat('Total score', fmt(s.totalScore))}${stat('Coins earned', fmt(s.coinsEarned))}
+                ${stat('Best tank', esc(s.bestTank || '—'))}${stat('Achievements', `${s.achievements} / ${s.achievementsTotal}`)}
+                </div>
+            </div>
+            <button type="button" class="pf-expand" id="pf-expand" aria-expanded="false"><span>Show all statistics</span><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <div class="set-sub">Most played tanks</div>
+            ${tanks.length ? `<div class="pf-list">${tanks.map(([t, v]) => `<div class="pf-row">${typeof getCachedTankIcon === 'function' ? `<img src="${getCachedTankIcon(t, teamCol)}" alt="">` : '<span></span>'}<span>${esc(t)}</span><small>${fmt(v.g)} games</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">Play a few games to see your favourite tanks here.</div>'}
+            <div class="set-sub">Modes</div>
+            ${Object.keys(s.modes || {}).length ? `<div class="pf-list">${Object.entries(s.modes).sort((a, b) => b[1].g - a[1].g).map(([m, v]) => `<div class="pf-row"><span style="width:30px;display:flex;justify-content:center">${icon(MODE_ICONS[m] || 'mode_ffa')}</span><span>${esc(MODE_LABELS[m] || m)}</span><small>${fmt(v.g)} games · ${fmt(v.k || 0)} kills</small><span>${fmt(v.b)}</span></div>`).join('')}</div>` : '<div class="pf-empty">No games recorded yet.</div>'}
+            <div class="pf-empty" style="font-size:12px">Statistics count games played while logged in</div>`;
+        setAvatar($('pf-av'), $('pf-img'), $('pf-fb'), s.pfp, s.username);
+        const ex = $('pf-expand');
+        if (ex) ex.onclick = () => { const g = $('pf-overall'), open = !g.classList.contains('open'); g.classList.toggle('open', open); ex.classList.toggle('open', open); ex.setAttribute('aria-expanded', open); ex.querySelector('span').textContent = open ? 'Show less' : 'Show all statistics'; };
+    }
 
-/* ---------- responsive ---------- */
-@media (max-width: 760px) {
-    #account-panel.ui-card { width: min(calc(100vw - 20px), 360px); }
-    .color-grid { grid-template-columns: 1fr; }
-    .lb-col-killer, .lb-col-mode { display: none; }
-    .lb-table td.lb-col-killer, .lb-table td.lb-col-mode { display: none; }
-}
-@media (max-width: 520px) {
-    .dsl-btns, .acc-login { flex-direction: column; }
-    .lb-col-tank { display: none; }
-    .lb-table td.lb-col-tank { display: none; }
-    .shop-grid { grid-template-columns: 1fr 1fr; }
-}
-@media (max-height: 560px) {
-}
+    // ---------- how to play ----------
+    UI.openHelp = () => { renderHelpKeys(); openModal('help-modal'); };
 
-/* ---------- anti-cheat notices: the same light card as everything else, under the death summary ---------- */
-#ac-notices { z-index: 190; }
-.ac-note { background: #fff; color: var(--ink); border: 3px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
-.ac-note.sentinel { border-color: #2a8f45; } .ac-note.warn { border-color: #c98a00; }
-.ac-note small { color: var(--ink-3); } .ac-note .ac-x { color: var(--ink-3); }
-.ac-note .ac-case { color: #b36b00; }
-body:has(#ig-hints) #ui-toasts { top: 112px; }
+    // ---------- random names ----------
+    const NA = ['Swift', 'Silent', 'Iron', 'Lucky', 'Rapid', 'Brave', 'Shadow', 'Crimson', 'Neon', 'Frost', 'Turbo', 'Atomic', 'Cosmic', 'Sly', 'Mighty', 'Quantum', 'Solar', 'Rusty', 'Wild', 'Zen'];
+    // "<adjective> <tank>", e.g. "Swift Overlord" (names are at most 15 characters)
+    const tankNames = () => { try { if (typeof TANK_LEVEL !== 'undefined') return Object.keys(TANK_LEVEL); } catch (e) { } return ['Tank', 'Twin', 'Sniper', 'Overlord', 'Booster', 'Fighter', 'Ranger', 'Predator']; };
+    UI.randomName = function () {
+        const pick = a => a[Math.floor(Math.random() * a.length)], NB = tankNames();
+        let n, tries = 0; do { n = pick(NA) + ' ' + pick(NB); } while (n.length > 15 && ++tries < 200);
+        if (n.length > 15) n = pick(NA) + ' Tank';
+        const el = $('nameInput'); if (el) { el.value = n; el.dispatchEvent(new Event('input')); el.focus(); }
+    };
 
-/* ---------- active powerups (left side, above the stat bars) ---------- */
-#powerup-list { position: fixed; left: 20px; z-index: 40; display: flex; flex-direction: column; gap: 6px; pointer-events: none; width: 220px; }
-html.touch #powerup-list { left: calc(8px + env(safe-area-inset-left)); transform: translateY(-50%); width: 180px; gap: 4px; }
-html.touch .pu-card { padding: 4px 8px 5px 6px; border-width: 2px; border-left-width: 5px; }
-html.touch .pu-txt small { display: none; }
-html.touch .pu-top { font-size: 12.5px; }
-.pu-card { display: flex; align-items: center; gap: 9px; background: #fff; color: var(--ink); border: 3px solid var(--line); border-left: 6px solid var(--pu); border-radius: 10px; padding: 6px 10px 7px 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, .25); animation: puIn .25s ease; }
-.pu-dot { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; background: var(--pu); border: 2px solid rgba(0, 0, 0, .3); box-shadow: 0 0 8px var(--pu); }
-.pu-txt { flex: 1; min-width: 0; }
-.pu-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font: 700 13.5px 'Ubuntu', sans-serif; }
-/* long names stay on one line */
-.pu-top b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pu-time { flex: 0 0 auto; font: 700 13px 'Ubuntu', sans-serif; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.pu-txt small { display: block; font: 700 11px 'Ubuntu', sans-serif; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pu-bar { height: 5px; border-radius: 3px; background: rgba(0, 0, 0, .1); overflow: hidden; margin-top: 4px; }
-.pu-bar i { display: block; height: 100%; background: var(--pu); transition: width .2s linear; }
-.pu-card.ending { animation: puBlink .5s step-end infinite alternate; }
-.pu-card.ending .pu-time { color: var(--red-d); }
-@keyframes puIn { from { opacity: 0; transform: translateX(-10px); } }
-@keyframes puBlink { 50% { border-color: var(--red-d); } }
+    // ---------- death summary ----------
+    let lastDeath = null, loginTimer = 0, coinTimer = 0;
+    UI.onDeath = function (d) {
+        lastDeath = d || {};
+        clearTimeout(loginTimer); clearInterval(coinTimer);
+        const title = $('death-screen').querySelector('.ds-title');
+        title.textContent = d.killerName ? 'You were killed by' : 'Game over';
+        $('death-screen').classList.toggle('no-killer', !d.killerName);
+        $('ds-killer').innerHTML = d.killerName ? `${esc(d.killerName)}${d.killerTank ? ` <span class="ds-ktank"> ${esc(d.killerTank)}</span>` : ''}` : '';
+        $('ds-score').textContent = fmt(d.score);
+        $('ds-kills').textContent = fmt(d.kills || 0);
+        $('ds-level').textContent = d.level || 1;
+        $('ds-time').textContent = dur(d.timeAlive || 0);
+        $('ds-shapes').textContent = fmt(d.shapes || 0);
+        $('ds-tank-name').textContent = d.tank || '';
+        $('ds-again').textContent = 'Play again'; $('ds-again').disabled = false;
+        $('ds-login').style.display = 'none';
+        // the coins this run earned (or would have, for a guest), counting up
+        const rw = $('ds-reward'); rw.innerHTML = '';
+        if (!d.sandbox && d.coins > 0) {
+            rw.innerHTML = `<div class="ds-coins">${icon('coin')}<b>+<span id="ds-coin-n">0</span></b><small>${d.guest ? 'coins (not saved)' : 'coins earned'}</small></div>${d.best ? '<div class="ds-best">New personal best!</div>' : ''}`;
+            const n = d.coins, t0 = performance.now(), el = $('ds-coin-n');
+            coinTimer = setInterval(() => { const k = Math.min(1, (performance.now() - t0) / 900); el.textContent = fmt(n * (1 - Math.pow(1 - k, 3))); if (k >= 1) clearInterval(coinTimer); }, 30);
+        } else if (d.best) rw.innerHTML = '<div class="ds-best">★ New personal best</div>';
+        if (d.guest) loginTimer = setTimeout(() => {
+            if (!deathOpen()) return;
+            $('dsl-title').textContent = d.coins > 0 && !d.sandbox ? `Log in to keep your ${fmt(d.coins)} coins` : 'Log in to save your progress';
+            $('ds-login').style.display = '';
+        }, d.coins > 0 ? 2200 : 900);
+        if (!isTouch()) setTimeout(() => { const b = $('ds-again'); if (b && deathOpen()) b.focus({ preventScroll: true }); }, 50);
+        hideHints();
+    };
+    UI.onDisconnect = function () {
+        clearTimeout(loginTimer); clearInterval(coinTimer);
+        $('ds-killer').innerHTML = 'The connection to the server was lost.';
+        $('ds-reward').innerHTML = ''; $('ds-login').style.display = 'none'; $('death-screen').classList.remove('no-killer');
+        $('ds-again').textContent = 'Reconnect';
+    };
+    UI.playAgain = function () {
+        const b = $('ds-again');
+        if (typeof ws === 'undefined' || !ws || ws.readyState > 1 || b.textContent === 'Reconnect') { location.reload(); return; }
+        const go = () => {
+            const pb = $('playBtn'), t0 = Date.now();
+            const tryNow = () => { if (pb && !pb.disabled && ws && ws.readyState === 1) spawnPlayer(); else if (Date.now() - t0 < 6000) setTimeout(tryNow, 120); else location.reload(); };
+            tryNow();
+        };
+        b.disabled = true;
+        if (window.Ads && Ads.between) Ads.between(go); else go();
+    };
+    // spectating: the bar shows whom you're watching and brings the summary back
+    setInterval(() => { const bar = $('spectate-bar'); if (bar && bar.style.display !== 'none' && typeof updateSpectateLabel === 'function') updateSpectateLabel(); }, 500);
 
-/* ---------- motion: windows, the death summary and the menu ease in ----------
-   (uses the separate translate / scale properties, so it adds to the panels' own transform: scale(--ui-scale)) */
-@keyframes mFade { from { opacity: 0; } }
-@keyframes mRise { from { opacity: 0; translate: 0 14px; } }
-@keyframes mDrop { from { opacity: 0; translate: 0 -18px; } }
-@keyframes mPop { from { opacity: 0; scale: .88; } }
-@keyframes mLeft { from { opacity: 0; translate: -26px 0; } }
-@keyframes mRight { from { opacity: 0; translate: 26px 0; } }
-@keyframes mModalIn { from { opacity: 0; translate: 0 18px; scale: .96; } }
-@keyframes mModalOut { to { opacity: 0; translate: 0 10px; scale: .97; } }
-@keyframes mFadeOut { to { opacity: 0; } }
-.modal { animation: mModalIn .26s cubic-bezier(.2, .9, .3, 1.15); }
-.modal.m-out { animation: mModalOut .16s ease-in forwards; pointer-events: none; }
-#ui-backdrop.on { animation: mFade .2s ease; }
-#ui-backdrop.on.out { animation: mFadeOut .16s ease-in forwards; }
-#ig-settings[style*="flex"] { animation: mFade .18s ease; }
-#ig-settings[style*="flex"] .igs-box { animation: mModalIn .26s cubic-bezier(.2, .9, .3, 1.15); }
-/* the menu (also after a death) */
-#menu-box { animation: mPop .38s cubic-bezier(.2, .9, .3, 1.2) both; }
-#account-panel { animation: mLeft .38s .06s cubic-bezier(.2, .9, .3, 1.1) both; }
-#changelog-panel { animation: mRight .38s .1s cubic-bezier(.2, .9, .3, 1.1) both; }
-#discord-promo { animation: mRise .4s .22s ease-out both; }
-/* the death summary: the tint fades in, then the title drops, the stats rise one by one, the tank pops, the buttons rise */
-@keyframes dsTint { from { background-color: rgba(28, 32, 36, 0); } }
-#death-screen { animation: dsTint .4s ease both; }
-#death-screen .ds-headline { animation: mDrop .42s .05s cubic-bezier(.2, .9, .3, 1.25) both; }
-#death-screen .ds-stat small, #death-screen .ds-stat span { animation: mRise .3s both; }
-#death-screen .ds-stat:nth-child(1) > * { animation-delay: .14s; }
-#death-screen .ds-stat:nth-child(2) > * { animation-delay: .19s; }
-#death-screen .ds-stat:nth-child(3) > * { animation-delay: .24s; }
-#death-screen .ds-stat:nth-child(4) > * { animation-delay: .29s; }
-#death-screen .ds-stat:nth-child(5) > * { animation-delay: .34s; }
-#death-screen .ds-stat:nth-child(n+6) > * { animation-delay: .38s; }
-#death-screen .ds-tank { animation: mPop .45s .2s cubic-bezier(.2, .9, .3, 1.35) both; }
-#death-screen .ds-actions { animation: mRise .36s .4s ease-out both; }
-#death-screen .ds-keys { animation: mFade .4s .55s both; }
-#death-screen.ds-out { animation: mFadeOut .2s ease-in forwards; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) {
-    .modal, .modal.m-out, #ui-backdrop.on, #ig-settings[style*="flex"], #ig-settings .igs-box, #menu-box, #account-panel, #changelog-panel, #discord-promo,
-    #death-screen, #death-screen *, #death-screen.ds-out { animation: none !important; }
-}
+    // ---------- first-game hints ----------
+    let hintTimer = 0;
+    function hideHints() { const h = $('ig-hints'); if (h) { h.classList.add('out'); setTimeout(() => h.remove(), 600); } clearTimeout(hintTimer); }
+    function showHints() {
+        const n = +LS.get('hintsShown', '0'); if (!opt('hints') || n >= 3) return;
+        LS.set('hintsShown', String(n + 1));
+        hideHints();
+        const h = document.createElement('div'); h.id = 'ig-hints';
+        const mv = ['up', 'left', 'down', 'right'].map(kbName).join('');
+        const items = isTouch() ? ['Left thumb: move', 'Right thumb: aim & shoot', 'Stats button: upgrade', 'Shoot shapes to level up']
+            : [`${mv.length === 4 ? mv : 'Move keys'}: move`, `Mouse: aim · ${kbName('fire')} to shoot`, `${kbName('autofire')}: auto-fire`, '1–8: upgrade stats', 'Shoot shapes to level up'];
+        h.innerHTML = items.map(t => `<span>${esc(t)}</span>`).join('');
+        document.body.appendChild(h);
+        hintTimer = setTimeout(hideHints, 8000);
+    }
+    const _spawnPlayer = window.spawnPlayer;
+    window.spawnPlayer = function () { _spawnPlayer.apply(this, arguments); showHints(); document.documentElement.classList.remove('hud-off'); };
+    const _continue = window.continueToMenuNow;
+    // the death summary fades out first, then the menu slides in (ui.css "motion")
+    if (_continue) window.continueToMenuNow = function () {
+        const ds = $('death-screen'), args = arguments, self = this;
+        const go = () => { if (ds) ds.classList.remove('ds-out'); _continue.apply(self, args); hideHints(); document.documentElement.classList.remove('hud-off'); };
+        if (ds && ds.style.display !== 'none' && getComputedStyle(ds).display !== 'none' && !calm()) {
+            if (ds.classList.contains('ds-out')) return;          // already on its way out
+            ds.classList.add('ds-out'); setTimeout(go, 200); return;
+        }
+        go();
+    };
 
-/* ---------- keybinds (Settings → Controls) ---------- */
-.kb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.kb-reset { border: 0; background: none; color: var(--blue-d); font: 700 12.5px 'Ubuntu', sans-serif; cursor: pointer; padding: 2px 4px; }
-.kb-reset:hover { text-decoration: underline; }
-.kb-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
-.kb-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 8px; border-radius: 8px; background: #f3f5f7; }
-.kb-label { font: 700 13px 'Ubuntu', sans-serif; color: var(--ink-2); min-width: 0; }
-.kb-keys { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex-shrink: 0; max-width: 60%; }
-.kb-key { min-width: 30px; height: 28px; padding: 0 8px; border: 2px solid #c7cdd2; border-bottom-width: 3px; border-radius: 7px; background: #fff; color: var(--ink); font: 700 12.5px 'Ubuntu', sans-serif; cursor: pointer; }
-.kb-key:hover { border-color: var(--red-d); color: var(--red-d); text-decoration: line-through; }
-.kb-add { width: 28px; height: 28px; border: 0; border-bottom: 3px solid var(--green-d, #2a8f45); border-radius: 7px; background: var(--green, #3fbf5f); color: #fff; font: 700 18px/1 'Ubuntu', sans-serif; cursor: pointer; }
-.kb-none { font: 700 12px 'Ubuntu', sans-serif; color: var(--ink-3); align-self: center; margin-right: 2px; }
-.kb-pop { position: absolute; right: 6px; top: calc(100% + 4px); z-index: 5; width: min(300px, 90%); background: #fff; border: 3px solid var(--line); border-radius: 10px; padding: 8px 10px; box-shadow: 0 8px 20px rgba(0, 0, 0, .25); font: 700 13px 'Ubuntu', sans-serif; color: var(--ink); animation: mRise .18s ease; }
-.kb-pop i { font-style: normal; color: var(--ink-2); }
-.kb-pop-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
-.kb-pop-btns button { border: 0; border-radius: 7px; padding: 6px 12px; font: 700 12.5px 'Ubuntu', sans-serif; cursor: pointer; background: #e3e7ea; color: var(--ink); }
-.kb-pop-btns .kb-yes { background: var(--blue); color: #fff; }
-.kb-pop-btns .kb-yes.red { background: var(--red, #e5484d); }
-.kb-catch { padding: 14px 8px; border: 2px dashed #b9c1c8; border-radius: 8px; text-align: center; color: var(--ink-2); background: #f7f9fa; cursor: crosshair; user-select: none; }
-.kb-fixed { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; align-items: center; font: 700 12.5px 'Ubuntu', sans-serif; color: var(--ink-3); margin-bottom: 8px; }
-.help-kb-note { font: 700 11px 'Ubuntu', sans-serif; color: var(--ink-3); text-transform: none; letter-spacing: 0; }
+    // ---------- leaving a game ----------
+    const _exitGame = window.exitGame;
+    window.exitGame = function () {
+        if (opt('confirm-exit')) return _exitGame();
+        if (typeof isWorldMode !== 'undefined' && isWorldMode) worldSend('world_leave');
+        if (typeof setSandboxUrl === 'function') setSandboxUrl(null);
+        location.reload();
+    };
 
-/* ---------- World Mode in the mode list (locked for guests) ---------- */
-.mdd-opt.mdd-world { position: relative; border-top: 2px solid var(--line-soft); }
-.mdd-opt.locked { color: var(--ink-3); cursor: not-allowed; }
-.mdd-opt.locked img.gi { filter: grayscale(1) opacity(.6); }
-.mdd-opt.locked .mdd-lock { position: absolute; inset: 3px; border-radius: 6px; opacity: 0; transition: opacity .15s; pointer-events: none;
-    background: repeating-linear-gradient(-45deg, rgba(229, 72, 77, .9) 0 9px, rgba(255, 255, 255, .85) 9px 18px); box-shadow: inset 0 0 0 2px #b8353a; }
-.mdd-opt.locked:hover .mdd-lock, .mdd-opt.locked:focus-visible .mdd-lock { opacity: .55; }
-.mdd-opt.locked[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); white-space: nowrap;
-    background: #e5484d; color: #fff; font: 700 12.5px 'Ubuntu', sans-serif; padding: 5px 9px; border-radius: 7px; box-shadow: 0 4px 10px rgba(0, 0, 0, .25); z-index: 5; pointer-events: none; }
-.mdd-opt.locked.shake { animation: mddShake .35s; }
-@keyframes mddShake { 20%, 60% { translate: -4px 0; } 40%, 80% { translate: 4px 0; } }
+    // ---------- in-game buttons: labels, desktop auto-fire / auto-spin / full screen / help ----------
+    function setTips() {
+        const tips = { 'exit-btn': 'Leave game', 'ig-set-btn': 'Settings', 'ig-fire-btn': `Auto-fire  (${kbName('autofire')})`, 'ig-spin-btn': `Auto-spin  (${kbName('autospin')})`,
+            'ig-full-btn': 'Full screen' };
+        for (const [id, t] of Object.entries(tips)) { const el = $(id); if (el) { el.dataset.tip = t; el.removeAttribute('title'); el.setAttribute('aria-label', t.replace(/\s+\(.*/, '')); } }
+    }
+    setTips(); UI.setTips = setTips;
+    {
+        const help = document.createElement('div'); help.id = 'ig-help-btn'; help.textContent = '?'; help.dataset.tip = 'Controls'; help.setAttribute('role', 'button'); help.setAttribute('aria-label', 'Controls');
+        help.onclick = () => UI.openHelp();
+        document.body.appendChild(help);
+        let left = 110;
+        for (const id of ['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn']) {
+            const el = $(id); if (!el) continue;
+            el.classList.add('desk'); el.dataset.deskLeft = left; left += 50;
+            el.addEventListener('click', e => {
+                if (isTouch()) return;                                                       // touch has its own handler
+                e.preventDefault();
+                if (id === 'ig-fire-btn') autoFire = !autoFire;
+                else if (id === 'ig-spin-btn') autoSpin = !autoSpin;
+                else { const d = document; if (d.fullscreenElement) d.exitFullscreen && d.exitFullscreen(); else d.documentElement.requestFullscreen && d.documentElement.requestFullscreen().catch(() => { }); }
+            });
+        }
+        help.dataset.deskLeft = left;
+        const st = document.createElement('style');
+        st.textContent = `html.ig-on:not(.touch) .ig-auto.desk, html.ig-on:not(.touch) #ig-help-btn { display: flex !important; top: 10px; }
+            ${['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn', 'ig-help-btn'].map(id => `html:not(.touch) #${id} { left: ${($(id) || help).dataset.deskLeft}px; }`).join('\n')}`;
+        document.head.appendChild(st);
+    }
+    const _igButtons = window.igButtons;
+    window.igButtons = function (on) { _igButtons(on); document.documentElement.classList.toggle('ig-on', !!on); };
+    // keep the buttons lit to match, and say when E / C flip them
+    let lastFire = null, lastSpin = null;
+    setInterval(() => {
+        if (typeof autoFire === 'undefined') return;
+        const f = $('ig-fire-btn'), s = $('ig-spin-btn');
+        if (!isTouch()) { if (f) f.classList.toggle('on', !!autoFire); if (s) s.classList.toggle('on', !!autoSpin); }
+        if (inGame()) {
+            if (lastFire !== null && lastFire !== autoFire) UI.toast(`Auto-fire <b>${autoFire ? 'on' : 'off'}</b>`, autoFire ? 'good' : '', 1200);
+            if (lastSpin !== null && lastSpin !== autoSpin) UI.toast(`Auto-spin <b>${autoSpin ? 'on' : 'off'}</b>`, autoSpin ? 'good' : '', 1200);
+        }
+        lastFire = autoFire; lastSpin = autoSpin;
+    }, 150);
 
-/* ---------- profile tabs ---------- */
-.pf-tabs { display: flex; gap: 6px; margin: 0 0 12px; }
-.pf-tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 6px; border: 3px solid var(--line-soft); border-radius: 10px; background: #fff; color: var(--ink-2); font: 700 14px 'Ubuntu', sans-serif; cursor: pointer; }
-.pf-tab img.gi { width: 18px; height: 18px; }
-.pf-tab:hover { background: #f3f5f7; }
-.pf-tab.active { border-color: var(--blue); background: #e8f8fd; color: var(--ink); }
-.pf-pane[hidden] { display: none !important; }
-@media (max-width: 520px) { .pf-tab { font-size: 12.5px; padding: 7px 4px; } .pf-tab img.gi { width: 15px; height: 15px; } }
+    // ---------- hotkeys: Enter plays, Enter / Esc on the death summary, U hides the HUD ----------
+    const typing = e => { const t = e.target; return t && (t.tagName === 'INPUT' && t.type !== 'checkbox' && t.type !== 'range' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); };
+    document.addEventListener('keydown', e => {
+        if (e.repeat || MODALS.some(isOpen) || (typeof igSettingsOpen === 'function' && igSettingsOpen())) return;
+        if (deathOpen()) {
+            if (e.key === 'Enter' || e.key === ' ') { if (!typing(e)) { e.preventDefault(); e.stopPropagation(); UI.playAgain(); } }
+            else if (e.key === 'Escape') { e.preventDefault(); continueToMenu(); }
+            return;
+        }
+        if (e.key === 'Enter' && menuOpen() && (!typing(e) || e.target.id === 'nameInput')) {
+            const pb = $('playBtn'); if (pb && !pb.disabled && pb.textContent.trim() === 'Play') { e.preventDefault(); e.stopPropagation(); spawnPlayer(); }
+            return;
+        }
+    });
+    // Hide / show the HUD (its key is set in Settings → Controls, U by default)
+    UI.toggleHud = function () {
+        if (!inGame()) return;
+        const off = document.documentElement.classList.toggle('hud-off');
+        UI.toast(off ? `To turn on HUD again, press <kbd>${esc(kbName('hud'))}</kbd>` : 'HUD shown', '', 1600);
+    };
 
-/* ---------- tank skin cards (shop and Wardrobe) ---------- */
-.sk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
-.sk-card { --bg: #e6e9ec; --band: #aeb6bd; --edge: #8f989f; position: relative; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; border: 3px solid var(--edge); background: var(--bg); }
-.sk-card.r-common { --bg: #e9ecef; --band: #aeb6bd; --edge: #98a1a8; }
-.sk-card.r-uncommon { --bg: #b8f0cc; --band: #3cc46f; --edge: #2a9d55; }
-.sk-card.r-rare { --bg: #b9cfff; --band: #4b7bff; --edge: #3a62d6; }
-.sk-card.r-epic { --bg: #e4c9ff; --band: #a35ff0; --edge: #8445cf; }
-.sk-card.r-legendary { --bg: #fff1b0; --band: #e8b923; --edge: #c99a0e; }
-.sk-card.r-none { --bg: #f4f6f8; --band: #c3cad0; --edge: #aeb6bd; }
-.sk-card.on { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--blue); }
-.sk-art { aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center;
-    background-color: var(--bg); background-image: linear-gradient(rgba(0, 0, 0, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 0, 0, .06) 1px, transparent 1px); background-size: 14px 14px; }
-.sk-cv { width: 100%; height: 100%; display: block; }
-.sk-band { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 5px 8px; background: var(--band); color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .35), 0 0 2px rgba(0, 0, 0, .25); }
-.sk-band b { font: 700 15px 'Ubuntu', sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.sk-band small { font: 700 11px 'Ubuntu', sans-serif; opacity: .95; flex-shrink: 0; }
-.sk-foot { padding: 6px 8px 8px; background: var(--band); }
-.sk-foot .ui-btn { width: 100%; margin: 0; }
-.sk-card.r-legendary .sk-art::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .45) 50%, transparent 60%); background-size: 250% 100%; animation: skShine 3.2s ease-in-out infinite; }
-@keyframes skShine { 0% { background-position: 150% 0; } 60%, 100% { background-position: -100% 0; } }
-.sk-limited { position: absolute; top: 8px; right: 8px; z-index: 2; background: #e5484d; color: #fff; font: 700 11px 'Ubuntu', sans-serif; padding: 2px 7px; border-radius: 6px; box-shadow: 0 2px 0 rgba(0, 0, 0, .2); }
-.sk-holiday { position: absolute; top: 6px; left: 6px; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 5px 4px; border-radius: 8px; background: var(--hc); box-shadow: 0 2px 0 rgba(0, 0, 0, .25); }
-.sk-holiday b { font: 700 11px/1 'Ubuntu', sans-serif; color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .3); }
-.sk-holiday svg { display: block; }
+    // ---------- the mobile scoreboard shows as many rows as the screen has room for ----------
+    const fitStyle = document.createElement('style'); document.head.appendChild(fitStyle);
+    function fitScoreboard() {
+        if (!isTouch()) return;
+        const rows = document.querySelectorAll('#score-list .sb-entry');
+        let rowPx, top;
+        if (rows.length >= 2 && rows[0].offsetParent) { const a = rows[0].getBoundingClientRect(), b = rows[1].getBoundingClientRect(); rowPx = b.top - a.top; top = a.top; }
+        else { const k = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1) * 0.78; rowPx = 32 * k; top = 50 * k; }
+        if (!(rowPx > 4)) return;
+        // keep the board in the top ~45% of the screen: the rest is for the thumb sticks, the minimap and the level bar
+        const n = Math.max(3, Math.min(10, Math.floor((innerHeight * 0.45 - top) / rowPx) + 1));
+        const css = `html.touch #scoreboard .sb-entry { display: block !important; }
+            html.touch #scoreboard:not(.t-open) .sb-entry:nth-child(n+${n + 1}) { display: none !important; }`;
+        if (fitStyle.textContent !== css) fitStyle.textContent = css;
+    }
+    setInterval(() => { if (inGame()) fitScoreboard(); }, 2000);
+    fitScoreboard(); addEventListener('resize', fitScoreboard); setTimeout(fitScoreboard, 1500);
 
-/* ---------- Wardrobe: name colours ---------- */
-.wr-count { font: 700 11px 'Ubuntu', sans-serif; color: var(--ink-3); text-transform: none; letter-spacing: 0; margin-left: 6px; }
-.wr-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-bottom: 12px; }
-.wr-col { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px 8px; border: 3px solid var(--line-soft); border-radius: 10px; background: #3c4248; cursor: pointer; }
-.wr-col .sc-name { font: 700 16px 'Ubuntu', sans-serif; text-shadow: 0 0 2px #000, 0 0 2px #000; }
-.wr-col small { font: 700 11px 'Ubuntu', sans-serif; color: #cfd4d8; }
-.wr-col:hover { border-color: var(--blue); }
-.wr-col.on { border-color: var(--blue); box-shadow: 0 0 0 2px #fff inset; }
-.wr-col.on small { color: #7fdcff; }
-.wr-more { display: flex; justify-content: center; margin: 4px 0 6px; }
-.wr-col .sc-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000); }
+    // ---------- Discord button ----------
+    { const a = $('discord-promo'); if (a && SITE.discord) { a.href = SITE.discord; a.style.display = ''; } }
+
+    // ---------- startup ----------
+    if (prof()) UI.account();
+    setTimeout(updateAchCount, 1500); setTimeout(updateAchCount, 4000);
+})();
