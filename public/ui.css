@@ -424,3 +424,66 @@ html.hud-off #game-ui, html.hud-off #exit-btn, html.hud-off #ig-set-btn, html.hu
 .ac-note small { color: var(--ink-3); } .ac-note .ac-x { color: var(--ink-3); }
 .ac-note .ac-case { color: #b36b00; }
 body:has(#ig-hints) #ui-toasts { top: 112px; }
+
+/* ---------- active powerups (left side, above the stat bars) ---------- */
+#powerup-list { position: fixed; left: 20px; z-index: 40; display: flex; flex-direction: column; gap: 6px; pointer-events: none; width: 220px; }
+html.touch #powerup-list { left: calc(8px + env(safe-area-inset-left)); transform: translateY(-50%); width: 180px; gap: 4px; }
+html.touch .pu-card { padding: 4px 8px 5px 6px; border-width: 2px; border-left-width: 5px; }
+html.touch .pu-txt small { display: none; }
+html.touch .pu-top { font-size: 12.5px; }
+.pu-card { display: flex; align-items: center; gap: 9px; background: #fff; color: var(--ink); border: 3px solid var(--line); border-left: 6px solid var(--pu); border-radius: 10px; padding: 6px 10px 7px 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, .25); animation: puIn .25s ease; }
+.pu-dot { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; background: var(--pu); border: 2px solid rgba(0, 0, 0, .3); box-shadow: 0 0 8px var(--pu); }
+.pu-txt { flex: 1; min-width: 0; }
+.pu-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font: 700 13.5px 'Ubuntu', sans-serif; }
+/* long names stay on one line */
+.pu-top b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pu-time { flex: 0 0 auto; font: 700 13px 'Ubuntu', sans-serif; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.pu-txt small { display: block; font: 700 11px 'Ubuntu', sans-serif; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pu-bar { height: 5px; border-radius: 3px; background: rgba(0, 0, 0, .1); overflow: hidden; margin-top: 4px; }
+.pu-bar i { display: block; height: 100%; background: var(--pu); transition: width .2s linear; }
+.pu-card.ending { animation: puBlink .5s step-end infinite alternate; }
+.pu-card.ending .pu-time { color: var(--red-d); }
+@keyframes puIn { from { opacity: 0; transform: translateX(-10px); } }
+@keyframes puBlink { 50% { border-color: var(--red-d); } }
+
+/* ---------- motion: windows, the death summary and the menu ease in ----------
+   (uses the separate translate / scale properties, so it adds to the panels' own transform: scale(--ui-scale)) */
+@keyframes mFade { from { opacity: 0; } }
+@keyframes mRise { from { opacity: 0; translate: 0 14px; } }
+@keyframes mDrop { from { opacity: 0; translate: 0 -18px; } }
+@keyframes mPop { from { opacity: 0; scale: .88; } }
+@keyframes mLeft { from { opacity: 0; translate: -26px 0; } }
+@keyframes mRight { from { opacity: 0; translate: 26px 0; } }
+@keyframes mModalIn { from { opacity: 0; translate: 0 18px; scale: .96; } }
+@keyframes mModalOut { to { opacity: 0; translate: 0 10px; scale: .97; } }
+@keyframes mFadeOut { to { opacity: 0; } }
+.modal { animation: mModalIn .26s cubic-bezier(.2, .9, .3, 1.15); }
+.modal.m-out { animation: mModalOut .16s ease-in forwards; pointer-events: none; }
+#ui-backdrop.on { animation: mFade .2s ease; }
+#ui-backdrop.on.out { animation: mFadeOut .16s ease-in forwards; }
+#ig-settings[style*="flex"] { animation: mFade .18s ease; }
+#ig-settings[style*="flex"] .igs-box { animation: mModalIn .26s cubic-bezier(.2, .9, .3, 1.15); }
+/* the menu (also after a death) */
+#menu-box { animation: mPop .38s cubic-bezier(.2, .9, .3, 1.2) both; }
+#account-panel { animation: mLeft .38s .06s cubic-bezier(.2, .9, .3, 1.1) both; }
+#changelog-panel { animation: mRight .38s .1s cubic-bezier(.2, .9, .3, 1.1) both; }
+#discord-promo { animation: mRise .4s .22s ease-out both; }
+/* the death summary: the tint fades in, then the title drops, the stats rise one by one, the tank pops, the buttons rise */
+@keyframes dsTint { from { background-color: rgba(28, 32, 36, 0); } }
+#death-screen { animation: dsTint .4s ease both; }
+#death-screen .ds-headline { animation: mDrop .42s .05s cubic-bezier(.2, .9, .3, 1.25) both; }
+#death-screen .ds-stat small, #death-screen .ds-stat span { animation: mRise .3s both; }
+#death-screen .ds-stat:nth-child(1) > * { animation-delay: .14s; }
+#death-screen .ds-stat:nth-child(2) > * { animation-delay: .19s; }
+#death-screen .ds-stat:nth-child(3) > * { animation-delay: .24s; }
+#death-screen .ds-stat:nth-child(4) > * { animation-delay: .29s; }
+#death-screen .ds-stat:nth-child(5) > * { animation-delay: .34s; }
+#death-screen .ds-stat:nth-child(n+6) > * { animation-delay: .38s; }
+#death-screen .ds-tank { animation: mPop .45s .2s cubic-bezier(.2, .9, .3, 1.35) both; }
+#death-screen .ds-actions { animation: mRise .36s .4s ease-out both; }
+#death-screen .ds-keys { animation: mFade .4s .55s both; }
+#death-screen.ds-out { animation: mFadeOut .2s ease-in forwards; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+    .modal, .modal.m-out, #ui-backdrop.on, #ig-settings[style*="flex"], #ig-settings .igs-box, #menu-box, #account-panel, #changelog-panel, #discord-promo,
+    #death-screen, #death-screen *, #death-screen.ds-out { animation: none !important; }
+}
