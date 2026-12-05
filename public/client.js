@@ -940,7 +940,7 @@ const TANK_SPECS = {
 
     ] },
 
-    // ---- diep.io-style tiers 3 and 4 (keep in step with TANK_SPECS in server.js) ----
+    // ---- diep.io-style tiers 3 and 4 (keep in step with TANK_SPECS in game/tanks.js) ----
     'Triple Shot': { barrels: [{x:0, y:0, w:18, l:1.75, angle:Math.PI/4}, {x:0, y:0, w:18, l:1.75, angle:-Math.PI/4}, {x:0, y:0, w:18, l:1.8, angle:0}] },
     'Spread Shot': { barrels: [...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12}))), {x:0, y:0, w:18, l:2.0, angle:0}] },
     'Quad Tank': { barrels: [0, 1, 2, 3].map(i => ({x:0, y:0, w:18, l:1.8, angle: i * Math.PI / 2})) },
@@ -8723,10 +8723,11 @@ function aegisHandle(data) {
     } catch (e) { }
     return true;
 }
-// one-time introduction the first time you play
+// one-time introduction the first time you play (turned off: remove the "return;" below to bring it back)
 function acIntroOnce() {
+    return;
     try { if (localStorage.getItem('acIntro')) return; localStorage.setItem('acIntro', '1'); } catch (e) { return; }
-    acNotice('aegis', 'Aegis and Sentinel keep Ditanks fair. Theme scripts are fine, but FOV hacks, overlays, bots and multiboxing are not. Aegis may check a small picture of the game itself and analyze it for anticheat purposes but never your full screen.', 'info');
+    acNotice('aegis', 'Aegis and Sentinel keep Ditanks fair. Theme and quality-of-life scripts are fine; field-of-view hacks, overlays, bots and multiboxing are not. Aegis may check a small picture of the game itself – never your screen.', 'info');
 }
 // touch controls: decide once everything above exists, then follow the Appearance setting
 (function touchInit() {
