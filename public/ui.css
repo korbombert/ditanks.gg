@@ -376,4 +376,193 @@ button.acc-avatar:hover { border-color: var(--blue); }
 
 /* ---------- how to play / first-game hints ---------- */
 .help-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; margin-bottom: 4px; }
-.help-card { background: #fff; border: 2px solid var(--line-soft); border-radius: 10px; padding: 10p
+.help-card { background: #fff; border: 2px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; }
+.help-card b { color: var(--blue-d); }
+.help-card p { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); line-height: 1.4; }
+.help-modes { display: grid; gap: 4px; font-size: 14px; color: var(--ink-2); }
+.help-modes b { color: var(--ink); }
+#ig-hints { position: fixed; left: 50%; top: 66px; transform: translateX(-50%); z-index: 90; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; pointer-events: none; transition: opacity .6s; max-width: 92vw; }
+#ig-hints.out { opacity: 0; }
+#ig-hints span { background: rgba(255,255,255,.92); border: 3px solid var(--line); border-radius: 10px; padding: 5px 10px; color: var(--ink); font: 700 13px 'Ubuntu', sans-serif; box-shadow: 0 4px 10px rgba(0,0,0,.25); }
+
+/* ---------- in-game buttons: labels on hover ---------- */
+[data-tip]::after {
+    content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 0; white-space: nowrap; pointer-events: none;
+    background: #fff; color: var(--ink); border: 3px solid var(--line); border-radius: 8px; padding: 4px 9px; font: 700 13px 'Ubuntu', sans-serif;
+    box-shadow: 0 4px 10px rgba(0,0,0,.3); opacity: 0; transform: translateY(-4px); transition: opacity .12s, transform .12s; z-index: 500;
+}
+[data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transform: none; }
+html.touch [data-tip]::after { display: none; }
+#exit-btn, #ig-set-btn, .ig-auto, #ig-help-btn { background: rgba(60, 66, 72, .55); border: 2px solid rgba(255,255,255,.18); border-radius: 8px; }
+#exit-btn:hover, #ig-set-btn:hover, .ig-auto:hover, #ig-help-btn:hover { background: rgba(60, 66, 72, .85); }
+#ig-help-btn { position: absolute; top: 10px; left: 110px; width: 44px; height: 44px; display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 100; color: #fff; font: 700 20px 'Ubuntu', sans-serif; }
+html.ig-on:not(.touch) .ig-auto.desk { display: flex !important; }   /* only in a game */
+html.touch #ig-help-btn { display: none !important; }
+html.hud-off #game-ui, html.hud-off #exit-btn, html.hud-off #ig-set-btn, html.hud-off .ig-auto, html.hud-off #ig-help-btn, html.hud-off #upgrade-hover-zone { visibility: hidden !important; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 760px) {
+    #account-panel.ui-card { width: min(calc(100vw - 20px), 360px); }
+    .color-grid { grid-template-columns: 1fr; }
+    .lb-col-killer, .lb-col-mode { display: none; }
+    .lb-table td.lb-col-killer, .lb-table td.lb-col-mode { display: none; }
+}
+@media (max-width: 520px) {
+    .dsl-btns, .acc-login { flex-direction: column; }
+    .lb-col-tank { display: none; }
+    .lb-table td.lb-col-tank { display: none; }
+    .shop-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-height: 560px) {
+}
+
+/* ---------- anti-cheat notices: the same light card as everything else, under the death summary ---------- */
+#ac-notices { z-index: 190; }
+.ac-note { background: #fff; color: var(--ink); border: 3px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.ac-note.sentinel { border-color: #2a8f45; } .ac-note.warn { border-color: #c98a00; }
+.ac-note small { color: var(--ink-3); } .ac-note .ac-x { color: var(--ink-3); }
+.ac-note .ac-case { color: #b36b00; }
+body:has(#ig-hints) #ui-toasts { top: 112px; }
+
+/* ---------- active powerups (left side, above the stat bars) ---------- */
+#powerup-list { position: fixed; left: 20px; z-index: 40; display: flex; flex-direction: column; gap: 6px; pointer-events: none; width: 220px; }
+html.touch #powerup-list { left: calc(8px + env(safe-area-inset-left)); transform: translateY(-50%); width: 180px; gap: 4px; }
+html.touch .pu-card { padding: 4px 8px 5px 6px; border-width: 2px; border-left-width: 5px; }
+html.touch .pu-txt small { display: none; }
+html.touch .pu-top { font-size: 12.5px; }
+.pu-card { display: flex; align-items: center; gap: 9px; background: #fff; color: var(--ink); border: 3px solid var(--line); border-left: 6px solid var(--pu); border-radius: 10px; padding: 6px 10px 7px 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, .25); animation: puIn .25s ease; }
+.pu-dot { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; background: var(--pu); border: 2px solid rgba(0, 0, 0, .3); box-shadow: 0 0 8px var(--pu); }
+.pu-txt { flex: 1; min-width: 0; }
+.pu-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font: 700 13.5px 'Ubuntu', sans-serif; }
+/* long names stay on one line */
+.pu-top b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pu-time { flex: 0 0 auto; font: 700 13px 'Ubuntu', sans-serif; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.pu-txt small { display: block; font: 700 11px 'Ubuntu', sans-serif; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pu-bar { height: 5px; border-radius: 3px; background: rgba(0, 0, 0, .1); overflow: hidden; margin-top: 4px; }
+.pu-bar i { display: block; height: 100%; background: var(--pu); transition: width .2s linear; }
+.pu-card.ending { animation: puBlink .5s step-end infinite alternate; }
+.pu-card.ending .pu-time { color: var(--red-d); }
+@keyframes puIn { from { opacity: 0; transform: translateX(-10px); } }
+@keyframes puBlink { 50% { border-color: var(--red-d); } }
+
+/* ---------- motion: windows, the death summary and the menu ease in ----------
+   (uses the separate translate / scale properties, so it adds to the panels' own transform: scale(--ui-scale)) */
+@keyframes mFade { from { opacity: 0; } }
+@keyframes mRise { from { opacity: 0; translate: 0 14px; } }
+@keyframes mDrop { from { opacity: 0; translate: 0 -18px; } }
+@keyframes mPop { from { opacity: 0; scale: .88; } }
+@keyframes mLeft { from { opacity: 0; translate: -26px 0; } }
+@keyframes mRight { from { opacity: 0; translate: 26px 0; } }
+@keyframes mModalIn { from { opacity: 0; translate: 0 18px; scale: .96; } }
+@keyframes mModalOut { to { opacity: 0; translate: 0 10px; scale: .97; } }
+@keyframes mFadeOut { to { opacity: 0; } }
+.modal { animation: mModalIn .26s cubic-bezier(.2, .9, .3, 1.15); }
+.modal.m-out { animation: mModalOut .16s ease-in forwards; pointer-events: none; }
+#ui-backdrop.on { animation: mFade .2s ease; }
+#ui-backdrop.on.out { animation: mFadeOut .16s ease-in forwards; }
+#ig-settings[style*="flex"] { animation: mFade .18s ease; }
+#ig-settings[style*="flex"] .igs-box { animation: mModalIn .26s cubic-bezier(.2, .9, .3, 1.15); }
+/* the menu (also after a death) */
+#menu-box { animation: mPop .38s cubic-bezier(.2, .9, .3, 1.2) both; }
+#account-panel { animation: mLeft .38s .06s cubic-bezier(.2, .9, .3, 1.1) both; }
+#changelog-panel { animation: mRight .38s .1s cubic-bezier(.2, .9, .3, 1.1) both; }
+#discord-promo { animation: mRise .4s .22s ease-out both; }
+/* the death summary: the tint fades in, then the title drops, the stats rise one by one, the tank pops, the buttons rise */
+@keyframes dsTint { from { background-color: rgba(28, 32, 36, 0); } }
+#death-screen { animation: dsTint .4s ease both; }
+#death-screen .ds-headline { animation: mDrop .42s .05s cubic-bezier(.2, .9, .3, 1.25) both; }
+#death-screen .ds-stat small, #death-screen .ds-stat span { animation: mRise .3s both; }
+#death-screen .ds-stat:nth-child(1) > * { animation-delay: .14s; }
+#death-screen .ds-stat:nth-child(2) > * { animation-delay: .19s; }
+#death-screen .ds-stat:nth-child(3) > * { animation-delay: .24s; }
+#death-screen .ds-stat:nth-child(4) > * { animation-delay: .29s; }
+#death-screen .ds-stat:nth-child(5) > * { animation-delay: .34s; }
+#death-screen .ds-stat:nth-child(n+6) > * { animation-delay: .38s; }
+#death-screen .ds-tank { animation: mPop .45s .2s cubic-bezier(.2, .9, .3, 1.35) both; }
+#death-screen .ds-actions { animation: mRise .36s .4s ease-out both; }
+#death-screen .ds-keys { animation: mFade .4s .55s both; }
+#death-screen.ds-out { animation: mFadeOut .2s ease-in forwards; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+    .modal, .modal.m-out, #ui-backdrop.on, #ig-settings[style*="flex"], #ig-settings .igs-box, #menu-box, #account-panel, #changelog-panel, #discord-promo,
+    #death-screen, #death-screen *, #death-screen.ds-out { animation: none !important; }
+}
+
+/* ---------- keybinds (Settings → Controls) ---------- */
+.kb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kb-reset { border: 0; background: none; color: var(--blue-d); font: 700 12.5px 'Ubuntu', sans-serif; cursor: pointer; padding: 2px 4px; }
+.kb-reset:hover { text-decoration: underline; }
+.kb-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
+.kb-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 8px; border-radius: 8px; background: #f3f5f7; }
+.kb-label { font: 700 13px 'Ubuntu', sans-serif; color: var(--ink-2); min-width: 0; }
+.kb-keys { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex-shrink: 0; max-width: 60%; }
+.kb-key { min-width: 30px; height: 28px; padding: 0 8px; border: 2px solid #c7cdd2; border-bottom-width: 3px; border-radius: 7px; background: #fff; color: var(--ink); font: 700 12.5px 'Ubuntu', sans-serif; cursor: pointer; }
+.kb-key:hover { border-color: var(--red-d); color: var(--red-d); text-decoration: line-through; }
+.kb-add { width: 28px; height: 28px; border: 0; border-bottom: 3px solid var(--green-d, #2a8f45); border-radius: 7px; background: var(--green, #3fbf5f); color: #fff; font: 700 18px/1 'Ubuntu', sans-serif; cursor: pointer; }
+.kb-none { font: 700 12px 'Ubuntu', sans-serif; color: var(--ink-3); align-self: center; margin-right: 2px; }
+.kb-pop { position: absolute; right: 6px; top: calc(100% + 4px); z-index: 5; width: min(300px, 90%); background: #fff; border: 3px solid var(--line); border-radius: 10px; padding: 8px 10px; box-shadow: 0 8px 20px rgba(0, 0, 0, .25); font: 700 13px 'Ubuntu', sans-serif; color: var(--ink); animation: mRise .18s ease; }
+.kb-pop i { font-style: normal; color: var(--ink-2); }
+.kb-pop-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.kb-pop-btns button { border: 0; border-radius: 7px; padding: 6px 12px; font: 700 12.5px 'Ubuntu', sans-serif; cursor: pointer; background: #e3e7ea; color: var(--ink); }
+.kb-pop-btns .kb-yes { background: var(--blue); color: #fff; }
+.kb-pop-btns .kb-yes.red { background: var(--red, #e5484d); }
+.kb-catch { padding: 14px 8px; border: 2px dashed #b9c1c8; border-radius: 8px; text-align: center; color: var(--ink-2); background: #f7f9fa; cursor: crosshair; user-select: none; }
+.kb-fixed { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; align-items: center; font: 700 12.5px 'Ubuntu', sans-serif; color: var(--ink-3); margin-bottom: 8px; }
+.help-kb-note { font: 700 11px 'Ubuntu', sans-serif; color: var(--ink-3); text-transform: none; letter-spacing: 0; }
+
+/* ---------- World Mode in the mode list (locked for guests) ---------- */
+.mdd-opt.mdd-world { position: relative; border-top: 2px solid var(--line-soft); }
+.mdd-opt.locked { color: var(--ink-3); cursor: not-allowed; }
+.mdd-opt.locked img.gi { filter: grayscale(1) opacity(.6); }
+.mdd-opt.locked .mdd-lock { position: absolute; inset: 3px; border-radius: 6px; opacity: 0; transition: opacity .15s; pointer-events: none;
+    background: repeating-linear-gradient(-45deg, rgba(229, 72, 77, .9) 0 9px, rgba(255, 255, 255, .85) 9px 18px); box-shadow: inset 0 0 0 2px #b8353a; }
+.mdd-opt.locked:hover .mdd-lock, .mdd-opt.locked:focus-visible .mdd-lock { opacity: .55; }
+.mdd-opt.locked[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); white-space: nowrap;
+    background: #e5484d; color: #fff; font: 700 12.5px 'Ubuntu', sans-serif; padding: 5px 9px; border-radius: 7px; box-shadow: 0 4px 10px rgba(0, 0, 0, .25); z-index: 5; pointer-events: none; }
+.mdd-opt.locked.shake { animation: mddShake .35s; }
+@keyframes mddShake { 20%, 60% { translate: -4px 0; } 40%, 80% { translate: 4px 0; } }
+
+/* ---------- profile tabs ---------- */
+.pf-tabs { display: flex; gap: 6px; margin: 0 0 12px; }
+.pf-tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 6px; border: 3px solid var(--line-soft); border-radius: 10px; background: #fff; color: var(--ink-2); font: 700 14px 'Ubuntu', sans-serif; cursor: pointer; }
+.pf-tab img.gi { width: 18px; height: 18px; }
+.pf-tab:hover { background: #f3f5f7; }
+.pf-tab.active { border-color: var(--blue); background: #e8f8fd; color: var(--ink); }
+.pf-pane[hidden] { display: none !important; }
+@media (max-width: 520px) { .pf-tab { font-size: 12.5px; padding: 7px 4px; } .pf-tab img.gi { width: 15px; height: 15px; } }
+
+/* ---------- tank skin cards (shop and Wardrobe) ---------- */
+.sk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.sk-card { --bg: #e6e9ec; --band: #aeb6bd; --edge: #8f989f; position: relative; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; border: 3px solid var(--edge); background: var(--bg); }
+.sk-card.r-common { --bg: #e9ecef; --band: #aeb6bd; --edge: #98a1a8; }
+.sk-card.r-uncommon { --bg: #b8f0cc; --band: #3cc46f; --edge: #2a9d55; }
+.sk-card.r-rare { --bg: #b9cfff; --band: #4b7bff; --edge: #3a62d6; }
+.sk-card.r-epic { --bg: #e4c9ff; --band: #a35ff0; --edge: #8445cf; }
+.sk-card.r-legendary { --bg: #fff1b0; --band: #e8b923; --edge: #c99a0e; }
+.sk-card.r-none { --bg: #f4f6f8; --band: #c3cad0; --edge: #aeb6bd; }
+.sk-card.on { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--blue); }
+.sk-art { aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center;
+    background-color: var(--bg); background-image: linear-gradient(rgba(0, 0, 0, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 0, 0, .06) 1px, transparent 1px); background-size: 14px 14px; }
+.sk-cv { width: 100%; height: 100%; display: block; }
+.sk-band { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 5px 8px; background: var(--band); color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .35), 0 0 2px rgba(0, 0, 0, .25); }
+.sk-band b { font: 700 15px 'Ubuntu', sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sk-band small { font: 700 11px 'Ubuntu', sans-serif; opacity: .95; flex-shrink: 0; }
+.sk-foot { padding: 6px 8px 8px; background: var(--band); }
+.sk-foot .ui-btn { width: 100%; margin: 0; }
+.sk-card.r-legendary .sk-art::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .45) 50%, transparent 60%); background-size: 250% 100%; animation: skShine 3.2s ease-in-out infinite; }
+@keyframes skShine { 0% { background-position: 150% 0; } 60%, 100% { background-position: -100% 0; } }
+.sk-limited { position: absolute; top: 8px; right: 8px; z-index: 2; background: #e5484d; color: #fff; font: 700 11px 'Ubuntu', sans-serif; padding: 2px 7px; border-radius: 6px; box-shadow: 0 2px 0 rgba(0, 0, 0, .2); }
+.sk-holiday { position: absolute; top: 6px; left: 6px; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 5px 4px; border-radius: 8px; background: var(--hc); box-shadow: 0 2px 0 rgba(0, 0, 0, .25); }
+.sk-holiday b { font: 700 11px/1 'Ubuntu', sans-serif; color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .3); }
+.sk-holiday svg { display: block; }
+
+/* ---------- Wardrobe: name colours ---------- */
+.wr-count { font: 700 11px 'Ubuntu', sans-serif; color: var(--ink-3); text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.wr-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.wr-col { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px 8px; border: 3px solid var(--line-soft); border-radius: 10px; background: #3c4248; cursor: pointer; }
+.wr-col .sc-name { font: 700 16px 'Ubuntu', sans-serif; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.wr-col small { font: 700 11px 'Ubuntu', sans-serif; color: #cfd4d8; }
+.wr-col:hover { border-color: var(--blue); }
+.wr-col.on { border-color: var(--blue); box-shadow: 0 0 0 2px #fff inset; }
+.wr-col.on small { color: #7fdcff; }
+.wr-more { display: flex; justify-content: center; margin: 4px 0 6px; }
+.wr-col .sc-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000); }
