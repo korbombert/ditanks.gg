@@ -1,3 +1,32 @@
+// =====================================================================================================================
+// DITANKS SERVER
+// One file runs the website, the arenas, World Mode, the anticheat and the Discord bot. To find a part, search for its
+// banner, e.g. "===== ROOMS". Most numbers you'd want to tweak are NOT in this file:
+//   game/settings.js   arena size, levels, reload, bots, collisions, powerups, sandbox rooms, achievements, bounties,
+//                      shop prices, anticheat thresholds, Discord channels
+//   game/tanks.js      every tank's barrels, the upgrade tree and the World Mode garage
+//   game/icons.js      the built-in SVG icons of the menus and HUD
+//   profanity.js       the name / chat filter        ·  assets.js   compression of the files in public/
+//   public/            the game page (index.html, client.js, ui.js, ui.css)  ·  admin.html   the admin panel
+//
+// Sections, in order:
+//   DATABASE WORKER .............. the SQLite thread: tables and every database operation (ops)
+//   BINARY WIRE FORMAT ........... the compact message encoding shared with client.js
+//   DEPLOY TARGET / REGIONS ...... local, Railway or VPS; hub and region servers
+//   DATABASE ..................... the game thread's side of the database, the in-memory account cache (Users)
+//   GAME SETTINGS ................ the names imported from game/settings.js
+//   LEVELS / BOT UPGRADES / SPAWN SHIELD & COLLISIONS / SANDBOX MODE / SANDBOX ROOMS
+//   GAME DATA / ACHIEVEMENTS / WORLD MODE: TANK GARAGE / GAME CONFIG / SHOP
+//   ADS / REGIONS: hub <-> region servers / MIDDLEWARE / STAFF ROLES / GAME ICONS
+//   ANTICHEAT .................... Aegis (client integrity, Aegis Vision picture checks) and Sentinel (behaviour)
+//   ROUTING / LEGAL PAGES / LEADERBOARD API / ADMIN API
+//   HTTP & WEBSOCKET SERVER
+//   GAME CLASSES / MAZE / GLOBAL LEADERBOARD / ROOMS / GAME LOGIC / GAME TICK ...... the arenas
+//   PERSISTENT WORLD MODE ........ the open world: cities, flights, jobs, shops, interiors, traffic
+//   WEBSOCKET CONNECTION HANDLER / BROADCAST INTERVAL ...... players joining, messages, snapshots
+//   DISCORD BOT / STARTUP & SHUTDOWN
+// =====================================================================================================================
+
 // ===================== DATABASE WORKER =====================
 // This same file is started a second time as a worker thread (role 'db'). That worker owns the only SQLite connection;
 // the game thread never touches the database (see the DATABASE section below for the main-thread side).
@@ -534,55 +563,37 @@ setInterval(() => Users.sweep(), 60 * 1000);
 const bannedIps = new Set();          // ip hashes, loaded at startup, kept in step with the admin ban / unban routes
 // Run fn once the client's login (if any) has been looked up; immediately when nothing is pending.
 function afterAuth(client, fn) { if (client.authPending) client.authP.then(() => { if (!client.closed) fn(); }); else fn(); }
-// ===================== BOT CONSTANTS =====================
-const BACKUP_INTERVAL = 1000 * 60 * 60 * 12;
-const BACKUP_CHANNEL_ID = '1513631360450035753';
-const LEADERBOARD_CHANNEL_ID = '1470498877168812062';
-// ===================== GAME CONSTANTS =====================
-const GAME_SPEED = 1; 
-const VIEW_DISTANCE = 1000; 
-const WORLD_SIZE = 5500;
-const BASE_SIZE = 600;
-const MAX_LEVEL = 45;                        // diep.io-style: new tank tiers at levels 15, 30 and 45
-// Stat points (diep.io-style, capped at 33): one per level from 2 to 27, then at 29 and 30, then only at 33, 36, 39, 42 and 45.
-const MAX_STAT_POINTS = 33;
+// ===================== GAME SETTINGS (game/settings.js) =====================
+// Every tunable number – arena, levels, reload, bots, powerups, achievements, shop prices, anticheat thresholds,
+// Discord channels – lives in game/settings.js. Edit it there; these names are used throughout this file.
+const {
+    WORLD_SIZE, BASE_SIZE, VIEW_DISTANCE, TICK_RATE, GAME_SPEED, DEFAULT_SHAPE_COUNT, DEFAULT_BOT_COUNT, ROOM_DEFAULTS,
+    MAX_LEVEL, MAX_STAT_POINTS, LEVEL_REQUIREMENTS,
+    RELOAD_SLOWEST, RELOAD_FASTEST, RELOAD_SCALE, TANK_FOV, SCOPE_DIST,
+    BOT_SPAWN_SHIELD_MS, PLAYER_SPAWN_SHIELD_MS, SHIELD_GRACE_MS,
+    BOT_TANK_UPGRADE_MS, BOT_STAT_UPGRADE_MS, BOT_BUILDS, BOT_BUILD_OF,
+    COLLIDE_CORRECT, COLLIDE_SLOP, COLLIDE_BOUNCE, SHAPE_DENSITY,
+    POWERUP_SPAWN_CHANCE, POWERUP_DURATION, POWERUP_HEAL_AMOUNT, MAX_HEALTH_POWERUP_MULTIPLIER, POWERUP_TYPES,
+    SANDBOX_DEFAULTS, SANDBOX_LIMITS, SANDBOX_LEVEL_TICKS, SANDBOX_EMPTY_MS, SANDBOX_MAX_ROOMS,
+    ACH_TIERS, ACHIEVEMENTS, BOUNTY_MIN, BOUNTY_PER_COIN,
+    SHOP_ITEMS, AC_DEFAULT_CFG,
+    BACKUP_INTERVAL, BACKUP_CHANNEL_ID, LEADERBOARD_CHANNEL_ID
+} = require('./game/settings');
+
+// ===================== LEVELS & STAT POINTS =====================
+// Stat points (diep.io-style, capped at MAX_STAT_POINTS): one per level from 2 to 27, then at 29 and 30, then only at 33, 36, 39, 42 and 45.
 function levelGivesStatPoint(l) { return (l >= 2 && l <= 27) || l === 29 || l === 30 || (l > 30 && l % 3 === 0); }
 function statPointsBetween(from, to) { let n = 0; for (let l = from + 1; l <= to; l++) if (levelGivesStatPoint(l)) n++; return n; }
 function statsSpent(e) { let n = 0; for (const v of e.stats || []) n += v; return n; }
-// Reload interval multiplier for every tank: 0.75 (earlier change) × 1.25 (fire rate −20%) = 0.9375.
-const RELOAD_SCALE = 0.75 * 1.25;
-// Ticks between shots by reload stat (0–7), before RELOAD_SCALE and the powerup: 26 with no points (was 30), 10.5 at
-// 7 points (was 9.2), so the gap between the slowest and fastest reload is smaller.
-const RELOAD_BASE = 26, RELOAD_PER_POINT = (26 - 10.5) / 7;
-const reloadTicks = stat => Math.max(5, RELOAD_BASE - (stat || 0) * RELOAD_PER_POINT);
-// Field of view per tank (arenas): the server sends a wider area and the client zooms out by the same factor.
-const TANK_FOV = { 'Sniper': 1.15, 'Overseer': 1.15, 'Overlord': 1.15, 'Manager': 1.15, 'Hunter': 1.22, 'Predator': 1.26, 'Necromancer': 1.26, 'Assassin': 1.32, 'Ranger': 1.45 };
-// How far a scoping Predator's camera is pushed ahead (world units, before the FOV factor).
-const SCOPE_DIST = 540;
-// ---- spawn shield (FFA) ----
-// Bots: frozen (no steering, no shooting) and unhurtable for 5 s – they can still be pushed around.
-// Players: unhurtable for 15 s, or until they move or shoot (aiming and upgrading don't count).
-const BOT_SPAWN_SHIELD_MS = 5000, PLAYER_SPAWN_SHIELD_MS = 15000;
-// ---- bot upgrades ----
-// From the moment they spawn (also while frozen), bots make one upgrade every 0.7–1.5 s: the next tank in the tree if
-// their level allows one, otherwise one stat point following the build for their tank class (33 points, diep-style).
-// Stat order: regen, max health, body damage, bullet speed, bullet penetration, bullet damage, reload, movement speed.
-const BOT_BUILDS = {
-    bullet:    [0, 2, 3, 7, 7, 7, 7, 0],   // Twin / Machine Gun / Flank lines
-    sniper:    [0, 0, 0, 7, 7, 7, 7, 5],   // Sniper, Assassin, Ranger, Hunter, Predator
-    drone:     [0, 3, 0, 7, 7, 7, 2, 7],   // Overseer and its drone tanks
-    destroyer: [2, 5, 0, 4, 7, 7, 7, 1],   // Destroyer, Hybrid, Annihilator
-    rammer:    [5, 7, 7, 0, 0, 0, 7, 7]    // Tri-angle, Booster, Fighter
-};
-const BOT_BUILD_OF = {
-    'Sniper': 'sniper', 'Assassin': 'sniper', 'Ranger': 'sniper', 'Hunter': 'sniper', 'Predator': 'sniper',
-    'Overseer': 'drone', 'Overlord': 'drone', 'Necromancer': 'drone', 'Manager': 'drone',
-    'Destroyer': 'destroyer', 'Hybrid': 'destroyer', 'Annihilator': 'destroyer',
-    'Tri-angle': 'rammer', 'Booster': 'rammer', 'Fighter': 'rammer'
-};
-// Bots change tank on a 0.7–1.5 s rhythm and spend stat points twice as often (0.35–0.75 s), on separate timers.
-const botUpgradeGap = () => 700 + Math.random() * 800;
-const botStatGap = () => botUpgradeGap() / 2;
+// Ticks between shots for a reload stat of 0–7 (RELOAD_SLOWEST … RELOAD_FASTEST), before RELOAD_SCALE and the powerup.
+const reloadTicks = stat => Math.max(5, RELOAD_SLOWEST - (stat || 0) * (RELOAD_SLOWEST - RELOAD_FASTEST) / 7);
+
+// ===================== BOT UPGRADES =====================
+// From the moment they spawn (also while frozen), bots pick their next tank every BOT_TANK_UPGRADE_MS and spend a stat
+// point every BOT_STAT_UPGRADE_MS (on separate timers), following BOT_BUILDS for their tank class.
+const randBetween = ([a, b]) => a + Math.random() * (b - a);
+const botUpgradeGap = () => randBetween(BOT_TANK_UPGRADE_MS);
+const botStatGap = () => randBetween(BOT_STAT_UPGRADE_MS);
 function botUpgradeStep(bot) {
     const opts = (UPGRADE_TREE[bot.tankType] || []).filter(t => bot.level >= TANK_LEVEL[t]);
     if (opts.length) {
@@ -604,23 +615,16 @@ function botStatStep(bot) {
     }
     return false;
 }
+
+// ===================== SPAWN SHIELD & COLLISIONS =====================
 function isShielded(e) { return !!(e && e.shieldUntil && e.shieldUntil > Date.now()); }
-// ---- collisions between bodies (tanks, bots, shapes) in the arenas ----
-const COLLIDE_CORRECT = 0.6;     // share of an overlap removed in the tick it is found (1 = all at once; less avoids jitter in piles)
-const COLLIDE_SLOP = 0.5;        // overlap (px) left alone, so bodies pressed together stay in contact
-const COLLIDE_BOUNCE = 0.25;     // restitution: 0 = they stop dead on impact, 1 = perfectly elastic
-const SHAPE_DENSITY = { square: 1, triangle: 1, pentagon: 1.6, hexagon: 3 };
 // mass grows with area; big shapes are dense, so a small tank can't bulldoze a hexagon (but can still nudge it)
 function bodyMass(e) { const r = e.radius || 20; return r * r * (SHAPE_DENSITY[e.type] || 1.2); }
 function dropShield(e) { if (e && e.shieldUntil) { e.shieldUntil = 0; e.shieldAim = null; } }
 // For the first SHIELD_GRACE_MS after spawning, input can't drop the shield: packets sent just before the client
 // learned it had respawned still carry the last life's "moved / shooting" state (that dropped it on every respawn).
-const SHIELD_GRACE_MS = 600;
 function giveSpawnShield(e, ms, breakOnInput) { e.shieldFrom = Date.now(); e.shieldUntil = Date.now() + ms; e.shieldBreakOnInput = !!breakOnInput; e.shieldAim = null; if (!breakOnInput) e.frozenUntil = e.shieldUntil; }
-const TICK_RATE = 60; 
 const SERVER_LOCATION = process.env.SERVER_LOCATION;
-const LEVEL_REQUIREMENTS = [ 0, 0, 22, 100, 210, 355, 470, 600, 775, 930, 1100, 1300, 1525, 1650, 1780, 1900, 2500, 3200, 4100, 5000, 6100, 7000, 8000, 9000, 10000, 11100, 12200, 13300, 14400, 15600, 16800,
-    18100, 19500, 21000, 22600, 24300, 26150, 28150, 30300, 32600, 35050, 37650, 40450, 43450, 46650, 50050 ];   // levels 31–45
 
 // ===================== SANDBOX MODE =====================
 // When enabled, every bot and player is granted SANDBOX_SPAWN_SCORE xp the
@@ -638,12 +642,8 @@ function setSandboxMode(on) { sandboxMode = !!on; DB.w("INSERT OR REPLACE INTO b
 // creator is in until they share the party link. Everyone spawns at level 1 there (whatever `sandboxMode` says), can hold
 // K to level up quickly, and the creator can change the shape cap, bot count and arena size. Nothing earned in a sandbox
 // counts: no coins, kills, achievements, high scores or leaderboard entries.
-const SANDBOX_DEFAULTS = { size: 2000, shapeCount: 40, botCount: 0, shapeRespawn: true };
-const SANDBOX_LIMITS = { minSize: 800, maxSize: 8000, shapes: 400, bots: 20 };
-const SANDBOX_LEVEL_TICKS = 5;              // holding K: one level every 5 ticks (≈12 levels a second)
-const SANDBOX_EMPTY_MS = 60 * 1000;         // an empty sandbox is kept this long (so a refresh or the party link still works)
-const SANDBOX_MAX_ROOMS = 200;
-// ===================== GAME DATA =====================
+// (sizes, limits and timings: SANDBOX_* in game/settings.js)
+// ===================== GAME DATA: bot names, tanks =====================
 let BOT_NAMES = [];
 try {
     const namesPath = path.join(__dirname, 'names.json');
@@ -653,183 +653,11 @@ try {
     }
 } catch (err) {}
 
-const TANK_SPECS = {
-    'Basic': { barrels: [{x:0, y:0, w:18, l:1.8, angle:0, spread: 0, dmg: 1, spd: 1, rel: 1, size: 1, delay: 0}] },
-    'Twin': { barrels: [
-        {x:0, y:-10, w:16, l:1.8, angle:0, spread: 0, dmg: 0.67, spd: 1, rel: 1, size: 1, delay: 0}, 
-        {x:0, y:10, w:16, l:1.8, angle:0, spread: 0, dmg: 0.67, spd: 1, rel: 1, size: 1, delay: 0.5}
-    ]},
-    'Sniper': { barrels: [{x:0, y:0, w:18, l:2.4, angle:0, spread: 0, dmg: 1.18, spd: 1.4, rel: 1.66, size: 1, delay: 0}] },
-    'Machine Gun': { barrels: [{x:0, y:0, w:22, w2: 32, l:1.6, angle:0, spread: 0.5, dmg: 0.745, spd: 1, rel: 0.5, size: 1, delay: 0, recoilMult: 1.3}] },
-    'Flank Guard': { barrels: [
-        {x:0, y:0, w:18, l:1.8, angle:0, spread: 0, dmg: 1, spd: 1, rel: 1, size: 1, delay: 0}, 
-        {x:0, y:0, w:18, l:1.5, angle:Math.PI, spread: 0, dmg: 1, spd: 1, rel: 1, size: 1, delay: 0}
-    ]},
-    'Overlord': { 
-            isDroneSpawner: true,
-            maxDrones: 8,
-            barrels: [
-                {x:0, y:0, w:30, w2:40, l:1.4, angle:0, spread:0, dmg:1.461, spd:0.8, rel:5.2, size:1, delay:0},
-                {x:0, y:0, w:30, w2:40, l:1.4, angle:Math.PI/2, spread:0, dmg:1.461, spd:0.8, rel:5.2, size:1, delay:0},
-                {x:0, y:0, w:30, w2:40, l:1.4, angle:Math.PI, spread:0, dmg:1.461, spd:0.8, rel:5.2, size:1, delay:0},
-                {x:0, y:0, w:30, w2:40, l:1.4, angle:-Math.PI/2, spread:0, dmg:1.461, spd:0.8, rel:5.2, size:1, delay:0}
-            ]
-    },
-    'Manager': {
-            isDroneSpawner: true,
-            maxDrones: 8,
-            barrels: [
-                {x:0, y:0, w:30, w2:40, l:1.4, angle:0, spread:0, dmg:1.461, spd:0.8, rel:2.6, size:1, delay:0}
-            ]
-    },
-    'Necromancer': { 
-        isDroneSpawner: true,
-        maxDrones: 32,
-        barrels: [], square: true
-    },
-    'Destroyer': { heavyPen: true, barrels: [{x:0, y:0, w:33, l:1.9, angle:0, spread: 0, dmg: 4.5, spd: 0.8, rel: 8, size: 1.8, delay: 0}] },
-    'Octo Tank': { 
-    barrels: [
-        {x:0, y:0, w:16, l:1.8, angle:0, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0}, 
-        {x:0, y:0, w:16, l:1.8, angle:Math.PI/4, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0.5},
-        {x:0, y:0, w:16, l:1.8, angle:Math.PI/2, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0}, 
-        {x:0, y:0, w:16, l:1.8, angle:3*Math.PI/4, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0.5},
-        {x:0, y:0, w:16, l:1.8, angle:Math.PI, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0}, 
-        {x:0, y:0, w:16, l:1.8, angle:-3*Math.PI/4, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0.5},
-        {x:0, y:0, w:16, l:1.8, angle:-Math.PI/2, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0}, 
-        {x:0, y:0, w:16, l:1.8, angle:-Math.PI/4, spread: 0, dmg: 0.54, spd: 1, rel: 1.1, size: 1, delay: 0.5}
-    ]
-},
-    'Triplet': { barrels: [
-        {x:0, y:-12, w:14, l:1.6, angle:0, spread: 0, dmg: 0.48, spd: 1, rel: 0.8, size: 1, delay: 0.5}, 
-        {x:0, y:12, w:14, l:1.6, angle:0, spread: 0, dmg: 0.48, spd: 1, rel: 0.8, size: 1, delay: 0.5},
-        {x:0, y:0, w:14, l:1.8, angle:0, spread: 0, dmg: 0.5, spd: 1, rel: 0.8, size: 1, delay: 0}
-    ]},
-    'Tri-angle': { barrels: [
-        {x:0, y:0, w:18, l:1.8, angle:0, spread: 0, dmg: 1, spd: 0.9, rel: 1, size: 1, delay: 0},
-        {x:0, y:0, w:16, l:1.6, angle:5*Math.PI/6, spread: 0, recoilMult: 3.8, dmg: 0.5, spd: 0.9, rel: 1, size: 1, delay: 0.5},
-        {x:0, y:0, w:16, l:1.6, angle:-5*Math.PI/6, spread: 0, recoilMult: 3.8, dmg: 0.5, spd: 0.9, rel: 1, size: 1, delay: 0.5}
-    ]},
-    'Twin Flank': { barrels: [
-        {x:0, y:-10, w:16, l:1.8, angle:0, spread:0, dmg:0.63, spd:1, rel:1, size:1, delay:0},
-        {x:0, y:10, w:16, l:1.8, angle:0, spread:0, dmg:0.63, spd:1, rel:1, size:1, delay:0.5},
-        {x:0, y:-10, w:16, l:1.8, angle:Math.PI, spread:0, dmg:0.67, spd:1, rel:1, size:1, delay:0},
-        {x:0, y:10, w:16, l:1.8, angle:Math.PI, spread:0, dmg:0.67, spd:1, rel:1, size:1, delay:0.5}
-    ]},
-    'Pentashot': { barrels: [
-        {x:0, y:0, w:18, l:1.85, angle:0, spread:0, dmg:0.5, spd:1, rel:1, size:1, delay:0},
-        {x:0, y:0, w:16, l:1.725, angle:Math.PI/10, spread:0, dmg:0.5, spd:1, rel:1, size:1, delay:0.1},
-        {x:0, y:0, w:16, l:1.725, angle:-Math.PI/10, spread:0, dmg:0.5, spd:1, rel:1, size:1, delay:0.1},
-        {x:0, y:0, w:14, l:1.6, angle:Math.PI/5, spread:0, dmg:0.5, spd:1, rel:1, size:1, delay:0.2},
-        {x:0, y:0, w:14, l:1.6, angle:-Math.PI/5, spread:0, dmg:0.5, spd:1, rel:1, size:1, delay:0.2}
-    ]},
-    'Predator': { barrels: [
-        {x:0, y:0, w:24, l:1.5, angle:0, spread:0, dmg:0.9, spd:1.4, rel:3, size:0.9, delay:0},
-        {x:0, y:0, w:17, l:2, angle:0, spread:0, dmg:0.9, spd:1.4, rel:3,size:1, delay:0.25},
-        {x:0, y:0, w:10, l:2.5, angle:0, spread:0, dmg:0.9, spd:1.4, rel:3,size:1.1, delay:0.5}
-    ]},
-    'Sprayer': { barrels: [
-        {x:0, y:0, w:22, w2:32, l:1.6, angle:0, spread:0.5, dmg:0.745, spd:1, rel:0.5, size:1, delay:0, recoilMult:1.3},
-        {x:0, y:0, w:10, l:1.7, angle:0, spread:0.3, dmg:0.15, spd:1, rel:1, size:0.55, delay:0}
-    ]},
-    'Railgun': { barrels: [
-        {x:0, y:-16, w:9, l:1.6, angle:0, spread:0, dmg:0.26, spd:1.2, rel:0.8, size:0.58, delay:0},
-        {x:0, y:16, w:9, l:1.6, angle:0, spread:0, dmg:0.26, spd:1.2, rel:0.8, size:0.58, delay:0.25},
-        {x:0, y:-8, w:7, l:1.7, angle:0, spread:0, dmg:0.26, spd:1.2, rel:0.8, size:0.58, delay:0.5},
-        {x:0, y:8, w:7, l:1.7, angle:0, spread:0, dmg:0.26, spd:1.2, rel:0.8, size:0.58, delay:0.75}
-    ]},
-    // ---- diep.io-style tiers 3 and 4 ----
-    'Triple Shot': { barrels: [
-        {x:0, y:0, w:18, l:1.8, angle:0, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0},
-        {x:0, y:0, w:18, l:1.75, angle:Math.PI/4, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0},
-        {x:0, y:0, w:18, l:1.75, angle:-Math.PI/4, spread:0, dmg:0.6, spd:1, rel:1, size:1, delay:0}
-    ]},
-    'Spread Shot': { barrels: [
-        ...[5, 4, 3, 2, 1].flatMap(k => [1, -1].map(sg => ({x:0, y:0, w:11, l:1.55 + (5 - k) * 0.07, angle: sg * k * Math.PI / 12, spread:0, dmg:0.45, spd:0.9, rel:2.6, size:0.75, delay: k * 0.1}))),   // stronger bullets, but reloads half as fast as before (1.3 → 2.6)
-        {x:0, y:0, w:18, l:2.0, angle:0, spread:0, dmg:1.1, spd:1, rel:2.6, size:1, delay:0}
-    ]},
-    'Quad Tank': { barrels: [0, 1, 2, 3].map(i => ({x:0, y:0, w:18, l:1.8, angle: i * Math.PI / 2, spread:0, dmg:0.75, spd:1, rel:1, size:1, delay: i % 2 ? 0.5 : 0})) },
-    'Triple Twin': { barrels: [0, 1, 2].flatMap(i => [-10, 10].map((y, j) => ({x:0, y, w:16, l:1.8, angle: i * 2 * Math.PI / 3, spread:0, dmg:0.55, spd:1, rel:1, size:1, delay: j * 0.5}))) },
-    'Assassin': { barrels: [{x:0, y:0, w:18, l:2.75, angle:0, spread:0, dmg:1.35, spd:1.6, rel:2, size:1, delay:0}] },
-    'Ranger': { barrels: [
-        {x:0, y:0, w:18, l:3.05, angle:0, spread:0, dmg:1.5, spd:1.8, rel:2.4, size:1, delay:0}
-    ]},
-    'Overseer': { isDroneSpawner: true, maxDrones: 8, barrels: [
-        {x:0, y:0, w:30, w2:40, l:1.4, angle:Math.PI/2, spread:0, dmg:1.461, spd:0.8, rel:5.6, size:1, delay:0},
-        {x:0, y:0, w:30, w2:40, l:1.4, angle:-Math.PI/2, spread:0, dmg:1.461, spd:0.8, rel:5.6, size:1, delay:0}
-    ]},
-    'Hunter': { barrels: [
-        {x:0, y:0, w:20, l:2.0, angle:0, spread:0, dmg:0.95, spd:1.4, rel:2.6, size:1, delay:0},
-        {x:0, y:0, w:12, l:2.4, angle:0, spread:0, dmg:0.95, spd:1.4, rel:2.6, size:1, delay:0.25}
-    ]},
-    'Gunner': { barrels: [
-        {x:0, y:-7, w:8, l:1.65, angle:0, spread:0, dmg:0.22, spd:1.1, rel:0.75, size:0.55, delay:0},
-        {x:0, y:7, w:8, l:1.65, angle:0, spread:0, dmg:0.22, spd:1.1, rel:0.75, size:0.55, delay:0.5}
-    ]},
-    // Hybrid: the Destroyer's cannon plus a rear hatch that keeps two self-guided drones out (they can't be steered)
-    'Hybrid': { heavyPen: true, maxDrones: 2, barrels: [
-        {x:0, y:0, w:33, l:1.9, angle:0, spread:0, dmg:4.5, spd:0.8, rel:8, size:1.8, delay:0},
-        {x:0, y:0, w:22, w2:32, l:1.3, angle:Math.PI, spread:0, dmg:1, spd:0.8, rel:4, size:1, delay:0, drone:true}
-    ]},
-    // Annihilator: one cannon as wide as the tank itself
-    'Annihilator': { heavyPen: true, barrels: [{x:0, y:0, w:40, l:1.9, angle:0, spread:0, dmg:6.2, spd:0.75, rel:9.5, size:2.3, delay:0, recoilMult:1.3}] },
-    'Booster': { barrels: [
-        {x:0, y:0, w:18, l:1.8, angle:0, spread:0, dmg:1, spd:0.9, rel:1, size:1, delay:0},
-        {x:0, y:0, w:16, l:1.6, angle:5*Math.PI/6, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5},
-        {x:0, y:0, w:16, l:1.6, angle:-5*Math.PI/6, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5},
-        {x:0, y:0, w:16, l:1.4, angle:3*Math.PI/4, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0},
-        {x:0, y:0, w:16, l:1.4, angle:-3*Math.PI/4, spread:0, recoilMult:4.2, dmg:0.5, spd:0.9, rel:1, size:1, delay:0}
-    ]},
-    'Fighter': { barrels: [
-        {x:0, y:0, w:18, l:1.8, angle:0, spread:0, dmg:1, spd:0.9, rel:1, size:1, delay:0},
-        {x:0, y:0, w:16, l:1.6, angle:Math.PI/2, spread:0, dmg:0.8, spd:0.9, rel:1, size:1, delay:0.25},
-        {x:0, y:0, w:16, l:1.6, angle:-Math.PI/2, spread:0, dmg:0.8, spd:0.9, rel:1, size:1, delay:0.25},
-        {x:0, y:0, w:16, l:1.6, angle:5*Math.PI/6, spread:0, recoilMult:3.8, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5},
-        {x:0, y:0, w:16, l:1.6, angle:-5*Math.PI/6, spread:0, recoilMult:3.8, dmg:0.5, spd:0.9, rel:1, size:1, delay:0.5}
-    ]}
-};
-const POWERUP_SPAWN_CHANCE = 1 / 150;
-const POWERUP_DURATION = 30_000;
-
-// Fixed heal amount for every powerup pickup.
-const POWERUP_HEAL_AMOUNT = 25;
-
-// Multiplier applied to max HP while the maxHealth powerup is active.
-// Kept consistent with the 1.5x used by the other powerup multipliers.
-const MAX_HEALTH_POWERUP_MULTIPLIER = 1.5;
-
-const POWERUP_TYPES = [
-    'movementSpeed',
-    'reload',
-    'damage',
-    'fov',
-    'bulletSpeed',
-    'forceField',
-    'maxHealth',
-    'healthRegen'
-];
-// Achievements are progressive: four tiers each (Bronze, Silver, Gold, Diamond). `goals` are the four targets, and
-// `desc` describes one ({n} is the target; `unit` says how to show it). Each tier is its own unlock (row id: the
-// achievement id for Bronze, 'id#2'…'id#4' for the rest) and pays out ACH_TIERS[t].reward coins once.
-const ACH_TIERS = [
-    { key: 'bronze', name: 'Bronze', reward: 100 },
-    { key: 'silver', name: 'Silver', reward: 300 },
-    { key: 'gold', name: 'Gold', reward: 1000 },
-    { key: 'diamond', name: 'Diamond', reward: 3000 }
-];
-const ACHIEVEMENTS = [
-    { id: 'millionaire_hunter', name: 'Bounty Hunter', badge: 'millionaire', goals: [500000, 1000000, 2500000, 5000000], desc: 'Destroy a player with {n}+ score' },
-    { id: 'tank_destroyer', name: 'Tank Destroyer', badge: 'destroyer', goals: [25, 100, 500, 2500], desc: 'Destroy {n} tanks' },
-    { id: 'killing_spree', name: 'Killing Spree', badge: 'spree', goals: [5, 10, 20, 40], desc: 'Destroy {n} tanks in one run' },
-    { id: 'unstoppable', name: 'Unstoppable', badge: 'fire', goals: [300000, 1000000, 2500000, 5000000], desc: 'Reach {n} score' },
-    { id: 'survivor', name: 'Survivor', badge: 'shield', goals: [120000, 600000, 1800000, 3600000], desc: 'Stay alive for {n}', unit: 'time' },
-    { id: 'shape_hunter', name: 'Polygon Hunter', badge: 'shapes', goals: [300, 2000, 10000, 50000], desc: 'Destroy {n} shapes' },
-    { id: 'veteran', name: 'Veteran', badge: 'veteran', goals: [10, 50, 200, 1000], desc: 'Play {n} games' },
-    { id: 'big_earner', name: 'Big Earner', badge: 'coins', goals: [1000, 10000, 100000, 1000000], desc: 'Earn {n} coins from games' }
-];
+const { TANK_SPECS, UPGRADE_TREE, TANK_LEVEL, TANK_PARENTS, WORLD_TANKS } = require('./game/tanks');   // tanks, tree and garage: game/tanks.js
+// ===================== ACHIEVEMENTS (the list, goals and rewards: game/settings.js) =====================
+// Four tiers each (Bronze, Silver, Gold, Diamond). Each tier is its own unlock (row id: the achievement id for Bronze,
+// 'id#2'…'id#4' for the rest) and pays out ACH_TIERS[t].reward coins once.
 const ACH_BY_ID = new Map(ACHIEVEMENTS.map(a => [a.id, a]));
-// Bounty: destroying a tank with BOUNTY_MIN score or more pays 1 coin per BOUNTY_PER_COIN of its score.
-const BOUNTY_MIN = 1000000, BOUNTY_PER_COIN = 2000;
 const ACH_TOTAL = ACHIEVEMENTS.length * ACH_TIERS.length;
 const achRowId = (id, t) => t ? id + '#' + (t + 1) : id;                 // t: 0 = Bronze … 3 = Diamond
 function achFmt(a, n) {
@@ -841,79 +669,10 @@ const achTierDesc = (a, t) => t === 0 && a.first ? a.first : a.desc.replace('{n}
 const ACH_ROWS = ACHIEVEMENTS.flatMap(a => ACH_TIERS.map((T, t) => ({ id: achRowId(a.id, t), name: `${a.name} (${T.name})`, description: achTierDesc(a, t), badge: a.badge })));
 // What older versions unlocked, so players keep at least that tier's worth of progress (one-time migration).
 const ACH_LEGACY = { millionaire_hunter: 1000000, tank_destroyer: 100, unstoppable: 1000000, survivor: 900000, killing_spree: 10, shape_hunter: 1000, veteran: 100, big_earner: 100000 };
-// diep.io-style tree. Tier 2 opens at level 15, tier 3 at level 30, tier 4 at level 45 (TANK_LEVEL).
-const UPGRADE_TREE = {
-    'Basic': ['Twin', 'Sniper', 'Machine Gun', 'Flank Guard'],
-    'Twin': ['Triple Shot', 'Quad Tank', 'Twin Flank'],
-    'Sniper': ['Assassin', 'Overseer', 'Hunter'],
-    'Machine Gun': ['Destroyer', 'Gunner'],
-    'Flank Guard': ['Tri-angle', 'Quad Tank', 'Twin Flank'],
-    'Triple Shot': ['Triplet', 'Pentashot', 'Spread Shot'],
-    'Quad Tank': ['Octo Tank'],
-    'Twin Flank': ['Triple Twin'],
-    'Assassin': ['Ranger'],
-    'Overseer': ['Overlord', 'Necromancer', 'Manager'],
-    'Hunter': ['Predator'],
-    'Gunner': ['Railgun', 'Sprayer'],
-    'Destroyer': ['Hybrid', 'Annihilator'],
-    'Tri-angle': ['Booster', 'Fighter']
-};
-// The level each tank becomes available at: its tier in the tree (Basic 1, then 15, 30, 45).
-const TANK_LEVEL = (() => {
-    const out = { 'Basic': 1 }, step = [1, 15, 30, 45], q = [['Basic', 0]];
-    while (q.length) { const [t, d] = q.shift(); for (const n of UPGRADE_TREE[t] || []) if (out[n] === undefined) { out[n] = step[Math.min(d + 1, 3)]; q.push([n, d + 1]); } }
-    return out;
-})();
-// Tanks a given tank can be upgraded from (used by the World Mode garage: you need to own one of them).
-const TANK_PARENTS = (() => { const out = {}; for (const [p, list] of Object.entries(UPGRADE_TREE)) for (const t of list) (out[t] = out[t] || []).push(p); return out; })();
 
 
 // ===================== WORLD MODE: TANK GARAGE =====================
-// In World Mode tanks are bought instead of upgraded, but they follow the same diep.io-style tree as the arenas:
-// a tank unlocks for purchase at its tier's level (15, 30 or 45) and you must own a tank it upgrades from.
-// They are paid for with score. Owned tanks are kept for good (also after death) and can be swapped any time.
-// Every tank gives a benefit while equipped (fx):
-//   pay    +x job coins          score  +x score from everything   vision +x view distance   work   tasks x faster / gigs x more time
-//   armor  +x max health         speed  +x speed on foot           car    +x car speed/accel  fuel   x less fuel burnt
-//   damage +x bullet damage      regen  +x health regeneration     insure keep x of cash and score on death
-//   discount  x off everything you buy (toll: no toll fees)
-// tier: 0 starter, 1 = level 15, 2 = level 30, 3 = level 45 (lvl and from[] are filled in from the tree below).
-const WORLD_TANKS = {
-    'Basic':       { tier: 0, price: 0,     ic: '🔰', perk: 'Starter',     kind: 'none',      desc: 'Your starter tank. No bonus.', fx: {} },
-    // tier 1 · level 15
-    'Twin':        { tier: 1, price: 1200,  ic: '💼', perk: 'Payday',      kind: 'pay',       desc: '+20% coins from every job', fx: { pay: 0.20 } },
-    'Sniper':      { tier: 1, price: 1200,  ic: '🔭', perk: 'Scout',       kind: 'vision',    desc: '+25% view distance', fx: { vision: 0.25 } },
-    'Machine Gun': { tier: 1, price: 1200,  ic: '⚡', perk: 'Hustler',     kind: 'work',      desc: 'Desk tasks finish 30% faster and gigs give you 30% more time', fx: { work: 0.30 } },
-    'Flank Guard': { tier: 1, price: 1200,  ic: '🛡', perk: 'Guardian',    kind: 'armor',     desc: '+40% max health', fx: { armor: 0.40 } },
-    // tier 2 · level 30
-    'Triple Shot': { tier: 2, price: 5000,  ic: '💵', perk: 'Breadwinner', kind: 'pay',       desc: '+35% coins from every job', fx: { pay: 0.35 } },
-    'Quad Tank':   { tier: 2, price: 5000,  ic: '🏷', perk: 'Bargain Hunter', kind: 'discount', desc: '15% off shops, hotels, fuel, tickets, taxis, cars and houses', fx: { discount: 0.15 } },
-    'Twin Flank':  { tier: 2, price: 4500,  ic: '👟', perk: 'Sprinter',    kind: 'speed',     desc: '+30% speed on foot', fx: { speed: 0.30 } },
-    'Assassin':    { tier: 2, price: 4500,  ic: '🔭', perk: 'Lookout',     kind: 'vision',    desc: '+40% view distance', fx: { vision: 0.40 } },
-    'Overseer':    { tier: 2, price: 5000,  ic: '➕', perk: 'First Aid',   kind: 'regen',     desc: 'Health regenerates 2× faster', fx: { regen: 1 } },
-    'Hunter':      { tier: 2, price: 5000,  ic: '🎯', perk: 'Hunter',      kind: 'damage',    desc: '+20% bullet damage', fx: { damage: 0.20 } },
-    'Destroyer':   { tier: 2, price: 5500,  ic: '🧱', perk: 'Bulwark',     kind: 'armor',     desc: '+60% max health', fx: { armor: 0.60 } },
-    'Gunner':      { tier: 2, price: 5000,  ic: '⚙', perk: 'Workhorse',   kind: 'work',      desc: 'Desk tasks finish 45% faster and gigs give you 45% more time', fx: { work: 0.45 } },
-    'Tri-angle':   { tier: 2, price: 4500,  ic: '🏎', perk: 'Racer',       kind: 'car',       desc: '+25% car top speed and acceleration', fx: { car: 0.25 } },
-    // tier 3 · level 45
-    'Triplet':     { tier: 3, price: 14000, ic: '💰', perk: 'Executive',   kind: 'pay',       desc: '+60% coins from every job', fx: { pay: 0.60 } },
-    'Pentashot':   { tier: 3, price: 15000, ic: '⭐', perk: 'Prodigy',     kind: 'score',     desc: '+40% score from everything', fx: { score: 0.40 } },
-    'Spread Shot': { tier: 3, price: 15000, ic: '🌐', perk: 'Networker',   kind: 'combo',     desc: '+20% job coins, +20% score and 10% off purchases', fx: { pay: 0.20, score: 0.20, discount: 0.10 } },
-    'Octo Tank':   { tier: 3, price: 14000, ic: '💎', perk: 'VIP',         kind: 'discount',  desc: '30% off shops, hotels, fuel, tickets, taxis, cars and houses, and no toll fees', fx: { discount: 0.30, toll: 1 } },
-    'Triple Twin': { tier: 3, price: 12000, ic: '🏃', perk: 'Marathoner',  kind: 'speed',     desc: '+45% speed on foot', fx: { speed: 0.45 } },
-    'Ranger':      { tier: 3, price: 12000, ic: '🦅', perk: 'Eagle-eye',   kind: 'vision',    desc: '+65% view distance', fx: { vision: 0.65 } },
-    'Overlord':    { tier: 3, price: 20000, ic: '👑', perk: 'Tycoon',      kind: 'combo',     desc: '+35% job coins and +35% score', fx: { pay: 0.35, score: 0.35 } },
-    'Necromancer': { tier: 3, price: 13000, ic: '❤', perk: 'Medic',       kind: 'regen',     desc: 'Health regenerates 3× faster', fx: { regen: 2 } },
-    'Manager':     { tier: 3, price: 13000, ic: '🧾', perk: 'Insured',     kind: 'insurance', desc: 'Keep half of your unbanked cash and score when your tank is destroyed', fx: { insure: 0.5 } },
-    'Predator':    { tier: 3, price: 14000, ic: '🐆', perk: 'Apex',        kind: 'damage',    desc: '+35% bullet damage and +20% view distance', fx: { damage: 0.35, vision: 0.20 } },
-    'Railgun':     { tier: 3, price: 14000, ic: '🎯', perk: 'Marksman',    kind: 'damage',    desc: '+45% bullet damage', fx: { damage: 0.45 } },
-    'Sprayer':     { tier: 3, price: 12000, ic: '⛽', perk: 'Eco',         kind: 'fuel',      desc: 'Your car burns 60% less fuel and goes 10% faster', fx: { fuel: 0.60, car: 0.10 } },
-    'Hybrid':      { tier: 3, price: 15000, ic: '🩹', perk: 'Fortified',   kind: 'armor',     desc: '+50% max health and health regenerates 2× faster', fx: { armor: 0.50, regen: 1 } },
-    'Annihilator': { tier: 3, price: 16000, ic: '🏰', perk: 'Juggernaut',  kind: 'armor',     desc: '+100% max health', fx: { armor: 1.00 } },
-    'Booster':     { tier: 3, price: 13000, ic: '🚀', perk: 'Turbo',       kind: 'car',       desc: '+45% car top speed and acceleration', fx: { car: 0.45 } },
-    'Fighter':     { tier: 3, price: 13000, ic: '🥊', perk: 'Brawler',     kind: 'combo',     desc: '+25% speed on foot and +20% bullet damage', fx: { speed: 0.25, damage: 0.20 } }
-};
-for (const [name, t] of Object.entries(WORLD_TANKS)) { t.lvl = TANK_LEVEL[name] || 1; t.from = TANK_PARENTS[name] || []; }
+// (the garage's tanks, prices and perks are in game/tanks.js)
 const NO_FX = Object.freeze({});
 function worldFxFor(tankType) { return (WORLD_TANKS[tankType] && WORLD_TANKS[tankType].fx) || NO_FX; }
 
@@ -927,40 +686,9 @@ function applyGameConfigRow(k, v) {
     else if (k === 'world_score_multiplier') { const n = parseFloat(v); GameConfig.scoreMul = Number.isFinite(n) ? Math.max(0, Math.min(20, n)) : 1; }
 }
 
-// Name colours. The id is what's stored and sent to every client as the tank's nameColor:
-//   '#rrggbb'           a plain colour                        (Classic, 5,000 coins)
-//   'gr:rrggbb-rrggbb'  a two-tone gradient                    (Exotic, 12,500 coins)
-//   'fx:<name>'         an animated / shiny name               (Subscriber: included with the subscription, not for sale)
-// The client draws all three (nameStyle in public/ui.js). Subscriber colours need users.sub_until in the future;
-// grant it with POST /api/admin/accounts/:id/subscription (or the admin panel) until payments are added.
-const SHOP_ITEMS = {
-    colors: [
-        { id: '#ff0000', name: 'Red', cost: 5000, tier: 'classic' },
-        { id: '#ff8c1a', name: 'Orange', cost: 5000, tier: 'classic' },
-        { id: '#ffff00', name: 'Yellow', cost: 5000, tier: 'classic' },
-        { id: '#00ff00', name: 'Green', cost: 5000, tier: 'classic' },
-        { id: '#00e5ff', name: 'Cyan', cost: 5000, tier: 'classic' },
-        { id: '#0000ff', name: 'Blue', cost: 5000, tier: 'classic' },
-        { id: '#a259ff', name: 'Purple', cost: 5000, tier: 'classic' },
-        { id: '#ff00ff', name: 'Pink', cost: 5000, tier: 'classic' },
-        { id: 'gr:ffd84d-ff7a00', name: 'Solar Flare', cost: 12500, tier: 'exotic' },
-        { id: 'gr:ffb7d5-ff5e9a', name: 'Sakura', cost: 12500, tier: 'exotic' },
-        { id: 'gr:7dffcf-00b3ff', name: 'Glacier', cost: 12500, tier: 'exotic' },
-        { id: 'gr:c77dff-5a3cff', name: 'Amethyst', cost: 12500, tier: 'exotic' },
-        { id: 'gr:ff7a59-ff2d6f', name: 'Sunset', cost: 12500, tier: 'exotic' },
-        { id: 'gr:b6ff2e-00c853', name: 'Toxic', cost: 12500, tier: 'exotic' },
-        { id: 'gr:ff3b3b-8b0000', name: 'Blood Moon', cost: 12500, tier: 'exotic' },
-        { id: 'gr:e6edf3-8fa3b5', name: 'Chrome', cost: 12500, tier: 'exotic' },
-        { id: 'gr:3dd5ff-3d6bff', name: 'Deep Sea', cost: 12500, tier: 'exotic' },
-        { id: 'gr:fff27a-c8a400', name: 'Royal Gold', cost: 12500, tier: 'exotic' },
-        { id: 'fx:rainbow', name: 'Rainbow', cost: 0, tier: 'animated', sub: true },
-        { id: 'fx:gold', name: 'Golden Shine', cost: 0, tier: 'animated', sub: true },
-        { id: 'fx:neon', name: 'Neon Pulse', cost: 0, tier: 'animated', sub: true },
-        { id: 'fx:fire', name: 'Inferno', cost: 0, tier: 'animated', sub: true },
-        { id: 'fx:galaxy', name: 'Galaxy', cost: 0, tier: 'animated', sub: true },
-        { id: 'fx:frost', name: 'Frostbite', cost: 0, tier: 'animated', sub: true }
-    ]
-};
+// ===================== SHOP: name colours (the catalogue and prices: SHOP_ITEMS in game/settings.js) =====================
+// The id is what's stored and sent to every client as the tank's nameColor. Subscriber colours need users.sub_until in
+// the future; grant it with POST /api/admin/accounts/:id/subscription (or the admin panel) until payments are added.
 const SHOP_COLOR = new Map(SHOP_ITEMS.colors.map(i => [i.id, i]));
 const isSubscriber = user => !!user && (user.sub_until || 0) > Date.now();
 // The colour a player's tank actually shows: an animated one only while the subscription runs, never an unknown id
@@ -991,8 +719,6 @@ async function loadLobbyConfig(roomId) {
     const row = await DB.get('SELECT config FROM lobby_configs WHERE room_id = ?', roomId);
     try { return row ? JSON.parse(row.config) : {}; } catch (e) { return {}; }
 }
-// ===================== EXPRESS SETUP =====================
-
 // ===================== ADS =====================
 // Ads pay for the servers. They are OFF until ADSENSE_CLIENT is set (on the hub – it serves the website). Settings:
 //   ADSENSE_CLIENT        your AdSense publisher ID, e.g. ca-pub-1234567890123456 (turns ads on)
@@ -1303,117 +1029,7 @@ const requireAdmin = requirePerm('view');
 // Every icon in the menus and HUD is a built-in SVG. Developers can replace any of them from the admin panel;
 // replacements live in the ui_icons table (so they ride along in the Discord DB backups and survive a redeploy).
 // Format: name: [group, label, svg body (24×24 viewBox) | '=other' to reuse another icon's default]
-const ICON_STROKE = 'stroke="#2a2a2a" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"';
-const DEFAULT_ICONS = {
-    // ---- general UI
-    coin: ['UI', 'Coins', '<circle cx="12" cy="12" r="9" fill="#f5c542"/><circle cx="12" cy="12" r="5.5" fill="#f9d86b" stroke="#c99a2e"/><path d="M12 9.2v5.6" stroke="#c99a2e" stroke-width="2"/>'],
-    cash: ['UI', 'Cash', '<rect x="2.5" y="6" width="19" height="12" rx="2" fill="#5fbf6a"/><circle cx="12" cy="12" r="3" fill="#3d8f47" stroke="none"/><path d="M5.5 9v6M18.5 9v6" stroke="#3d8f47"/>'],
-    score: ['UI', 'Score', '<path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z" fill="#ffd23d"/>'],
-    job: ['UI', 'Job', '<path d="M9 8V6a1.2 1.2 0 0 1 1.2-1.2h3.6A1.2 1.2 0 0 1 15 6v2" fill="none"/><rect x="3" y="8" width="18" height="12" rx="2" fill="#b77b45"/><path d="M3 13h18" /><rect x="10.5" y="11.5" width="3" height="3" rx=".6" fill="#f5c542"/>'],
-    car: ['UI', 'Car', '<path d="M3 15.5v-3.2l2-4.6A2 2 0 0 1 6.8 6.5h10.4a2 2 0 0 1 1.8 1.2l2 4.6v3.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="#e74c3c"/><path d="M6.6 11.5l1.2-3h8.4l1.2 3z" fill="#bfe3ff"/><circle cx="7.5" cy="16.8" r="2.1" fill="#333"/><circle cx="16.5" cy="16.8" r="2.1" fill="#333"/>'],
-    taxi: ['UI', 'Taxi', '<rect x="9.5" y="2.8" width="5" height="3" rx=".8" fill="#2a2a2a"/><path d="M3 15.5v-3.2l2-4.6A2 2 0 0 1 6.8 6.5h10.4a2 2 0 0 1 1.8 1.2l2 4.6v3.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="#f2c014"/><path d="M6.6 11.5l1.2-3h8.4l1.2 3z" fill="#bfe3ff"/><path d="M5 13.6h14" stroke-dasharray="1.6 1.6"/><circle cx="7.5" cy="16.8" r="2.1" fill="#333"/><circle cx="16.5" cy="16.8" r="2.1" fill="#333"/>'],
-    gift: ['UI', 'Souvenirs', '<rect x="4" y="10.5" width="16" height="10" rx="1" fill="#e74c8c"/><rect x="3" y="7" width="18" height="4" rx="1" fill="#ff6fa8"/><path d="M12 7v13.5" stroke="#ffd23d" stroke-width="2.4"/><path d="M12 7c-1.5-3-5-3.4-5-1.4S10 7 12 7c2 0 5 .6 5-1.4S13.5 4 12 7z" fill="#ffd23d"/>'],
-    hotel: ['UI', 'Hotel', '<rect x="5" y="3" width="14" height="18" rx="1" fill="#8e6cd8"/><g fill="#ffe9a8" stroke="none"><rect x="7.5" y="5.5" width="2.5" height="2.5"/><rect x="14" y="5.5" width="2.5" height="2.5"/><rect x="7.5" y="10" width="2.5" height="2.5"/><rect x="14" y="10" width="2.5" height="2.5"/></g><rect x="10" y="15" width="4" height="6" fill="#5b3fa6"/>'],
-    map: ['UI', 'Map', '<path d="M3 6.5l6-2.3 6 2.3 6-2.3v13.3l-6 2.3-6-2.3-6 2.3z" fill="#7ed6a5"/><path d="M9 4.2v13.3M15 6.5v13.3"/><path d="M5 11c2 1 3-1 5 0s3 2 6 0" stroke="#3a9b67" fill="none"/>'],
-    help: ['UI', 'Help', '<circle cx="12" cy="12" r="9.5" fill="#4aa3ff"/><path d="M9.3 9.4a2.8 2.8 0 1 1 4.3 2.4c-1 .6-1.6 1.2-1.6 2.4" stroke="#fff" stroke-width="2.2" fill="none"/><circle cx="12" cy="17.4" r="1.3" fill="#fff" stroke="none"/>'],
-    garage: ['UI', 'Garage', '<path d="M2.5 10.5L12 4l9.5 6.5V20.5h-19z" fill="#8d99a6"/><rect x="6" y="12" width="12" height="8.5" fill="#5b6670"/><path d="M6 14.8h12M6 17.6h12" stroke="#8d99a6"/>'],
-    phone: ['UI', 'Phone', '<rect x="6.5" y="2.5" width="11" height="19" rx="2.2" fill="#34495e"/><rect x="8.2" y="5" width="7.6" height="12.5" rx=".6" fill="#7fd3ff" stroke="none"/><circle cx="12" cy="19.3" r=".9" fill="#ddd" stroke="none"/>'],
-    home: ['UI', 'Home', '<path d="M5.5 10.5V20h13v-9.5" fill="#f0a04b"/><path d="M2.5 11.5L12 4l9.5 7.5" fill="none" stroke-width="2"/><rect x="10" y="14" width="4" height="6" fill="#a8622a"/>'],
-    atm: ['UI', 'ATM', '<rect x="4" y="3" width="16" height="18" rx="2" fill="#3f7fd9"/><rect x="6.5" y="5.5" width="11" height="6" rx="1" fill="#bfe3ff"/><path d="M8 15h8" stroke-width="2.2"/><path d="M9 18h6" stroke="#fff"/>'],
-    bank: ['UI', 'Bank', '<path d="M2.5 9L12 3.5 21.5 9z" fill="#d9c27a"/><rect x="3" y="18" width="18" height="3" fill="#d9c27a"/><g fill="#efe3b6"><rect x="5" y="10" width="2.6" height="7.5"/><rect x="9.2" y="10" width="2.6" height="7.5"/><rect x="13.4" y="10" width="2.6" height="7.5"/><rect x="17.6" y="10" width="2.6" height="7.5"/></g>'],
-    dealer: ['UI', 'Car dealer', '<path d="M3 15.5v-3.2l2-4.6A2 2 0 0 1 6.8 6.5h10.4a2 2 0 0 1 1.8 1.2l2 4.6v3.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="#3498db"/><path d="M6.6 11.5l1.2-3h8.4l1.2 3z" fill="#bfe3ff"/><circle cx="7.5" cy="16.8" r="2.1" fill="#333"/><circle cx="16.5" cy="16.8" r="2.1" fill="#333"/><path d="M15 2.5h5.5v4l-2 2-3.5-3.5z" fill="#ffd23d"/>'],
-    hall: ['UI', 'City hall', '<path d="M3 8.5L12 3l9 5.5z" fill="#c8ced6"/><rect x="3" y="18" width="18" height="3" fill="#c8ced6"/><g fill="#eef1f4"><rect x="5" y="9.5" width="2.4" height="8"/><rect x="10.8" y="9.5" width="2.4" height="8"/><rect x="16.6" y="9.5" width="2.4" height="8"/></g>'],
-    mall: ['UI', 'Mall', '<path d="M5 8h14l-1 13H6z" fill="#ff7eb3"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10" fill="none"/>'],
-    shop: ['UI', 'Grocery', '<path d="M2.5 4h3l2.2 11h11l2-8H6.6" fill="none" stroke-width="1.8"/><path d="M7 7h13.5l-2 8H8.6z" fill="#7ed6a5" stroke="none"/><circle cx="9" cy="19" r="1.7" fill="#333"/><circle cx="17" cy="19" r="1.7" fill="#333"/>'],
-    school: ['UI', 'School', '<path d="M2 9l10-5 10 5-10 5z" fill="#4aa3ff"/><path d="M6 11v5c2 2.4 10 2.4 12 0v-5" fill="#7fc0ff"/><path d="M21 9.5V15" fill="none"/>'],
-    fuel: ['UI', 'Fuel', '<rect x="4" y="3.5" width="10" height="17" rx="1.5" fill="#2ecc71"/><rect x="6" y="6" width="6" height="4.5" rx=".6" fill="#d8ffe6"/><path d="M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 0 3 0V8l-2.5-2.5" fill="none"/><path d="M3 20.5h12"/>'],
-    attraction: ['UI', 'Attraction', '<rect x="3" y="4" width="18" height="16" rx="1.5" fill="#f3e2c0"/><path d="M5.5 17l4.5-6 3.5 4.5 2.5-3 3 4.5z" fill="#4aa37a"/><circle cx="16.5" cy="8" r="1.8" fill="#ffb020"/>'],
-    airport: ['UI', 'Airport', '<path d="M21 15.5v-2l-8-5V3.8a1.5 1.5 0 0 0-3 0v4.7l-8 5v2l8-2.5v5l-2 1.5v1.5l3.5-1 3.5 1V19.5l-2-1.5v-5z" fill="#dfe6ee"/>'],
-    pin: ['UI', 'Pin', '<path d="M12 21.5s-6.5-6.4-6.5-11.3a6.5 6.5 0 1 1 13 0c0 4.9-6.5 11.3-6.5 11.3z" fill="#e74c3c"/><circle cx="12" cy="10" r="2.3" fill="#fff"/>'],
-    globe: ['UI', 'Globe', '<circle cx="12" cy="12" r="9.5" fill="#4aa3ff"/><path d="M6 7.5c2 .3 3 1.8 2.4 3.4-.5 1.4 1 2.4.6 4.2-.3 1.4-1.4 2.4-1 4M14 3.2c-.6 1.6.6 2.6 2 2.8 1.8.3 1.6 2.4 3.4 3M13.5 14c1.2-.6 3 .2 3.4 1.6.3 1.2-.6 2.6.3 3.6" fill="none" stroke="#5ecb7a" stroke-width="2"/><circle cx="12" cy="12" r="9.5" fill="none"/>'],
-    navigate: ['UI', 'Navigate', '<circle cx="12" cy="12" r="9.5" fill="#fff"/><path d="M12 4.5l2.6 7.5H9.4z" fill="#e74c3c"/><path d="M12 19.5L9.4 12h5.2z" fill="#4aa3ff"/>'],
-    ticket: ['UI', 'Tickets', '<path d="M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4z" fill="#ff9f43"/><path d="M15 6.5v11" stroke-dasharray="1.6 1.6"/>'],
-    shield: ['UI', 'Shield', '<path d="M12 2.5l8 3v6c0 5-3.5 8.8-8 10-4.5-1.2-8-5-8-10v-6z" fill="#4aa3ff"/><path d="M8.5 12l2.5 2.5 4.8-5" stroke="#fff" stroke-width="2.2" fill="none"/>'],
-    lock: ['UI', 'Locked', '<path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" fill="none" stroke-width="2"/><rect x="5" y="10.5" width="14" height="10" rx="2" fill="#f5c542"/><circle cx="12" cy="15" r="1.5" fill="#2a2a2a" stroke="none"/>'],
-    server: ['UI', 'Server', '<rect x="4" y="3.5" width="16" height="7" rx="1.5" fill="#6c7a89"/><rect x="4" y="13.5" width="16" height="7" rx="1.5" fill="#6c7a89"/><g fill="#5fe08a" stroke="none"><circle cx="7.5" cy="7" r="1.2"/><circle cx="7.5" cy="17" r="1.2"/></g><path d="M11 7h6M11 17h6" stroke="#c8ced6"/>'],
-    check: ['UI', 'Done', '<circle cx="12" cy="12" r="9.5" fill="#2ecc71"/><path d="M7.5 12.3l3 3 6-6.3" stroke="#fff" stroke-width="2.4" fill="none"/>'],
-    warning: ['UI', 'Warning', '<path d="M12 3L2.5 20h19z" fill="#ffb020"/><path d="M12 9.5v5" stroke-width="2.2"/><circle cx="12" cy="17.2" r="1.1" fill="#2a2a2a" stroke="none"/>'],
-    info: ['UI', 'Info', '<circle cx="12" cy="12" r="9.5" fill="#4aa3ff"/><path d="M12 11v6" stroke="#fff" stroke-width="2.4"/><circle cx="12" cy="7.6" r="1.4" fill="#fff" stroke="none"/>'],
-    wrench: ['UI', 'Maintenance', '<path d="M14.5 3.5a5 5 0 0 0-4.6 6.9l-6.4 6.4a1.9 1.9 0 0 0 2.7 2.7l6.4-6.4A5 5 0 0 0 20 8.5l-2.8 2.8-3-.6-.6-3L16.4 5a5 5 0 0 0-1.9-1.5z" fill="#9aa4ad"/>'],
-    megaphone: ['UI', 'Announcement', '<path d="M3 10v4h3l9 5V5L6 10z" fill="#ff6b6b"/><path d="M7 14.5l1.4 5h2.6L9.8 15" fill="#ff9b9b"/><path d="M18 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke-width="1.8"/>'],
-    chat: ['UI', 'Message', '<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="#7fc0ff"/><g fill="#2a2a2a" stroke="none"><circle cx="8" cy="11" r="1.2"/><circle cx="12" cy="11" r="1.2"/><circle cx="16" cy="11" r="1.2"/></g>'],
-    party: ['UI', 'Event', '<path d="M3 21l5-13 8 8z" fill="#ffb020"/><path d="M8 8l8 8" /><g stroke="none"><circle cx="15" cy="5" r="1.4" fill="#ff6fa8"/><circle cx="19.5" cy="9" r="1.4" fill="#4aa3ff"/><circle cx="18" cy="4" r="1" fill="#5ecb7a"/></g><path d="M12 7c.5-2 2-3 3.5-3M17 12c1.5-.6 3-.2 4 1" fill="none"/>'],
-    trophy: ['UI', 'Trophy', '<path d="M7 4h10v5a5 5 0 0 1-10 0z" fill="#f5c542"/><path d="M7 5.5H4.5v1.5A3 3 0 0 0 7.5 10M17 5.5h2.5v1.5a3 3 0 0 1-3 3" fill="none"/><path d="M12 14v3.5"/><rect x="8" y="17.5" width="8" height="3" rx=".8" fill="#c99a2e"/>'],
-    settings: ['UI', 'Settings', '<path d="M12 2.8l1.6 2.3 2.7-.7.4 2.8 2.6 1.1-1.1 2.6 1.9 2-2.2 1.7.4 2.8-2.8.2-1.1 2.6-2.4-1.4-2.4 1.4-1.1-2.6-2.8-.2.4-2.8-2.2-1.7 1.9-2L4.7 8.3l2.6-1.1.4-2.8 2.7.7z" fill="#9aa4ad"/><circle cx="12" cy="12" r="3" fill="#5b6670"/>'],
-    palette: ['UI', 'Colours', '<path d="M12 3a9 9 0 0 0 0 18c1.4 0 1.8-1.2 1.2-2.2-.8-1.3 0-2.8 1.6-2.8H17a4 4 0 0 0 4-4c0-5-4-9-9-9z" fill="#f3e2c0"/><g stroke="none"><circle cx="7.5" cy="11" r="1.6" fill="#e74c3c"/><circle cx="10" cy="7" r="1.6" fill="#f5c542"/><circle cx="14.5" cy="7" r="1.6" fill="#2ecc71"/><circle cx="17" cy="11" r="1.6" fill="#4aa3ff"/></g>'],
-    clock: ['UI', 'Clock', '<circle cx="12" cy="12" r="9.5" fill="#fff"/><path d="M12 6.5V12l3.5 2.5" fill="none" stroke-width="2"/>'],
-    flight: ['UI', 'Flights', '=airport'],
-    music: ['UI', 'Music', '<path d="M9 17.5V6l11-2.5v11.5" fill="none" stroke-width="2"/><ellipse cx="6.8" cy="17.5" rx="2.6" ry="2.1" fill="#c56cf0"/><ellipse cx="17.8" cy="15" rx="2.6" ry="2.1" fill="#c56cf0"/>'],
-    movie: ['UI', 'Movies', '<rect x="3" y="7" width="18" height="13" rx="1.5" fill="#34495e"/><path d="M3 7l2.5-3.5h15L18 7" fill="#f5f5f5"/><path d="M8 4l-2.5 3M13 4l-2.5 3M18 4l-2.5 3"/><path d="M10 11v6l5-3z" fill="#fff" stroke="none"/>'],
-    gamepad: ['UI', 'Games', '<path d="M7 7h10a5 5 0 0 1 4.8 6.3l-.8 3a2.5 2.5 0 0 1-4.4.8L14.5 15h-5l-2.1 2.1a2.5 2.5 0 0 1-4.4-.8l-.8-3A5 5 0 0 1 7 7z" fill="#8e6cd8"/><path d="M7.5 10v3.5M5.8 11.8h3.4" stroke="#fff" stroke-width="1.8"/><g fill="#fff" stroke="none"><circle cx="15.5" cy="10.5" r="1.1"/><circle cx="17.8" cy="12.8" r="1.1"/></g>'],
-    dining: ['UI', 'Dining', '<circle cx="12" cy="13" r="7" fill="#fff"/><circle cx="12" cy="13" r="4.2" fill="#f3e2c0"/><path d="M3 3.5v6M1.8 3.5v3.5a1.2 1.2 0 0 0 2.4 0V3.5M3 10v10M21 3.5c-1.5 1-2 3-2 5.5h2v11" fill="none"/>'],
-    home2: ['UI', 'Home (screen)', '=home'],
-    play: ['UI', 'Play', '<circle cx="12" cy="12" r="9.5" fill="#2ecc71"/><path d="M10 8v8l6-4z" fill="#fff" stroke="none"/>'],
-    package: ['UI', 'Courier', '<path d="M3 7.5L12 3l9 4.5v9L12 21l-9-4.5z" fill="#c9965c"/><path d="M3 7.5l9 4.5 9-4.5M12 12v9"/><path d="M7.5 5.2l9 4.6" stroke="#f3e2c0" stroke-width="2"/>'],
-    finish: ['UI', 'Arrive', '<path d="M5 21V3.5" stroke-width="2"/><path d="M5 4h14v9H5z" fill="#fff"/><g fill="#2a2a2a" stroke="none"><rect x="5" y="4" width="3.5" height="3"/><rect x="12" y="4" width="3.5" height="3"/><rect x="8.5" y="7" width="3.5" height="3"/><rect x="15.5" y="7" width="3.5" height="3"/><rect x="5" y="10" width="3.5" height="3"/><rect x="12" y="10" width="3.5" height="3"/></g>'],
-    arrow_left: ['UI', 'Turn left', '<g fill="none"><path d="M20 15v-3a3 3 0 0 0-3-3H6M9.5 4.5L4.5 9l5 4.5" stroke-width="4.6"/><path d="M20 15v-3a3 3 0 0 0-3-3H6M9.5 4.5L4.5 9l5 4.5" stroke="#fff" stroke-width="2.4"/></g>'],
-    arrow_right: ['UI', 'Turn right', '<g fill="none"><path d="M4 15v-3a3 3 0 0 1 3-3h11M14.5 4.5l5 4.5-5 4.5" stroke-width="4.6"/><path d="M4 15v-3a3 3 0 0 1 3-3h11M14.5 4.5l5 4.5-5 4.5" stroke="#fff" stroke-width="2.4"/></g>'],
-    arrow_up: ['UI', 'Straight on', '<g fill="none"><path d="M12 20V5M6.5 10L12 4.5l5.5 5.5" stroke-width="4.6"/><path d="M12 20V5M6.5 10L12 4.5l5.5 5.5" stroke="#fff" stroke-width="2.4"/></g>'],
-    uturn: ['UI', 'U-turn', '<g fill="none"><path d="M17 20V9a4.5 4.5 0 0 0-9 0v6M4 11.5l4 4 4-4" stroke-width="4.6"/><path d="M17 20V9a4.5 4.5 0 0 0-9 0v6M4 11.5l4 4 4-4" stroke="#fff" stroke-width="2.4"/></g>'],
-    tank: ['UI', 'Tank', '<rect x="12" y="9.5" width="10" height="5" fill="#999"/><circle cx="10" cy="12" r="7" fill="#00b2e1"/>'],
-    level: ['UI', 'Level up', '<circle cx="12" cy="12" r="9.5" fill="#5ecb7a"/><path d="M12 17V7.5M7.5 11.5L12 7l4.5 4.5" stroke="#fff" stroke-width="2.4" fill="none"/>'],
-    copy: ['UI', 'Copy link', '<rect x="8" y="3" width="12" height="14" rx="2" fill="#dfe6ee"/><rect x="4" y="7" width="12" height="14" rx="2" fill="#fff"/><path d="M7 12h6M7 15.5h6" stroke="#9aa4ad"/>'],
-    graphics: ['UI', 'Graphics', '<rect x="2.5" y="4" width="19" height="13" rx="1.8" fill="#34495e"/><path d="M4.5 15l4.5-5.5 3.5 4 2.5-2.5 4.5 4z" fill="#5ecb7a" stroke="none"/><circle cx="16.5" cy="8" r="1.6" fill="#ffd23d" stroke="none"/><path d="M8 20.5h8M12 17v3.5"/>'],
-    keyboard: ['UI', 'Controls', '<rect x="1.5" y="6" width="21" height="12.5" rx="2" fill="#dfe6ee"/><g fill="#5b6670" stroke="none"><rect x="4" y="8.5" width="2.2" height="2.2"/><rect x="7.6" y="8.5" width="2.2" height="2.2"/><rect x="11.2" y="8.5" width="2.2" height="2.2"/><rect x="14.8" y="8.5" width="2.2" height="2.2"/><rect x="18" y="8.5" width="2.2" height="2.2"/><rect x="5.5" y="12" width="2.2" height="2.2"/><rect x="16.3" y="12" width="2.2" height="2.2"/><rect x="7" y="15.3" width="10" height="1.8"/></g>'],
-    officer_aegis: ['Anticheat', 'Aegis (client integrity officer)', '<path d="M12 2.2l8.5 3.2v6.3c0 5.2-3.7 9.2-8.5 10.3-4.8-1.1-8.5-5.1-8.5-10.3V5.4z" fill="#3b6fd8"/><path d="M5.6 11.6s2.6-4.2 6.4-4.2 6.4 4.2 6.4 4.2-2.6 4.2-6.4 4.2-6.4-4.2-6.4-4.2z" fill="#fff" stroke="none"/><circle cx="12" cy="11.6" r="2.4" fill="#f5c542" stroke="none"/><circle cx="12" cy="11.6" r="1" fill="#2a2a2a" stroke="none"/>'],
-    officer_sentinel: ['Anticheat', 'Sentinel (behaviour officer)', '<circle cx="12" cy="12" r="9.5" fill="#20303f"/><circle cx="12" cy="12" r="6.2" fill="none" stroke="#3ddc97" stroke-width="1.1"/><circle cx="12" cy="12" r="3" fill="none" stroke="#3ddc97" stroke-width="1.1"/><path d="M12 12L18.5 6.2" stroke="#3ddc97" stroke-width="1.8"/><path d="M12 12l6.6-5.9A9.5 9.5 0 0 1 21.5 12z" fill="#3ddc97" opacity=".35" stroke="none"/><circle cx="16.4" cy="14.6" r="1.3" fill="#ff5d73" stroke="none"/>'],
-    user: ['UI', 'Player', '<circle cx="12" cy="8" r="4" fill="#7fc0ff"/><path d="M4 20.5a8 8 0 0 1 16 0z" fill="#7fc0ff"/>'],
-    // ---- game modes
-    mode_ffa: ['Modes', 'Free For All', '<g stroke-width="3.8"><path d="M4 4l11 11M20 4L9 15M12.5 17.5l5-5M6.5 12.5l5 5M16 16l4 4M8 16l-4 4"/></g><g stroke="#dfe6ee" stroke-width="1.8"><path d="M4 4l11 11M20 4L9 15"/></g><g stroke="#f5c542" stroke-width="1.8"><path d="M12.5 17.5l5-5M6.5 12.5l5 5"/></g><g stroke="#8a5a2b" stroke-width="1.8"><path d="M16 16l4 4M8 16l-4 4"/></g>'],
-    mode_2tdm: ['Modes', '2 Teams', '<circle cx="7.5" cy="12" r="5" fill="#00b2e1"/><circle cx="16.5" cy="12" r="5" fill="#f14e54"/>'],
-    mode_4tdm: ['Modes', '4 Teams', '<circle cx="7.5" cy="7.5" r="4" fill="#00b2e1"/><circle cx="16.5" cy="7.5" r="4" fill="#f14e54"/><circle cx="7.5" cy="16.5" r="4" fill="#00e16e"/><circle cx="16.5" cy="16.5" r="4" fill="#bf7ff5"/>'],
-    mode_maze: ['Modes', 'Maze', '<rect x="3" y="3" width="18" height="18" rx="1.5" fill="#cdcdcd"/><path d="M3 8h10M8 8v5M11 13h10M13 13v8M6 17h4" stroke-width="2"/><circle cx="17" cy="6" r="1.6" fill="#00b2e1"/>'],
-    mode_sandbox: ['Modes', 'Sandbox', '<path d="M3 15.5L12 11l9 4.5-9 4.5z" fill="#f2d08a"/><path d="M3 15.5V18l9 4.5 9-4.5v-2.5" fill="#d9b25f"/><path d="M15 3.5l4 4-6 6-4-4z" fill="#9aa4ad"/>'],
-    mode_world: ['Modes', 'World Mode', '=globe'],
-    mode_private: ['Modes', 'Private room', '=lock'],
-    // ---- staff titles
-    role_owner: ['Roles', 'Owner', '<path d="M3 8l4.5 4L12 4.5l4.5 7.5L21 8l-2 11H5z" fill="#ffcf3d"/><g fill="#e74c3c" stroke="none"><circle cx="12" cy="14.5" r="1.6"/></g>'],
-    role_developer: ['Roles', 'Developer', '<rect x="2.5" y="3.5" width="19" height="17" rx="3" fill="#5865f2"/><path d="M9 8.5L5.5 12 9 15.5M15 8.5l3.5 3.5-3.5 3.5M13 7.5l-2 9" stroke="#fff" stroke-width="1.8" fill="none"/>'],
-    role_tester: ['Roles', 'Tester', '<path d="M9 3h6M10 3v6l-5.5 9.5A1.6 1.6 0 0 0 5.9 21h12.2a1.6 1.6 0 0 0 1.4-2.5L14 9V3" fill="#e8fff4"/><path d="M7 15h10l2.4 4a1.2 1.2 0 0 1-1 1.8H5.6a1.2 1.2 0 0 1-1-1.8z" fill="#3ddc97" stroke="none"/>'],
-    // ---- tank perks (garage)
-    perk_none: ['Tank perks', 'Starter', '=tank'],
-    perk_pay: ['Tank perks', 'Job pay', '=cash'],
-    perk_score: ['Tank perks', 'Score bonus', '=score'],
-    perk_vision: ['Tank perks', 'View distance', '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="#fff"/><circle cx="12" cy="12" r="3.8" fill="#4aa3ff"/><circle cx="12" cy="12" r="1.6" fill="#2a2a2a" stroke="none"/>'],
-    perk_work: ['Tank perks', 'Work speed', '<path d="M13.5 2L4.5 13.5h6.5l-1 8.5 9-11.5h-6.5z" fill="#ffd23d"/>'],
-    perk_armor: ['Tank perks', 'Max health', '<path d="M12 2.5l8 3v6c0 5-3.5 8.8-8 10-4.5-1.2-8-5-8-10v-6z" fill="#8d99a6"/><path d="M12 6.5v11M7.5 10h9" stroke="#fff" stroke-width="2"/>'],
-    perk_discount: ['Tank perks', 'Discount', '<path d="M3 12.2V4a1 1 0 0 1 1-1h8.2l9 9a1.4 1.4 0 0 1 0 2l-7.2 7.2a1.4 1.4 0 0 1-2 0z" fill="#ff9f43"/><circle cx="7.5" cy="7.5" r="1.7" fill="#fff"/>'],
-    perk_speed: ['Tank perks', 'Foot speed', '<path d="M3 6.5l6 5.5-6 5.5M11 6.5l6 5.5-6 5.5" fill="none" stroke="#4fd1c5" stroke-width="3"/><path d="M3 6.5l6 5.5-6 5.5M11 6.5l6 5.5-6 5.5" fill="none" stroke-width="1"/>'],
-    perk_regen: ['Tank perks', 'Regeneration', '<path d="M12 20.5S3 15 3 9a4.5 4.5 0 0 1 9-1 4.5 4.5 0 0 1 9 1c0 6-9 11.5-9 11.5z" fill="#ff5d73"/><path d="M12 9.5v6M9 12.5h6" stroke="#fff" stroke-width="2.2"/>'],
-    perk_damage: ['Tank perks', 'Damage', '<circle cx="12" cy="12" r="8" fill="#fff"/><circle cx="12" cy="12" r="4.5" fill="#ff6b6b"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5" stroke-width="2"/>'],
-    perk_car: ['Tank perks', 'Car speed', '<path d="M2.5 15v-2.5l3-4.5h8l4 4 3 .8V15a1 1 0 0 1-1 1h-16a1 1 0 0 1-1-1z" fill="#e74c3c"/><circle cx="7" cy="16.5" r="2" fill="#333"/><circle cx="17" cy="16.5" r="2" fill="#333"/><path d="M1 6h5M2.5 9h3" fill="none"/>'],
-    perk_fuel: ['Tank perks', 'Fuel saver', '=fuel'],
-    perk_combo: ['Tank perks', 'Combo', '<path d="M10 2.5l1.8 5.2L17 9.5l-5.2 1.8L10 16.5l-1.8-5.2L3 9.5l5.2-1.8z" fill="#c56cf0"/><path d="M18 13l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" fill="#ffd23d"/>'],
-    perk_insurance: ['Tank perks', 'Insurance', '<path d="M12 3a9 9 0 0 1 9 8.5H3A9 9 0 0 1 12 3z" fill="#4aa3ff"/><path d="M12 11.5v7a2 2 0 0 1-4 0" fill="none" stroke-width="1.8"/>'],
-    // ---- broadcasts
-    bc_announcement: ['Broadcasts', 'Announcement', '=megaphone'],
-    bc_warning: ['Broadcasts', 'Warning', '=warning'],
-    bc_maintenance: ['Broadcasts', 'Maintenance', '=wrench'],
-    bc_motd: ['Broadcasts', 'Message of the day', '=chat'],
-    bc_admin: ['Broadcasts', 'Admin message', '=shield'],
-    bc_event: ['Broadcasts', 'Event', '=party'],
-    // ---- shop items (World Mode)
-    item_food: ['Items', 'Food', '<path d="M3.5 11a8.5 6 0 0 1 17 0z" fill="#e9a23b"/><rect x="3" y="12" width="18" height="2.6" rx="1.2" fill="#5ecb7a"/><path d="M3.5 15.5h17v1A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" fill="#e9a23b"/><path d="M3.5 14.6h17" stroke="#8a4b2a" stroke-width="1.6"/>'],
-    item_drink: ['Items', 'Drink', '<path d="M6 7h12l-1.5 14h-9z" fill="#ff6b6b"/><path d="M5 7h14" stroke-width="2"/><path d="M13 7l2-5h3" fill="none" stroke-width="1.6"/>'],
-    item_sweet: ['Items', 'Dessert', '<circle cx="12" cy="8.5" r="5" fill="#ffb3d1"/><path d="M7.5 10.5L12 21.5l4.5-11z" fill="#e9a23b"/>'],
-    item_med: ['Items', 'Medical', '<rect x="3" y="6.5" width="18" height="13" rx="2" fill="#fff"/><path d="M9 6.5V4.5h6v2"/><path d="M12 9.5v7M8.5 13h7" stroke="#e74c3c" stroke-width="2.6"/>'],
-    item_pill: ['Items', 'Vitamins', '<g transform="rotate(-40 12 12)"><rect x="3" y="8.5" width="18" height="7" rx="3.5" fill="#fff"/><path d="M12 8.5h5.5a3.5 3.5 0 0 1 0 7H12z" fill="#ff9f43"/></g>'],
-    item_gadget: ['Items', 'Gadget', '=phone'],
-    item_wear: ['Items', 'Clothing', '<path d="M8 3l4 2.5L16 3l5 4-2.5 3.5-2-1V21h-9V9.5l-2 1L3 7z" fill="#8d6e63"/>'],
-    item_glasses: ['Items', 'Sunglasses', '<path d="M2 9h20" stroke-width="1.8"/><path d="M3 9h7v3a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM14 9h7v3a3 3 0 0 1-3 3h-1a3 3 0 0 1-3-3z" fill="#2a2a2a"/>'],
-    item_audio: ['Items', 'Headphones', '<path d="M4 15v-3a8 8 0 0 1 16 0v3" fill="none" stroke-width="2"/><rect x="2.5" y="13" width="5" height="7.5" rx="1.8" fill="#4aa3ff"/><rect x="16.5" y="13" width="5" height="7.5" rx="1.8" fill="#4aa3ff"/>'],
-    item_drone: ['Items', 'Drone', '<rect x="8" y="10" width="8" height="5" rx="1.5" fill="#6c7a89"/><path d="M8 11L4 8M16 11l4-3M8 14l-4 3M16 14l4 3"/><g fill="#c8ced6"><ellipse cx="4" cy="7.5" rx="3" ry="1"/><ellipse cx="20" cy="7.5" rx="3" ry="1"/><ellipse cx="4" cy="17.5" rx="3" ry="1"/><ellipse cx="20" cy="17.5" rx="3" ry="1"/></g><circle cx="12" cy="12.5" r="1.3" fill="#4aa3ff" stroke="none"/>'],
-};
+const { ICON_STROKE, DEFAULT_ICONS } = require('./game/icons');   // the built-in SVG icons: game/icons.js
 const ICON_MAX_BYTES = 64 * 1024;
 const ICON_MIMES = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
 const iconOverrides = new Map();          // name -> { mime, data (base64), at, by }
@@ -1514,7 +1130,7 @@ app.delete('/api/admin/icons/:name', requirePerm('icons'), ah(async (req, res) =
 // Staff (owner / developer / tester) are never punished – their cases are only logged.
 // Settings live in the hub's database (shared by every region); cases and bans too, so a ban covers every region.
 // =====================================================================================================================
-const AC_DEFAULT_CFG = { mode: 'enforce', ai: true, aiPerHour: 600, warn: 35, kick: 60, ban: 90, wipeAfterBans: 2, exemptStaff: true };
+// (starting thresholds: AC_DEFAULT_CFG in game/settings.js)
 const AC = {
     cfg: { ...AC_DEFAULT_CFG },
     snaps: [],                                   // this region's latest snapshots (memory only – too big for backups)
@@ -1941,6 +1557,33 @@ function aegisVisionLib() {
             let nr = 0, nc = 0; for (const v of gridRow) nr += v; for (const v of gridCol) nc += v;
             if (nr + nc) { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if ((gridRow[y] || gridCol[x]) && fg[i]) { fg[i] = 0; fgN--; } } }
         }
+        // TDM bases: tinted squares / strips drawn by the game. The grid shows through them darker than on the open floor,
+        // so inside a base its lines stand out as long straight strokes – and the base's own edges sit on grid lines.
+        // Grid rows / columns inside each base and a narrow band along its edges are the game's own, not drawings.
+        const baseR = [];
+        if (V && V.bases && !job.world) {
+            const pp = W / (VIEW_W * (V.mul || 1));
+            for (const b of V.bases) {
+                const x0 = W / 2 + b[0] * pp, y0 = H / 2 + b[1] * pp, x1 = x0 + b[2] * pp, y1 = y0 + b[3] * pp;
+                const X0 = Math.max(0, Math.floor(x0 - 6)), Y0 = Math.max(0, Math.floor(y0 - 6)), X1 = Math.min(W - 1, Math.ceil(x1 + 6)), Y1 = Math.min(H - 1, Math.ceil(y1 + 6));
+                if (X1 - X0 > 10 && Y1 - Y0 > 10) baseR.push({ x0, y0, x1, y1, X0, Y0, X1, Y1 });
+            }
+        }
+        const clearBases = (mask, frac) => {
+            let removed = 0;
+            for (const r of baseR) {
+                const bw = r.X1 - r.X0 + 1, bh = r.Y1 - r.Y0 + 1, rows = new Uint8Array(H), cols = new Uint8Array(W);
+                for (let y = r.Y0; y <= r.Y1; y++) { let c = 0; for (let x = r.X0; x <= r.X1; x++) c += mask[y * W + x]; if (c > bw * frac) rows[y] = 1; }
+                for (let x = r.X0; x <= r.X1; x++) { let c = 0; for (let y = r.Y0; y <= r.Y1; y++) c += mask[y * W + x]; if (c > bh * frac) cols[x] = 1; }
+                for (let y = r.Y0; y <= r.Y1; y++) for (let x = r.X0; x <= r.X1; x++) {
+                    const i = y * W + x; if (!mask[i]) continue;
+                    const edge = (Math.abs(x - r.x0) <= 4 || Math.abs(x - r.x1) <= 4) || (Math.abs(y - r.y0) <= 4 || Math.abs(y - r.y1) <= 4);
+                    if (edge || rows[y] || cols[x] || rows[y - 1] || rows[y + 1] || cols[x - 1] || cols[x + 1]) { mask[i] = 0; removed++; }
+                }
+            }
+            return removed;
+        };
+        if (baseR.length) fgN -= clearBases(fg, 0.55);
         details.push(['Colours', job.world ? `World Mode scene, most common colour ${bgHex}` : `background ${bgHex}${themed ? ' (custom theme – allowed)' : ' (default)'} · ${r1(fgN / N * 100)}% of the picture is drawn on`]);
 
         if (job.prevHash && job.prevHash === hash) { F.replay = 1; add('bad', 'Same picture as last time', 'This snapshot is byte-for-byte identical to the previous one from this player. A live game never draws the exact same frame twice minutes apart – the snapshot is being replayed.'); }
@@ -2091,6 +1734,8 @@ function aegisVisionLib() {
                 for (let x = 0; x < W; x++) if (ct[x] > H * 0.35) gc[x] = 1;
                 for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (gr[y] || gc[x] || (y > 0 && gr[y - 1]) || gr[y + 1] || (x > 0 && gc[x - 1]) || gc[x + 1]) thin[y * W + x] = 0;
             }
+            clearBases(thin, 0.35);                                        // grid lines and edges of the team bases
+            if (baseR.length) details.push(['Team bases', `${baseR.length} in view – their tint and edges are the game's own, not counted`]);
             // nothing on a maze wall or outside the arena counts as a drawn line (wall seams, the edge shading's grid)
             if (walls.length || B) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
                 if (!thin[y * W + x]) continue;
@@ -2292,7 +1937,10 @@ function acSnapView(client) {
     const walls = room.maze ? (room.maze.rects || []).filter(([x, y, w, h]) => x < f.x + R && x + w > f.x - R && y < f.y + R && y + h > f.y - R).slice(0, 120)
         .map(([x, y, w, h]) => [Math.round(x - f.x), Math.round(y - f.y), Math.round(w), Math.round(h)]) : [];
     const S = room.size || 0, bounds = S ? [Math.round(-f.x), Math.round(-f.y), Math.round(S - f.x), Math.round(S - f.y)] : null;
-    return { walls, bounds, mul, vd: VIEW_DISTANCE * mul, vdy: VIEW_DISTANCE * mul / 1.8, sdx: Math.round(p.x - f.x), sdy: Math.round(p.y - f.y), selfR: p.radius || 20, scoped: !!f.scoped, ents };
+    // team bases (the tinted areas the client draws in 2TDM / 4TDM)
+    const bases = tdmBaseRects(room.mode).filter(([x, y, w, h]) => x < f.x + R && x + w > f.x - R && y < f.y + R && y + h > f.y - R)
+        .map(([x, y, w, h]) => [Math.round(x - f.x), Math.round(y - f.y), Math.round(w), Math.round(h)]);
+    return { walls, bounds, bases, mul, vd: VIEW_DISTANCE * mul, vdy: VIEW_DISTANCE * mul / 1.8, sdx: Math.round(p.x - f.x), sdy: Math.round(p.y - f.y), selfR: p.radius || 20, scoped: !!f.scoped, ents };
 }
 // ---- Aegis Vision worker: started on the first snapshot, stopped after 5 idle minutes (it holds ~20 MB) ----
 const AV = { worker: null, seq: 0, wait: new Map(), idleT: null };
@@ -3830,8 +3478,8 @@ class Room {
         this.id = id;
         this.mode = mode;
         this.config = {
-            shapeCount: config.shapeCount ?? 300,
-            botCount: config.botCount ?? 20,     // halved (was 40)
+            shapeCount: config.shapeCount ?? DEFAULT_SHAPE_COUNT,
+            botCount: config.botCount ?? DEFAULT_BOT_COUNT,
             shapeRespawn: config.shapeRespawn ?? true,
             ...config
         };
@@ -4091,6 +3739,12 @@ function getSafeZone(room, team) {
 }
 // Returns true if obj is inside an ENEMY base zone that the AI (of aiTeam) cannot enter.
 // The AI's own base is excluded — bots can freely walk there.
+// The team bases as the client draws them (public/client.js, "TDM BASE DRAWING"): [x, y, w, h] in world units.
+function tdmBaseRects(mode) {
+    if (mode === '2TDM') return [[0, 0, 400, WORLD_SIZE], [WORLD_SIZE - 400, 0, 400, WORLD_SIZE]];
+    if (mode === '4TDM') { const b = BASE_SIZE, e = WORLD_SIZE - b; return [[0, 0, b, b], [e, 0, b, b], [0, e, b, b], [e, e, b, b]]; }
+    return [];
+}
 function isInEnemyBase(room, obj, aiTeam) {
     if (!obj) return false;
     
@@ -4977,8 +4631,6 @@ function getActivePowerups(entity, now = Date.now()) {
     return result || NO_POWERUPS;
 }
 const DRONE_SWARM = new Set(['Overlord', 'Overseer', 'Necromancer']);   // drone tanks whose idle drones orbit the owner
-// Drones (Overseer line, Necromancer squares, Hybrid) have 25% less health and damage than before.
-const DRONE_NERF = 0.75;
 class Drone {
     constructor(room, x, y, owner) {
         this.room = room;
@@ -4989,14 +4641,14 @@ class Drone {
         this.markedForDeletion = false;
         
         if (owner.tankType === 'Necromancer') {
-            this.hp = (15 + (owner.stats[4] * 5)) * 2 * DRONE_NERF;
-            this.dmg = (12 + (owner.stats[5] * 3)) * DRONE_NERF;
+            this.hp = (15 + (owner.stats[4] * 5)) * 2;
+            this.dmg = 12 + (owner.stats[5] * 3);
             this.radius = 12;                     // 20% smaller
             this.isNecroSquare = true;
         } else {
             this.radius = 14.4;                   // drawn as an equilateral triangle (20% smaller than 18)
-            this.hp = (20 + (owner.stats[4] * 5)) * 2.5 * DRONE_NERF;
-            this.dmg = (15 + (owner.stats[5] * 5)) * DRONE_NERF;
+            this.hp = (20 + (owner.stats[4] * 5)) * 2.5;
+            this.dmg = 15 + (owner.stats[5] * 5);
         }
         
         owner.activeDrones++;
@@ -5131,7 +4783,7 @@ class Drone {
 // The arena rooms are created at startup once their saved lobby configs have been read (see serverStart below).
 const rooms = {};
 const DEFAULT_ROOMS = [["FFA-S1", "FFA"], ["2TDM-S1", "2TDM"], ["4TDM-S1", "4TDM"], ["MAZE-S1", "MAZE"]];
-const ROOM_DEFAULTS = { MAZE: { botCount: 15 } };     // the maze has less open floor, so a few fewer bots by default (halved, was 30)
+// (per-mode exceptions to the default shape / bot counts: ROOM_DEFAULTS in game/settings.js)
 
 // WORLD is a real arena Room: the same Entity, input, firing, collision,
 // projectile, XP and broadcast loops process its players and shape targets.
@@ -10598,15 +10250,11 @@ setInterval(() => {
 const discordClient = new Client({ 
     intents: [GatewayIntentBits.Guilds] 
 });
-// ======================
-// EMBED CONFIG
-// ======================
+// ---- discord bot: embed config ----
 
 const EMBED_COLOR = '#5865F2';
 
-// ======================
-// DATABASE BACKUP
-// ======================
+// ---- discord bot: database backup ----
 const commands = [
     {
         name: 'account',
@@ -10714,9 +10362,7 @@ async function createDatabaseBackup() {
     }
 }
 
-// ======================
-// CLIENT READY
-// ======================
+// ---- discord bot: client ready ----
 
 discordClient.once('clientReady', async () => {
     try {
@@ -10733,9 +10379,7 @@ discordClient.once('clientReady', async () => {
     }
 });
 
-// ======================
-// INTERACTIONS
-// ======================
+// ---- discord bot: interactions ----
 
 discordClient.on('interactionCreate', async interaction => {
     if (!interaction.isChatInputCommand()) return;
@@ -10981,9 +10625,7 @@ discordClient.on('interactionCreate', async interaction => {
     }
 });
 
-// ======================
-// LOGIN
-// ======================
+// ---- discord bot: login ----
 
 function discordLogin() {
 if (process.env.DISCORD_BOT_TOKEN) {
