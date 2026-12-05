@@ -6741,7 +6741,7 @@ function setSkinCatalog(list) {
     for (const s of list || []) {
         if (!s || !s.id || SKIN_ART.has(s.id)) continue;
         const bmp = body => body ? (s.hueCycle ? hueBitmaps(body, 256) : svgBitmap(body, 256)) : null;
-        SKIN_ART.set(s.id, { def: s, disc: bmp(s.svg), spin: s.spinSvg ? svgBitmap(s.spinSvg, 256) : null, back: bmp(s.backSvg) });
+        SKIN_ART.set(s.id, { def: s, disc: bmp(s.svg), spin: s.spinSvg ? svgBitmap(s.spinSvg, 256) : null, back: bmp(s.backSvg), glow: s.glowSvg ? svgBitmap(s.glowSvg, 256) : null });
     }
 }
 // A colour-cycling layer (hueCycle): the same art turned round the colour wheel in HUE_STEPS steps, blended in turn.
@@ -6763,6 +6763,8 @@ function drawSkinBitmap(c, bmp, def, now, r, fade) {
     if (B.ready && f > 0.01) { c.globalAlpha = ga * f; c.drawImage(B, -r, -r, r * 2, r * 2); }
     c.globalAlpha = ga;
 }
+// fire-like flicker (0.45–1): a few out-of-step waves, so it never looks like a steady beat
+const skinFlicker = now => 0.72 + 0.28 * (0.5 * Math.sin(now / 160) + 0.3 * Math.sin(now / 57 + 1.3) + 0.2 * Math.sin(now / 430 + 2.1));
 // sparkles: little four-pointed stars that pop up around the tank, shine, drift outwards and fade
 const skinHash = x => { x = Math.sin(x * 12.9898) * 43758.5453; return x - Math.floor(x); };
 function drawSkinSparkles(c, sp, radius, now) {
@@ -6770,6 +6772,16 @@ function drawSkinSparkles(c, sp, radius, now) {
     c.save();
     for (let i = 0; i < n; i++) {
         const tt = now + i * life / n, cyc = Math.floor(tt / life), f = (tt % life) / life;
+        if (sp.shape === 'ember') {                                     // a glowing speck that swirls outwards, cooling
+            const a = skinHash(i * 31 + cyc * 7.13) * Math.PI * 2 + f * 0.9, d = radius * (0.95 + 0.25 * skinHash(i * 17 + cyc * 3.71) + 0.7 * f);
+            const s = radius * (0.06 + 0.05 * skinHash(i * 5 + cyc * 1.9)) * (1 - f * 0.6), fade = f < 0.15 ? f / 0.15 : 1 - (f - 0.15) / 0.85;
+            const x = Math.cos(a) * d, y = Math.sin(a) * d;
+            c.globalAlpha = 0.5 * fade; c.fillStyle = sp.glow || '#ff5a14';
+            c.beginPath(); c.arc(x, y, s * 2.4, 0, Math.PI * 2); c.fill();
+            c.globalAlpha = fade; c.fillStyle = sp.color || '#ffd27a';
+            c.beginPath(); c.arc(x, y, s, 0, Math.PI * 2); c.fill();
+            continue;
+        }
         const a = skinHash(i * 31 + cyc * 7.13) * Math.PI * 2, d = radius * (0.55 + 0.75 * skinHash(i * 17 + cyc * 3.71) + 0.35 * f);
         const s = radius * (0.18 + 0.14 * skinHash(i * 5 + cyc * 1.9)) * Math.sin(f * Math.PI);
         if (s <= 0.3) continue;
@@ -6790,13 +6802,23 @@ function drawSkinLayer(c, id, layer, radius, t) {
     const now = t != null ? t : performance.now();
     if (layer === 'back') {
         if (!a.back) return;
-        drawSkinBitmap(c, a.back, a.def, now, radius * (a.def.backScale || 1.4), true);
+        if (a.def.flicker) {                                            // the glow flickers and swells a little
+            const k = skinFlicker(now), ga = c.globalAlpha;
+            c.globalAlpha = ga * (0.55 + 0.45 * k);
+            drawSkinBitmap(c, a.back, a.def, now, radius * (a.def.backScale || 1.4) * (0.94 + 0.08 * k), true);
+            c.globalAlpha = ga;
+        } else drawSkinBitmap(c, a.back, a.def, now, radius * (a.def.backScale || 1.4), true);
         return;
     }
     const r = radius * SKIN_RING;
     c.save();
     c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.clip();
     drawSkinBitmap(c, a.disc, a.def, now, r, false);
+    if (a.glow && a.glow.ready) {
+        const ga = c.globalAlpha; c.globalAlpha = ga * skinFlicker(now);
+        c.drawImage(a.glow, -r, -r, r * 2, r * 2);
+        c.globalAlpha = ga;
+    }
     if (a.spin && a.spin.ready) {
         c.save();
         c.rotate(((a.def.spin || 0) * now / 1000) * Math.PI / 180);
