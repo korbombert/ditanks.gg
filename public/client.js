@@ -1346,6 +1346,36 @@ function nameStyleAttr(color) {
     return { cls: '', style: `color:${/^#[0-9a-f]{3,8}$/i.test(c) ? c : '#ffffff'}` };
 }
 // For the canvas: fill + outline for a name drawn centred at (x, y) in the current font. Gradients run across the text.
+// Chat bubble above a tank: white rounded box with a little tail, up to 3 lines, fading out at the end.
+function drawChatBubble(c, cb, x, bottomY) {
+    const fs = Math.max(7, 12.5 / fov), pad = fs * 0.55, maxW = Math.max(120, 230 / fov);
+    c.save();
+    c.font = `bold ${fs}px Ubuntu`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    if (!cb.lines || cb.fs !== fs) {                 // wrap once per zoom level
+        const words = String(cb.text).split(' '), lines = []; let line = '';
+        for (const w of words) {
+            const t = line ? line + ' ' + w : w;
+            if (c.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
+        }
+        if (line) lines.push(line);
+        if (lines.length > 3) { lines.length = 3; lines[2] = lines[2].replace(/.{0,2}$/, '') + '…'; }
+        cb.lines = lines; cb.fs = fs; cb.w = Math.min(maxW, Math.max(...lines.map(l => c.measureText(l).width)));
+    }
+    const lh = fs * 1.22, h = cb.lines.length * lh + pad * 1.4, w = cb.w + pad * 2, left = x - w / 2, top = bottomY - h - fs * 0.5;
+    c.globalAlpha = Math.max(0, Math.min(1, (cb.until - Date.now()) / 500, (Date.now() - cb.at) / 150));
+    c.fillStyle = 'rgba(255,255,255,0.94)'; c.strokeStyle = 'rgba(0,0,0,0.35)'; c.lineWidth = Math.max(1, 1.5 / fov);
+    const r = Math.min(fs * 0.6, h / 2);
+    c.beginPath();
+    c.moveTo(left + r, top); c.lineTo(left + w - r, top); c.quadraticCurveTo(left + w, top, left + w, top + r);
+    c.lineTo(left + w, top + h - r); c.quadraticCurveTo(left + w, top + h, left + w - r, top + h);
+    c.lineTo(x + fs * 0.4, top + h); c.lineTo(x, top + h + fs * 0.5); c.lineTo(x - fs * 0.4, top + h);
+    c.lineTo(left + r, top + h); c.quadraticCurveTo(left, top + h, left, top + h - r);
+    c.lineTo(left, top + r); c.quadraticCurveTo(left, top, left + r, top); c.closePath();
+    c.fill(); c.stroke();
+    c.fillStyle = '#2b2f33';
+    cb.lines.forEach((l, i) => c.fillText(l, x, top + pad * 0.7 + lh * (i + 0.5)));
+    c.restore();
+}
 function nameFillStyle(c2d, color, x, y, text) {
     const c = String(color || '#ffffff');
     if (c[0] === '#' || (!c.startsWith('gr:') && !c.startsWith('fx:'))) {
@@ -2089,7 +2119,7 @@ function igSettings(on) {
         if (igSettingsOpen()) return;
         IGS.home = { p: m.parentNode, n: m.nextSibling, d: m.style.display };      // the panel lives in the main menu – borrow it
         slot.appendChild(m); ov.style.display = 'flex';
-        keys.w = keys.a = keys.s = keys.d = false; mouse.pressed = false;
+        keys.w = keys.a = keys.s = keys.d = false; mouse.pressed = false; if (typeof KB !== 'undefined') KB.releaseAll();
     } else {
         if (!igSettingsOpen()) return;
         ov.style.display = 'none';
@@ -6221,6 +6251,12 @@ function connectWS(regionStr, modeStr) {
         else if (data.type === 'kill') {
             if (window.UI && UI.onKill) UI.onKill(data);
         }
+        else if (data.type === 'chat') {
+            if (window.UI && UI.onChat) UI.onChat(data);
+        }
+        else if (data.type === 'chat_blocked') {
+            if (window.UI && UI.onChatBlocked) UI.onChatBlocked(data);
+        }
 
         else if(data.type === 'pong') {
 
@@ -6278,7 +6314,22 @@ function connectWS(regionStr, modeStr) {
 
             dctx.fillStyle = col; dctx.strokeStyle = darkenColor(col, 30); dctx.lineWidth = 4;
 
-            dctx.save(); dctx.translate(50, 50); dctx.scale(0.78, 0.78); dctx.rotate(-Math.PI/4);   // a little smaller, so it sits inside the tile 
+            dctx.save();
+            // fit the whole tank (body and barrels, drawn turned 45°) into the tile and centre it: a long barrel pushes the
+            // body back toward the opposite corner instead of running out of the box
+            {
+                const sp = TANK_SPECS[data.tank] || TANK_SPECS['Basic'], R = 24, A = -Math.PI / 4, body = sp.square ? R * 1.16 : R;
+                let x0 = -body, x1 = body, y0 = -body, y1 = body;
+                (sp.barrels || []).forEach(b => {
+                    const ca = Math.cos(b.angle + A), sa = Math.sin(b.angle + A), L = R * b.l, w1 = b.w / 2, w2 = (b.w2 || b.w) / 2, oy = b.w2 ? 0 : (b.y || 0);
+                    for (const [px, py] of [[0, oy - w1], [0, oy + w1], [L, oy - w2], [L, oy + w2]]) {
+                        const X = px * ca - py * sa, Y = px * sa + py * ca;
+                        x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+                    }
+                });
+                const pad = 4, sc = Math.min(1, 74 / Math.max(x1 - x0 + pad * 2, y1 - y0 + pad * 2));
+                dctx.translate(50 - (x0 + x1) / 2 * sc, 50 - (y0 + y1) / 2 * sc); dctx.scale(sc, sc); dctx.rotate(A);
+            }
 
             
 
@@ -7777,7 +7828,9 @@ if (e.square) {
     ctx.strokeText(displayScore, sx, sy - sRadius - scoreOffset);
 
     ctx.fillText(displayScore, sx, sy - sRadius - scoreOffset);
-
+    // a chat message shows above the name for a few seconds
+    const cb = window.chatBubbles && window.chatBubbles.get(e.id);
+    if (cb) { if (cb.until > Date.now()) drawChatBubble(ctx, cb, sx, sy - sRadius - nameOffset - Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1) - scaleSize(8)); else window.chatBubbles.delete(e.id); }
 }
 
         }
@@ -7959,6 +8012,9 @@ if (e.square) {
             ctx.strokeText(displayScore, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 12);
 
             ctx.fillText(displayScore, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 12);
+            // a chat message shows above the name for a few seconds (not for a Manager that has faded out)
+            const cb = window.chatBubbles && window.chatBubbles.get(en.id);
+            if (cb) { if (cb.until <= Date.now()) window.chatBubbles.delete(en.id); else if (effectiveOpacity > 0.5) drawChatBubble(ctx, cb, sx, nameY - Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1) * 0.9); }
 
 
 
@@ -8097,8 +8153,81 @@ function isTypingInField(e) {
 
 
 
-window.onkeydown = e => { 
+// ===================== KEYBINDS =====================
+// Every action can have several keys (or mouse buttons: mouse0 = left, mouse1 = middle, mouse2 = right). Players change
+// them in Settings → Controls (public/ui.js); they're kept in this browser (localStorage 'keybinds').
+// The movement, ability and sandbox keys are turned into the game's own flags (keys.w/a/s/d, keys.shift, keys.k,
+// mouse.repel, mouse.pressed), so everything that reads those – the touch sticks, the cockpit, World Mode – keeps working.
+const KB_ACTIONS = [
+    { id: 'up', label: 'Move up', def: ['w', 'arrowup'] },
+    { id: 'left', label: 'Move left', def: ['a', 'arrowleft'] },
+    { id: 'down', label: 'Move down', def: ['s', 'arrowdown'] },
+    { id: 'right', label: 'Move right', def: ['d', 'arrowright'] },
+    { id: 'fire', label: 'Shoot', def: ['mouse0'] },
+    { id: 'ability', label: 'Ability: push drones away · Predator scope', def: ['shift', 'mouse2'] },
+    { id: 'autofire', label: 'Auto-fire on / off', def: ['e'] },
+    { id: 'autospin', label: 'Auto-spin on / off', def: ['c'] },
+    { id: 'upgrades', label: 'Show upgrades & build (hold)', def: ['m'] },
+    { id: 'chat', label: 'Open chat', def: ['enter'] },
+    { id: 'hud', label: 'Hide / show the HUD', def: ['u'] },
+    { id: 'levelup', label: 'Sandbox: level up (hold)', def: ['k'] }
+];
+const KB_RESERVED = new Set(['escape', '1', '2', '3', '4', '5', '6', '7', '8']);   // Esc closes windows, 1–8 upgrade stats
+const KB_MANAGED = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'k']);   // flags set only through actions
+const KB = {
+    binds: {}, held: new Set(), mouseInCar: new Set(),
+    load() {
+        let saved = {}; try { saved = JSON.parse(localStorage.getItem('keybinds') || '{}') || {}; } catch (e) { }
+        for (const a of KB_ACTIONS) KB.binds[a.id] = Array.isArray(saved[a.id]) ? saved[a.id].filter(k => typeof k === 'string' && !KB_RESERVED.has(k)).slice(0, 6) : a.def.slice();
+    },
+    save() { try { localStorage.setItem('keybinds', JSON.stringify(KB.binds)); } catch (e) { } },
+    reset() { for (const a of KB_ACTIONS) KB.binds[a.id] = a.def.slice(); KB.save(); },
+    actionsOf(input) { const out = []; for (const id in KB.binds) if (KB.binds[id].includes(input)) out.push(id); return out; },
+    isHeld(id) { const b = KB.binds[id] || []; for (const k of b) if (KB.held.has(k) && !(id === 'ability' && KB.mouseInCar.has(k))) return true; return false; },
+    name(input) {
+        const n = { mouse0: 'Left click', mouse1: 'Middle click', mouse2: 'Right click', mouse3: 'Mouse 4', mouse4: 'Mouse 5', ' ': 'Space', arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→',
+            shift: 'Shift', control: 'Ctrl', alt: 'Alt', meta: 'Cmd', enter: 'Enter', tab: 'Tab', backspace: 'Backspace', capslock: 'Caps Lock' }[input];
+        return n || (input.length === 1 ? input.toUpperCase() : input.charAt(0).toUpperCase() + input.slice(1));
+    },
+    first(id) { const b = KB.binds[id] || []; return b.length ? KB.name(b[0]) : '—'; },
+    // the game's own flags follow the actions
+    sync() {
+        keys.w = KB.isHeld('up'); keys.s = KB.isHeld('down'); keys.a = KB.isHeld('left'); keys.d = KB.isHeld('right');
+        keys.arrowup = keys.arrowdown = keys.arrowleft = keys.arrowright = false;
+        keys.shift = KB.isHeld('ability'); mouse.repel = keys.shift || !!TOUCH_ABILITY.on;
+        keys.k = KB.isHeld('levelup');
+        mouse.pressed = KB.isHeld('fire');
+        const m = KB.isHeld('upgrades');
+        if (m !== holdingM) {
+            holdingM = m;
+            if (m) { const panel = document.getElementById('upgrades-panel'); if (panel) panel.style.transform = 'translateX(0)'; }
+            refreshStatsPanel();                // holding it also shows your build (stat levels) bottom-left
+        }
+    },
+    press(input, ev) {
+        if (KB.held.has(input)) return;          // key repeat
+        KB.held.add(input);
+        for (const id of KB.actionsOf(input)) KB.down(id, ev);
+        KB.sync();
+    },
+    release(input) {
+        if (!KB.held.delete(input)) return;
+        KB.mouseInCar.delete(input);
+        KB.sync();
+    },
+    releaseAll() { KB.held.clear(); KB.mouseInCar.clear(); KB.sync(); },
+    down(id, ev) {
+        if (id === 'autofire') autoFire = !autoFire;
+        else if (id === 'autospin') autoSpin = !autoSpin;
+        else if (id === 'chat') { if (window.UI && UI.openChat && UI.openChat()) ev && ev.preventDefault && ev.preventDefault(); }
+        else if (id === 'hud') { if (window.UI && UI.toggleHud) UI.toggleHud(); }
+    }
+};
+const TOUCH_ABILITY = { on: false };            // the touch Ability button (mobile.js-style buttons below set it)
+KB.load();
+window.addEventListener('blur', () => KB.releaseAll());
 
+window.onkeydown = e => { 
     if (isTypingInField(e)) return;
     if (igSettingsOpen()) { if (e.key === 'Escape') igSettings(false); return; }   // the settings window takes the keys while it's open
     if (pilKeyDown(e)) return;                                           // in the cockpit: throttle, gear, flaps, autopilot…
@@ -8107,106 +8236,26 @@ window.onkeydown = e => {
     if (isWorldMode && PH.open && e.key === 'Escape') { phToggle(false); return; }
     if (isWorldMode && wcOverlayKey(e)) return;                         // M map · G garage · H guide · Esc closes them
 
-    let key = e.key.toLowerCase();
-
-    keys[key] = true; 
-
-
-
-    // Shift Logic
-
-    if (key === 'shift') { 
-
-        mouse.repel = true; 
-
-        keys.shift = true; 
-
-    } 
-
-
-
-    // Menu Logic (M key)
-
-    if (key === 'm') { 
-
-        holdingM = true; 
-
-        const panel = document.getElementById('upgrades-panel');
-
-        if (panel) panel.style.transform = 'translateX(0)'; 
-        refreshStatsPanel();                // holding M also shows your build (stat levels) bottom-left
-
-    }
-
-
-
-    // Toggles
+    const key = e.key.toLowerCase();
+    if (!KB_MANAGED.has(key)) keys[key] = true;                         // other keys stay readable as they are (World Mode, cockpit)
 
     if (key === 'f' && isWorldMode) { worldInteractPrimary(); return; }
     if (key === 'j' && isWorldMode) { wcGigKey(); return; }
     if (key === 'n' && isWorldMode && WC.scene === 'ext') { wcNavCycle(); return; }
-    if (key === 'e') autoFire = !autoFire;
 
-    if (key === 'c') autoSpin = !autoSpin;
+    KB.press(key, e);
 
-
-
-    // Stat Upgrades (1-8)
-
-    if (key >= '1' && key <= '8') {
-
-        if (ws && ws.readyState === 1) { 
-
-            wsSendObj(({ 
-
-                type: 'upgradeStat', 
-
-                statIndex: parseInt(key) - 1 
-
-            })); 
-
-        }
-
+    // Stat upgrades (1–8)
+    if (key >= '1' && key <= '8' && key.length === 1) {
+        if (ws && ws.readyState === 1) wsSendObj({ type: 'upgradeStat', statIndex: parseInt(key) - 1 });
     }
-
 };
-
-
 
 window.onkeyup = e => { 
-
-    if (isTypingInField(e)) return;
-
-    let key = e.key.toLowerCase();
-
-    keys[key] = false; 
-
-
-
-    // Reset Shift
-
-    if (key === 'shift') { 
-
-        mouse.repel = false; 
-
-        keys.shift = false; 
-
-    } 
-
-
-
-    // Reset M
-
-    if (key === 'm') { 
-
-        holdingM = false; 
-        refreshStatsPanel();
-
-    }
-
+    const key = e.key.toLowerCase();
+    if (!KB_MANAGED.has(key)) keys[key] = false;
+    KB.release(key);
 };
-
-
 
 // Spawn shield: the old "acted" flag (mouse moved / key pressed) is kept in the packet for compatibility but never set.
 // Aiming and clicking upgrade buttons no longer count – only moving or shooting drops the shield (decided by the server).
@@ -8228,30 +8277,20 @@ window.onmousemove = e => {
 
 
 window.onmousedown = (e) => {
-
-    // only clicks on the game itself shoot – clicking a stat / upgrade button (or any other menu) must not fire a shot,
+    // only clicks on the game itself count – clicking a stat / upgrade button (or any other menu) must not fire a shot,
     // which would also drop the spawn shield
     const onGame = e.target && (e.target.id === 'gameCanvas' || e.target === document.body || e.target === document.documentElement);
-    if (e.button === 0 && onGame) mouse.pressed = true;
-
-    if (e.button === 2) mouse.rightDown = true;
-    if (e.button === 2) {                             // right click: drone tanks push their drones away (like Shift) – not while driving (Shift is the handbrake there)
-        const me = isWorldMode && myId != null ? gameState.entities.find(q => q.id === myId) : null;
-        if (!(me && (me.veh || me.fl))) mouse.repel = true;
-    }
+    if (!onGame) return;
+    const input = 'mouse' + e.button;
+    // a mouse button bound to the ability doesn't work while driving or flying (Shift is the handbrake there)
+    const me = isWorldMode && myId != null ? gameState.entities.find(q => q.id === myId) : null;
+    if (me && (me.veh || me.fl)) KB.mouseInCar.add(input);
+    KB.press(input, e);
 };
-
-
 
 window.onmouseup = (e) => {
-
-    if (e.button === 0) mouse.pressed = false;
-
-    if (e.button === 2) mouse.rightDown = false;
-    if (e.button === 2 && !keys.shift) mouse.repel = false;
+    KB.release('mouse' + e.button);
 };
-
-
 
 window.oncontextmenu = e => e.preventDefault(); function resizeGame() {
 
@@ -8374,7 +8413,7 @@ function touchBuild() {
         const b = e.target.closest('[data-k]'); if (!b) return;
         e.preventDefault(); e.stopPropagation(); TOUCH.used = true;
         const k = b.dataset.k;
-        if (k === 'ability') { mouse.repel = true; mouse.rightDown = true; b.classList.add('held'); b.setPointerCapture(e.pointerId); return; }
+        if (k === 'ability') { TOUCH_ABILITY.on = true; mouse.repel = true; mouse.rightDown = true; b.classList.add('held'); b.setPointerCapture(e.pointerId); return; }
         if (k === 'use') worldInteractPrimary();
         else if (k === 'gig') wcGigKey();
         else if (k === 'nav') wcNavCycle();
@@ -8382,7 +8421,7 @@ function touchBuild() {
         else if (k === 'portrait') { TOUCH.portraitOk = true; }
         touchSync();
     });
-    const abilityUp = e => { const b = TOUCH.el.ability; if (!b.classList.contains('held')) return; b.classList.remove('held'); mouse.repel = false; mouse.rightDown = false; };
+    const abilityUp = e => { const b = TOUCH.el.ability; if (!b.classList.contains('held')) return; b.classList.remove('held'); TOUCH_ABILITY.on = false; mouse.repel = keys.shift; mouse.rightDown = false; };
     TOUCH.el.ability.addEventListener('pointerup', abilityUp); TOUCH.el.ability.addEventListener('pointercancel', abilityUp);
     // the sticks live on the game canvas itself, so every menu / panel on top of it keeps its own touches
     canvas.addEventListener('pointerdown', touchDown, { passive: false });
@@ -8499,7 +8538,7 @@ function touchSync() {
     const inGame = !!(gu && gu.style.display !== 'none' && getComputedStyle(gu).display !== 'none') && !(ds && getComputedStyle(ds).display !== 'none') && !(mo && getComputedStyle(mo).display !== 'none') && myId != null;
     if (inGame !== TOUCH.inGame) {
         TOUCH.inGame = inGame; document.documentElement.classList.toggle('t-ingame', inGame);
-        if (!inGame) { E.fire.style.display = E.spin.style.display = E.full.style.display = E.cross.style.display = 'none'; keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; TOUCH.move.id = TOUCH.aim.id = null; E.move.style.display = E.aim.style.display = 'none'; mouse.repel = mouse.rightDown = false; if (TOUCH.statsOpen) { TOUCH.statsOpen = false; refreshStatsPanel(); } document.documentElement.classList.remove('t-stats-open'); }
+        if (!inGame) { E.fire.style.display = E.spin.style.display = E.full.style.display = E.cross.style.display = 'none'; keys.w = keys.a = keys.s = keys.d = false; mobileAim.active = mobileAim.firing = false; TOUCH.move.id = TOUCH.aim.id = null; E.move.style.display = E.aim.style.display = 'none'; TOUCH_ABILITY.on = false; mouse.repel = mouse.rightDown = false; if (TOUCH.statsOpen) { TOUCH.statsOpen = false; refreshStatsPanel(); } document.documentElement.classList.remove('t-stats-open'); }
     }
     if (!inGame) return;
     const me = gameState.entities.find(q => q.id === myId), tank = myStats.tankType, world = !!isWorldMode, pil = typeof PIL !== 'undefined' && PIL.on;
@@ -8515,7 +8554,9 @@ function touchSync() {
     // ✕ ⚙ [auto-fire] [auto-spin] [Stats] [Full screen] – one row, whatever shows lines up
     const fireOn = TOUCH.opt.fire && !pil && !driving, spinOn = TOUCH.opt.spin && !world && !pil, fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
     let x = 98;
-    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin], [E.full, canFullscreen(), null]]) {
+    const chatEl = document.getElementById('ig-chat-btn'), chatOn = !!chatEl && !world && !pil && !(window.UI && UI.chatOff && UI.chatOff());
+    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin], [chatEl, chatOn, null], [E.full, canFullscreen(), null]]) {
+        if (!el) continue;
         el.style.display = on ? 'flex' : 'none';
         if (st !== null) { el.classList.toggle('on', !!st); el.setAttribute('aria-pressed', st ? 'true' : 'false'); }
         if (on) { el.style.left = `calc(${x}px + env(safe-area-inset-left))`; x += 46; }
