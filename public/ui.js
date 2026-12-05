@@ -50,11 +50,21 @@
     const MODALS = ['shop-modal', 'achievements-modal', 'leaderboard-modal', 'profile-modal', 'help-modal', 'full-changelog-modal'];
     const backdrop = document.createElement('div'); backdrop.id = 'ui-backdrop'; document.body.appendChild(backdrop);
     const isOpen = id => { const m = $(id); return !!m && m.style.display === 'block'; };
+    // windows open with a short rise (ui.css "motion") and fade out before they hide
+    const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     function openModal(id) {
-        for (const m of MODALS) if (m !== id && $(m)) $(m).style.display = 'none';
-        const el = $(id); if (!el) return; el.style.display = 'block'; el.scrollTop = 0; backdrop.classList.add('on');
+        for (const m of MODALS) if (m !== id && $(m)) { $(m).classList.remove('m-out'); $(m).style.display = 'none'; }
+        const el = $(id); if (!el) return; el.classList.remove('m-out'); el.style.display = 'block'; el.scrollTop = 0; backdrop.classList.remove('out'); backdrop.classList.add('on');
     }
-    function closeModal(id) { const el = $(id); if (el) el.style.display = 'none'; if (!MODALS.some(isOpen)) backdrop.classList.remove('on'); }
+    function closeModal(id) {
+        const el = $(id); if (!el || el.style.display !== 'block') { if (!MODALS.some(isOpen)) backdrop.classList.remove('on'); return; }
+        const done = () => { el.classList.remove('m-out'); el.style.display = 'none'; if (!MODALS.some(isOpen)) backdrop.classList.remove('on', 'out'); };
+        if (calm()) return done();
+        if (el.classList.contains('m-out')) return;
+        el.classList.add('m-out');
+        if (!MODALS.some(m => m !== id && isOpen(m))) backdrop.classList.add('out');
+        setTimeout(() => { if (el.classList.contains('m-out')) done(); }, 160);
+    }
     UI.open = openModal; UI.close = closeModal;
     backdrop.addEventListener('click', () => MODALS.forEach(closeModal));
     document.addEventListener('keydown', e => {
@@ -358,6 +368,64 @@
         } else UI.toast(`<span class="kt-text">You've killed ${name}</span>`, 'good', 1800);
     };
 
+    // ---------- active powerups: a notice per powerup on the left, with what it does and a countdown ----------
+    const PU_FX = { movementSpeed: '+50% movement speed', reload: '+50% fire rate', damage: '+50% bullet damage', fov: '+30% view distance',
+        bulletSpeed: '+50% bullet speed', forceField: 'Damages anything that comes close', maxHealth: '+50% max health', healthRegen: 'Heals 10% of your health a second' };
+    const puState = { src: null, at: 0, left: {}, total: {} };
+    function puLeft(now) {
+        const st = typeof myStats !== 'undefined' ? myStats : null, pw = st && st.powerups;
+        if (st !== puState.src) {          // a new playerStats message: the server sends milliseconds left
+            puState.src = st; puState.at = now; puState.left = {};
+            for (const k in pw || {}) { const v = Number(pw[k]); if (!(v > 0)) continue; const ms = v > 1e12 ? v - Date.now() : v; if (ms > 0) puState.left[k] = ms; }
+        }
+        const out = [];
+        for (const k in puState.left) {
+            const ms = puState.left[k] - (now - puState.at); if (ms <= 0) continue;
+            // the full length: 30 s, or longer if this one started with more (picked up again while running)
+            puState.total[k] = Math.max(puState.total[k] && ms <= puState.total[k] ? puState.total[k] : 0, ms, 30000);
+            out.push([k, ms]);
+        }
+        for (const k in puState.total) if (!puState.left[k] || puState.left[k] - (now - puState.at) <= 0) delete puState.total[k];
+        return out.sort((a, b) => a[1] - b[1]);
+    }
+    function renderPowerups() {
+        const box = $('powerup-list'); if (!box) return;
+        const alive = typeof myId !== 'undefined' && myId != null && !(typeof isWorldMode !== 'undefined' && isWorldMode) && $('game-ui') && getComputedStyle($('game-ui')).display !== 'none';
+        const list = alive ? puLeft(performance.now()) : [];
+        if (!list.length) { if (box.childElementCount) box.innerHTML = ''; box.style.display = 'none'; return; }
+        box.style.display = '';
+        const names = typeof POWERUP_NAMES !== 'undefined' ? POWERUP_NAMES : {};
+        const seen = new Set();
+        for (const [k, ms] of list) {
+            seen.add(k);
+            let el = box.querySelector(`[data-pu="${k}"]`);
+            if (!el) {
+                const col = typeof powerupColor === 'function' ? powerupColor(k) : '#fff';
+                el = document.createElement('div'); el.className = 'pu-card'; el.dataset.pu = k; el.style.setProperty('--pu', col);
+                el.innerHTML = `<i class="pu-dot"></i><div class="pu-txt"><div class="pu-top"><b>${esc(names[k] || k)}</b><span class="pu-time"></span></div><small>${esc(PU_FX[k] || 'Powerup')}</small><div class="pu-bar"><i></i></div></div>`;
+                box.appendChild(el);
+            }
+            const sec = Math.ceil(ms / 1000);
+            el.querySelector('.pu-time').textContent = sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : sec + 's';
+            el.querySelector('.pu-bar i').style.width = Math.max(0, Math.min(100, ms / (puState.total[k] || 30000) * 100)).toFixed(1) + '%';
+            el.classList.toggle('ending', ms < 5000);
+        }
+        for (const el of [...box.children]) if (!seen.has(el.dataset.pu)) el.remove();
+        // soonest to run out on top; nodes are only moved when the order changes (moving one restarts its animation)
+        const order = list.map(x => x[0]);
+        if ([...box.children].some((el, i) => el.dataset.pu !== order[i])) for (const k of order) box.appendChild(box.querySelector(`[data-pu="${k}"]`));
+        // sits just above the stat bars (bottom left); on a touch screen, below the top-left buttons
+        const sp = $('stats-panel'), touch = document.documentElement.classList.contains('touch');
+        if (!touch && sp && getComputedStyle(sp).display !== 'none') {
+            const r = sp.getBoundingClientRect();
+            box.style.top = ''; box.style.bottom = Math.max(12, innerHeight - r.top + 10) + 'px';
+        } else { box.style.bottom = ''; box.style.top = '50%'; }
+        // the tank upgrade choices (top left) stay visible: the notices move to their right while they're up
+        const up = $('upgrades-panel'), ur = up && up.childElementCount && getComputedStyle(up).display !== 'none' ? up.getBoundingClientRect() : null;
+        box.style.left = ur && ur.width ? Math.round(ur.right + 10) + 'px' : '';
+    }
+    setInterval(renderPowerups, 200);
+
     // ---------- leaderboard ----------
     let lbBusy = 0;
     window.openLeaderboard = function () {
@@ -536,7 +604,16 @@
     const _spawnPlayer = window.spawnPlayer;
     window.spawnPlayer = function () { _spawnPlayer.apply(this, arguments); showHints(); document.documentElement.classList.remove('hud-off'); };
     const _continue = window.continueToMenuNow;
-    if (_continue) window.continueToMenuNow = function () { _continue.apply(this, arguments); hideHints(); document.documentElement.classList.remove('hud-off'); };
+    // the death summary fades out first, then the menu slides in (ui.css "motion")
+    if (_continue) window.continueToMenuNow = function () {
+        const ds = $('death-screen'), args = arguments, self = this;
+        const go = () => { if (ds) ds.classList.remove('ds-out'); _continue.apply(self, args); hideHints(); document.documentElement.classList.remove('hud-off'); };
+        if (ds && ds.style.display !== 'none' && getComputedStyle(ds).display !== 'none' && !calm()) {
+            if (ds.classList.contains('ds-out')) return;          // already on its way out
+            ds.classList.add('ds-out'); setTimeout(go, 200); return;
+        }
+        go();
+    };
 
     // ---------- leaving a game ----------
     const _exitGame = window.exitGame;
