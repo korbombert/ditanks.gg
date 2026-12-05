@@ -1346,36 +1346,6 @@ function nameStyleAttr(color) {
     return { cls: '', style: `color:${/^#[0-9a-f]{3,8}$/i.test(c) ? c : '#ffffff'}` };
 }
 // For the canvas: fill + outline for a name drawn centred at (x, y) in the current font. Gradients run across the text.
-// Chat bubble above a tank: white rounded box with a little tail, up to 3 lines, fading out at the end.
-function drawChatBubble(c, cb, x, bottomY) {
-    const fs = Math.max(7, 12.5 / fov), pad = fs * 0.55, maxW = Math.max(120, 230 / fov);
-    c.save();
-    c.font = `bold ${fs}px Ubuntu`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    if (!cb.lines || cb.fs !== fs) {                 // wrap once per zoom level
-        const words = String(cb.text).split(' '), lines = []; let line = '';
-        for (const w of words) {
-            const t = line ? line + ' ' + w : w;
-            if (c.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
-        }
-        if (line) lines.push(line);
-        if (lines.length > 3) { lines.length = 3; lines[2] = lines[2].replace(/.{0,2}$/, '') + '…'; }
-        cb.lines = lines; cb.fs = fs; cb.w = Math.min(maxW, Math.max(...lines.map(l => c.measureText(l).width)));
-    }
-    const lh = fs * 1.22, h = cb.lines.length * lh + pad * 1.4, w = cb.w + pad * 2, left = x - w / 2, top = bottomY - h - fs * 0.5;
-    c.globalAlpha = Math.max(0, Math.min(1, (cb.until - Date.now()) / 500, (Date.now() - cb.at) / 150));
-    c.fillStyle = 'rgba(255,255,255,0.94)'; c.strokeStyle = 'rgba(0,0,0,0.35)'; c.lineWidth = Math.max(1, 1.5 / fov);
-    const r = Math.min(fs * 0.6, h / 2);
-    c.beginPath();
-    c.moveTo(left + r, top); c.lineTo(left + w - r, top); c.quadraticCurveTo(left + w, top, left + w, top + r);
-    c.lineTo(left + w, top + h - r); c.quadraticCurveTo(left + w, top + h, left + w - r, top + h);
-    c.lineTo(x + fs * 0.4, top + h); c.lineTo(x, top + h + fs * 0.5); c.lineTo(x - fs * 0.4, top + h);
-    c.lineTo(left + r, top + h); c.quadraticCurveTo(left, top + h, left, top + h - r);
-    c.lineTo(left, top + r); c.quadraticCurveTo(left, top, left + r, top); c.closePath();
-    c.fill(); c.stroke();
-    c.fillStyle = '#2b2f33';
-    cb.lines.forEach((l, i) => c.fillText(l, x, top + pad * 0.7 + lh * (i + 0.5)));
-    c.restore();
-}
 function nameFillStyle(c2d, color, x, y, text) {
     const c = String(color || '#ffffff');
     if (c[0] === '#' || (!c.startsWith('gr:') && !c.startsWith('fx:'))) {
@@ -1754,7 +1724,7 @@ function populateModes() {
 // and fires its normal "change" event.
 function renderModePick() {
     const sel = document.getElementById('gameModeInput'), box = document.getElementById('mode-pick'); if (!sel || !box) return;
-    const opts = [...sel.options].filter(o => !o.disabled), key = opts.map(o => o.value).join(',');
+    const opts = [...sel.options].filter(o => !o.disabled), loggedIn = !!sessionToken, key = opts.map(o => o.value).join(',') + '|' + loggedIn;
     const label = v => MODE_LABELS[v] || (opts.find(o => o.value === v) || {}).textContent || v;
     const item = v => ico(MODE_ICONS[v] || 'mode_ffa') + '<span></span>';
     if (box.dataset.key !== key) {
@@ -1767,6 +1737,19 @@ function renderModePick() {
             b.innerHTML = item(o.value); b.querySelector('span').textContent = label(o.value);
             b.onclick = () => { modePickOpen(false); if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event('change')); } renderModePick(); btn.focus(); };
             list.appendChild(b);
+        }
+        // World Mode sits at the bottom of the list: picking it goes straight into the world (it isn't an arena the
+        // Play button joins). Guests see it locked: a red barrier and "Must be logged in to play this mode".
+        {
+            const w = document.createElement('button'); w.type = 'button'; w.className = 'mdd-opt mdd-world' + (loggedIn ? '' : ' locked'); w.dataset.mode = 'WORLD';
+            w.setAttribute('role', 'option'); w.innerHTML = item('WORLD'); w.querySelector('span').textContent = 'World Mode';
+            if (loggedIn) w.onclick = () => { modePickOpen(false); enterWorldMode(); };
+            else {
+                w.setAttribute('aria-disabled', 'true'); w.dataset.tip = 'Must be logged in to play this mode';
+                w.insertAdjacentHTML('beforeend', '<i class="mdd-lock" aria-hidden="true"></i>');
+                w.onclick = e => { e.preventDefault(); w.classList.remove('shake'); void w.offsetWidth; w.classList.add('shake'); };
+            }
+            list.appendChild(w);
         }
         btn.onclick = () => modePickOpen(!box.classList.contains('open'));
         btn.onkeydown = e => {                                   // arrow keys step through the modes, like a real <select>
@@ -6251,12 +6234,6 @@ function connectWS(regionStr, modeStr) {
         else if (data.type === 'kill') {
             if (window.UI && UI.onKill) UI.onKill(data);
         }
-        else if (data.type === 'chat') {
-            if (window.UI && UI.onChat) UI.onChat(data);
-        }
-        else if (data.type === 'chat_blocked') {
-            if (window.UI && UI.onChatBlocked) UI.onChatBlocked(data);
-        }
 
         else if(data.type === 'pong') {
 
@@ -6378,6 +6355,8 @@ function connectWS(regionStr, modeStr) {
             } else {
 
                 dctx.beginPath(); dctx.arc(0, 0, r, 0, Math.PI*2); dctx.fill(); dctx.stroke();
+                const mySkin = myProfile && myProfile.selected_skin;          // the skin you were wearing
+                if (mySkin && !data.guest) { dctx.save(); dctx.lineWidth = 2; drawSkinLayer(dctx, mySkin, 'disc', r, 0); dctx.restore(); }
 
             }
 
@@ -6746,6 +6725,66 @@ function drawPoly(context, sides, r){
 
 
 
+// ===================== TANK SKINS =====================
+// The art comes with the shop list (/api/shop → skins, from game/skins.js). Each SVG layer is turned into a bitmap once
+// (256 px), so drawing a skin costs no more than any other image. 'disc' layers fill the body inside a ring of the
+// tank's colour; 'back' layers sit behind the body.
+const SKIN_ART = new Map();                     // id -> { disc, spin, back, def }
+function svgBitmap(body, px) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = px;
+    const img = new Image(); img.decoding = 'async';
+    img.onload = () => { const c = cv.getContext('2d'); c.clearRect(0, 0, px, px); c.drawImage(img, 0, 0, px, px); cv.ready = true; };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${px}" height="${px}">${body}</svg>`);
+    return cv;
+}
+function setSkinCatalog(list) {
+    for (const s of list || []) {
+        if (!s || !s.id || SKIN_ART.has(s.id)) continue;
+        SKIN_ART.set(s.id, { def: s, disc: s.svg ? svgBitmap(s.svg, 256) : null, spin: s.spinSvg ? svgBitmap(s.spinSvg, 256) : null, back: s.backSvg ? svgBitmap(s.backSvg, 256) : null });
+    }
+}
+fetch('/api/shop').then(r => r.json()).then(d => { window.SHOP_DATA = d; setSkinCatalog(d.skins); }).catch(() => { });
+const SKIN_RING = 0.74;                         // the disc's share of the body radius (the rest is the team-colour ring)
+function drawSkinLayer(c, id, layer, radius, t) {
+    const a = SKIN_ART.get(id); if (!a) return;
+    const now = t != null ? t : performance.now();
+    if (layer === 'back') {
+        if (!a.back || !a.back.ready) return;
+        const r = radius * (a.def.backScale || 1.4);
+        c.drawImage(a.back, -r, -r, r * 2, r * 2);
+        return;
+    }
+    const r = radius * SKIN_RING;
+    c.save();
+    c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.clip();
+    if (a.disc && a.disc.ready) c.drawImage(a.disc, -r, -r, r * 2, r * 2);
+    if (a.spin && a.spin.ready) {
+        c.save();
+        c.rotate(((a.def.spin || 0) * now / 1000) * Math.PI / 180);
+        if (a.def.pulse) c.globalAlpha *= 0.65 + 0.35 * Math.sin(now / 380);
+        c.drawImage(a.spin, -r, -r, r * 2, r * 2);
+        c.restore();
+    }
+    c.restore();
+    c.save();
+    c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2);                     // a thin dark edge between the design and the ring
+    c.lineWidth = Math.max(1, radius * 0.07); c.strokeStyle = 'rgba(0,0,0,0.28)'; c.stroke();
+    c.restore();
+}
+// A tank (Basic, team blue) wearing a skin, for the shop and the Wardrobe.
+function drawSkinPreview(cv, id, t) {
+    const c = cv.getContext('2d'), W = cv.width, H = cv.height, R = Math.min(W, H) * 0.24;
+    c.clearRect(0, 0, W, H);
+    c.save(); c.translate(W / 2 - R * 0.25, H / 2 + R * 0.25); c.rotate(-Math.PI / 4);
+    if (id) drawSkinLayer(c, id, 'back', R, t);                        // under the barrel, like in the game
+    c.lineWidth = Math.max(2, R * 0.13); c.lineJoin = 'round';
+    c.fillStyle = '#999'; c.strokeStyle = '#727272';
+    c.fillRect(0, -R * 0.45, R * 1.9, R * 0.9); c.strokeRect(0, -R * 0.45, R * 1.9, R * 0.9);
+    c.fillStyle = '#00b2e1'; c.strokeStyle = '#0085a8'; c.lineWidth = Math.max(2, R * 0.13);
+    c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.fill(); c.stroke();
+    if (id) drawSkinLayer(c, id, 'disc', R, t);
+    c.restore();
+}
 function drawEntityBody(context, en) {
 
     context.lineWidth = 4 / fov;
@@ -6774,6 +6813,8 @@ function drawEntityBody(context, en) {
 
 
         // Draw barrels
+        // a skin's back layer (petals, glows) goes under everything, barrels included
+        if (en.skin) { context.save(); context.rotate(en.angle); drawSkinLayer(context, en.skin, 'back', radius); context.restore(); }
 
         specs.barrels.forEach(b => {
 
@@ -6896,14 +6937,11 @@ if (specs.square) {
 } else {
 
     // Circle body
-
     context.beginPath();
-
     context.arc(0, 0, radius, 0, Math.PI * 2);
-
     context.fill();
-
     context.stroke();
+    if (en.skin) drawSkinLayer(context, en.skin, 'disc', radius);       // the design, inside a ring of the tank's own colour
 
 }
 
@@ -7828,9 +7866,6 @@ if (e.square) {
     ctx.strokeText(displayScore, sx, sy - sRadius - scoreOffset);
 
     ctx.fillText(displayScore, sx, sy - sRadius - scoreOffset);
-    // a chat message shows above the name for a few seconds
-    const cb = window.chatBubbles && window.chatBubbles.get(e.id);
-    if (cb) { if (cb.until > Date.now()) drawChatBubble(ctx, cb, sx, sy - sRadius - nameOffset - Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1) - scaleSize(8)); else window.chatBubbles.delete(e.id); }
 }
 
         }
@@ -7870,6 +7905,7 @@ if (e.square) {
     });
 
     const wcSvcDrawn = new Set();
+    const hpBars = [];
     shapeEntities.concat(tankEntities).forEach(en => {
 
         if(!en.inView){ return; }
@@ -7897,7 +7933,7 @@ if (e.square) {
 
         
 
-        Object.assign(rPos, en); if (!en.veh) rPos.veh = undefined; if (!en.sh) { rPos.sh = undefined; rPos.shb = undefined; }
+        Object.assign(rPos, en); if (!en.skin) rPos.skin = undefined; if (!en.veh) rPos.veh = undefined; if (!en.sh) { rPos.sh = undefined; rPos.shb = undefined; }
 
         
 
@@ -8012,9 +8048,6 @@ if (e.square) {
             ctx.strokeText(displayScore, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 12);
 
             ctx.fillText(displayScore, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 12);
-            // a chat message shows above the name for a few seconds (not for a Manager that has faded out)
-            const cb = window.chatBubbles && window.chatBubbles.get(en.id);
-            if (cb) { if (cb.until <= Date.now()) window.chatBubbles.delete(en.id); else if (effectiveOpacity > 0.5) drawChatBubble(ctx, cb, sx, nameY - Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1) * 0.9); }
 
 
 
@@ -8024,35 +8057,8 @@ if (e.square) {
 
         
 
-       if(en.hp < en.maxHp) {
-
-    const hpOpacity = (en.tankType === 'Manager' && en.id !== myId) ? (en.opacity ?? 1) : 1;
-
-    ctx.globalAlpha = hpOpacity;
-
-    let barWidth = scaleSize(40);
-
-    let barHeight = scaleSize(6);
-
-    // Use scaleSize for the gap between the tank and the bar (10)
-
-    let barOffset = scaleSize(en.radius) + scaleSize(10); 
-
-    
-
-    ctx.fillStyle = '#555'; 
-
-    ctx.fillRect(sx - barWidth / 2, sy + barOffset, barWidth, barHeight);
-
-    
-
-    ctx.fillStyle = '#85e37d'; 
-
-    ctx.fillRect(sx - barWidth / 2, sy + barOffset, barWidth * (en.hp / en.maxHp), barHeight);
-
-    ctx.globalAlpha = 1;
-
-}
+       // health bars are drawn after every tank (below), so no barrel or body can cover one
+       if (en.hp < en.maxHp) hpBars.push({ sx, sy, en, a: (en.tankType === 'Manager' && en.id !== myId) ? (en.opacity ?? 1) : 1 });
 
         
 
@@ -8078,6 +8084,15 @@ if (e.square) {
         if (shielded) drawSpawnShield(ctx, rPos, en.id === myId);
         ctx.restore();
     });
+    for (const b of hpBars) {                  // on top of all the bodies and barrels
+        const barWidth = scaleSize(40), barHeight = scaleSize(6), barOffset = scaleSize(b.en.radius) + scaleSize(10);
+        ctx.globalAlpha = b.a;
+        ctx.fillStyle = '#555';
+        ctx.fillRect(b.sx - barWidth / 2, b.sy + barOffset, barWidth, barHeight);
+        ctx.fillStyle = '#85e37d';
+        ctx.fillRect(b.sx - barWidth / 2, b.sy + barOffset, barWidth * Math.max(0, Math.min(1, b.en.hp / b.en.maxHp)), barHeight);
+    }
+    ctx.globalAlpha = 1;
 
     if (drawCounter % 10 === 0) {
 
@@ -8168,7 +8183,6 @@ const KB_ACTIONS = [
     { id: 'autofire', label: 'Auto-fire on / off', def: ['e'] },
     { id: 'autospin', label: 'Auto-spin on / off', def: ['c'] },
     { id: 'upgrades', label: 'Show upgrades & build (hold)', def: ['m'] },
-    { id: 'chat', label: 'Open chat', def: ['enter'] },
     { id: 'hud', label: 'Hide / show the HUD', def: ['u'] },
     { id: 'levelup', label: 'Sandbox: level up (hold)', def: ['k'] }
 ];
@@ -8219,7 +8233,6 @@ const KB = {
     down(id, ev) {
         if (id === 'autofire') autoFire = !autoFire;
         else if (id === 'autospin') autoSpin = !autoSpin;
-        else if (id === 'chat') { if (window.UI && UI.openChat && UI.openChat()) ev && ev.preventDefault && ev.preventDefault(); }
         else if (id === 'hud') { if (window.UI && UI.toggleHud) UI.toggleHud(); }
     }
 };
@@ -8554,9 +8567,7 @@ function touchSync() {
     // ✕ ⚙ [auto-fire] [auto-spin] [Stats] [Full screen] – one row, whatever shows lines up
     const fireOn = TOUCH.opt.fire && !pil && !driving, spinOn = TOUCH.opt.spin && !world && !pil, fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
     let x = 98;
-    const chatEl = document.getElementById('ig-chat-btn'), chatOn = !!chatEl && !world && !pil && !(window.UI && UI.chatOff && UI.chatOff());
-    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin], [chatEl, chatOn, null], [E.full, canFullscreen(), null]]) {
-        if (!el) continue;
+    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin], [E.full, canFullscreen(), null]]) {
         el.style.display = on ? 'flex' : 'none';
         if (st !== null) { el.classList.toggle('on', !!st); el.setAttribute('aria-pressed', st ? 'true' : 'false'); }
         if (on) { el.style.left = `calc(${x}px + env(safe-area-inset-left))`; x += 46; }
