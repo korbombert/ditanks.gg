@@ -8726,7 +8726,7 @@ function aegisHandle(data) {
 // one-time introduction the first time you play
 function acIntroOnce() {
     try { if (localStorage.getItem('acIntro')) return; localStorage.setItem('acIntro', '1'); } catch (e) { return; }
-    acNotice('aegis', 'Aegis and Sentinel keep Ditanks fair. Theme and quality-of-life scripts are fine; field-of-view hacks, overlays, bots and multiboxing are not. Aegis may check a small picture of the game itself – never your screen.', 'info');
+    acNotice('aegis', 'Aegis and Sentinel keep Ditanks fair. Theme scripts are fine, but FOV hacks, overlays, bots and multiboxing are not. Aegis may check a small picture of the game itself and analyze it for anticheat purposes but never your full screen.', 'info');
 }
 // touch controls: decide once everything above exists, then follow the Appearance setting
 (function touchInit() {
