@@ -6,7 +6,7 @@
 //                      shop prices, anticheat thresholds, Discord channels
 //   game/tanks.js      every tank's barrels, the upgrade tree and the World Mode garage
 //   game/icons.js      the built-in SVG icons of the menus and HUD
-//   profanity.js       the name / chat filter        ·  assets.js   compression of the files in public/
+//   profanity.js       the name filter             ·  assets.js   compression of the files in public/
 //   public/            the game page (index.html, client.js, ui.js, ui.css)  ·  admin.html   the admin panel
 //
 // Sections, in order:
@@ -107,6 +107,7 @@ function runDbWorker(cfg) {
             `ALTER TABLE changelogs ADD COLUMN type TEXT DEFAULT 'changelog'`, `ALTER TABLE changelogs ADD COLUMN estimated_end INTEGER`,
             `ALTER TABLE users ADD COLUMN high_score INTEGER DEFAULT 0`, `ALTER TABLE users ADD COLUMN kills INTEGER DEFAULT 0`,
             `ALTER TABLE users ADD COLUMN sub_until INTEGER DEFAULT 0`,
+            `ALTER TABLE users ADD COLUMN unlocked_skins TEXT DEFAULT '[]'`, `ALTER TABLE users ADD COLUMN selected_skin TEXT DEFAULT ''`,
             'ALTER TABLE world_meta ADD COLUMN layout_version INTEGER NOT NULL DEFAULT 1',
             ...['session_coins INTEGER NOT NULL DEFAULT 0', 'score REAL NOT NULL DEFAULT 0', 'level INTEGER NOT NULL DEFAULT 1', "tank_type TEXT NOT NULL DEFAULT 'Basic'",
                 'stat_points INTEGER NOT NULL DEFAULT 0', 'car_x REAL', 'car_y REAL', 'car_a REAL', 'job TEXT', 'job_last INTEGER NOT NULL DEFAULT 0', 'play_ms INTEGER NOT NULL DEFAULT 0',
@@ -579,6 +580,7 @@ const {
     SHOP_ITEMS, AC_DEFAULT_CFG,
     BACKUP_INTERVAL, BACKUP_CHANNEL_ID, LEADERBOARD_CHANNEL_ID
 } = require('./game/settings');
+const { SKINS, SKIN_RARITY, isEventSkin, skinCost, skinOnSale } = require('./game/skins');   // tank skins: game/skins.js
 
 // ===================== LEVELS & STAT POINTS =====================
 // Stat points (diep.io-style, capped at MAX_STAT_POINTS): one per level from 2 to 27, then at 29 and 30, then only at 33, 36, 39, 42 and 45.
@@ -699,6 +701,19 @@ function shownNameColor(user) {
     if (!item) return /^#[0-9a-f]{6}$/i.test(c) ? c : '#ffffff';     // colours from before this catalogue
     return item.sub && !isSubscriber(user) ? '#ffffff' : c;
 }
+// ---- tank skins (the catalogue: game/skins.js) ----
+const SKIN_BY_ID = new Map(SKINS.map(s => [s.id, s]));
+function ownedSkins(user) { try { const a = JSON.parse((user && user.unlocked_skins) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+// the skin a player's tank shows: only one they own that still exists
+function shownSkin(user) { const id = user && user.selected_skin; return id && SKIN_BY_ID.has(id) && ownedSkins(user).includes(id) ? id : undefined; }
+// bots wear one now and then (never an event skin), so skins are seen around the arena
+const BOT_SKINS = SKINS.filter(s => !isEventSkin(s) && !s.hidden && ['common', 'uncommon', 'rare'].includes(s.rarity)).map(s => s.id);
+const botSkin = () => (BOT_SKINS.length && Math.random() < 0.3) ? BOT_SKINS[Math.floor(Math.random() * BOT_SKINS.length)] : undefined;
+// what /api/shop lists: the art, the price and whether it can be bought right now
+const shopSkins = () => SKINS.filter(s => !s.hidden).map(s => ({ id: s.id, name: s.name, rarity: s.rarity, rarityName: (SKIN_RARITY[s.rarity] || {}).name || s.rarity, cost: skinCost(s),
+    onSale: skinOnSale(s), event: isEventSkin(s) || undefined, isWinter: s.isWinter || undefined, isValentines: s.isValentines || undefined, isSummer: s.isSummer || undefined,
+    isHalloween: s.isHalloween || undefined, holidayYear: s.holidayYear || undefined, availableUntil: s.availableUntil || undefined,
+    svg: s.svg || '', spinSvg: s.spinSvg || undefined, spin: s.spin || undefined, backSvg: s.backSvg || undefined, backScale: s.backScale || undefined, pulse: s.pulse || undefined }));
 function saveLobbyConfig(roomId, config) {
     DB.w('INSERT OR REPLACE INTO lobby_configs (room_id, config) VALUES (?, ?)', roomId, JSON.stringify(config));
 }
@@ -1302,7 +1317,7 @@ async function acMaybeEnforce(client, officer) {
 // the case so staff can restore it.
 async function acWipe(userId, caseId) {
     if (!userId) return;
-    const user = await DB.get('SELECT coins, unlocked_colors, selected_color, high_score, kills FROM users WHERE id=?', userId);
+    const user = await DB.get('SELECT coins, unlocked_colors, selected_color, high_score, kills, unlocked_skins, selected_skin FROM users WHERE id=?', userId);
     const world = await DB.get('SELECT * FROM world_players WHERE user_id=?', userId);
     const houses = (await DB.all('SELECT id FROM world_houses WHERE owner_id=?', userId)).map(h => h.id);
     const ach = await DB.all('SELECT achievement_id, unlocked_at FROM user_achievements_v2 WHERE user_id=?', userId);
@@ -1310,7 +1325,7 @@ async function acWipe(userId, caseId) {
     const stats = await DB.get('SELECT * FROM user_stats WHERE user_id=?', userId), prog = await DB.all('SELECT achievement_id, value FROM ach_progress WHERE user_id=?', userId);
     await DB.run('UPDATE ac_cases SET backup=? WHERE id=?', JSON.stringify({ region: REGION.id, user, world, houses, ach, stats, prog, at: acNow() }), caseId);
     await DB.tx([
-        ['UPDATE users SET coins=0, unlocked_colors=?, selected_color=?, high_score=0, kills=0 WHERE id=?', ['["#ffffff"]', '#ffffff', userId]],
+        ['UPDATE users SET coins=0, unlocked_colors=?, selected_color=?, high_score=0, kills=0, unlocked_skins=?, selected_skin=? WHERE id=?', ['["#ffffff"]', '#ffffff', '[]', '', userId]],
         ['DELETE FROM world_players WHERE user_id=?', [userId]],
         ['UPDATE world_houses SET owner_id=NULL, purchased_at=NULL WHERE owner_id=?', [userId]],
         ['DELETE FROM user_achievements_v2 WHERE user_id=?', [userId]],
@@ -1318,7 +1333,7 @@ async function acWipe(userId, caseId) {
         ['DELETE FROM ach_progress WHERE user_id=?', [userId]]
     ]);
     for (const k of [...achLiveSeen.keys()]) if (k.startsWith(userId + '\u0000')) achLiveSeen.delete(k);
-    const r = Users.map.get(userId); if (r) Object.assign(r, { coins: 0, unlocked_colors: '["#ffffff"]', selected_color: '#ffffff', high_score: 0, kills: 0 });
+    const r = Users.map.get(userId); if (r) Object.assign(r, { coins: 0, unlocked_colors: '["#ffffff"]', selected_color: '#ffffff', high_score: 0, kills: 0, unlocked_skins: '[]', selected_skin: '' });
     for (const [hid, o] of houseOwner) if (o.owner_id === userId) houseOwner.delete(hid);
     parkedCars.delete(userId);
     console.log(`[Anticheat] account ${userId} wiped (case #${caseId}, backup kept)`);
@@ -1329,8 +1344,8 @@ async function acRestore(caseId) {
     const b = JSON.parse(c.backup);
     if (b.region !== REGION.id) throw new Error(`Restore it from the ${b.region} region.`);
     const list = [];
-    if (b.user) list.push(['UPDATE users SET coins=coins+?, unlocked_colors=?, selected_color=?, high_score=MAX(high_score,?), kills=kills+? WHERE id=?',
-        [b.user.coins || 0, b.user.unlocked_colors || '["#ffffff"]', b.user.selected_color || '#ffffff', b.user.high_score || 0, b.user.kills || 0, c.user_id]]);
+    if (b.user) list.push(['UPDATE users SET coins=coins+?, unlocked_colors=?, selected_color=?, high_score=MAX(high_score,?), kills=kills+?, unlocked_skins=?, selected_skin=? WHERE id=?',
+        [b.user.coins || 0, b.user.unlocked_colors || '["#ffffff"]', b.user.selected_color || '#ffffff', b.user.high_score || 0, b.user.kills || 0, b.user.unlocked_skins || '[]', b.user.selected_skin || '', c.user_id]]);
     if (b.world) { const cols = Object.keys(b.world); list.push([`INSERT OR REPLACE INTO world_players (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(k => b.world[k])]); }
     for (const h of b.houses || []) list.push(['UPDATE world_houses SET owner_id=?, purchased_at=? WHERE id=? AND owner_id IS NULL', [c.user_id, acNow(), h]]);
     for (const x of b.ach || []) list.push(['INSERT OR IGNORE INTO user_achievements_v2 (user_id, achievement_id, unlocked_at) VALUES (?,?,?)', [c.user_id, x.achievement_id, x.unlocked_at]]);
@@ -2745,7 +2760,7 @@ app.delete('/api/admin/changelogs/:id', requirePerm('announce'), ah(async (req, 
     audit(req, 'changelog:delete', req.params.id);
     res.json({ success: true });
 }));
-app.get('/api/shop', (req, res) => { res.set('Cache-Control', 'public, max-age=300').json(SHOP_ITEMS); });
+app.get('/api/shop', (req, res) => { res.set('Cache-Control', 'public, max-age=120').json({ ...SHOP_ITEMS, skins: shopSkins() }); });
 // Subscription (animated name colours) until real payments exist: days > 0 adds that many days (from now, or from the
 // current end if it's still running); days = 0 ends it.
 app.post('/api/admin/accounts/:id/subscription', requirePerm('economy'), ah(async (req, res) => {
@@ -3083,7 +3098,7 @@ app.post('/api/admin/accounts/:id/world', requirePerm('accounts.edit'), ah(async
     res.json({ success: true, live: !!wc });
 }));
 app.post('/api/admin/accounts/:id/reset', requirePerm('accounts.danger'), ah(async (req, res) => {
-    Users.set(req.params.id, { coins: 0, unlocked_colors: JSON.stringify(['#ffffff']), selected_color: '#ffffff' }); await DB.barrier();
+    Users.set(req.params.id, { coins: 0, unlocked_colors: JSON.stringify(['#ffffff']), selected_color: '#ffffff', unlocked_skins: '[]', selected_skin: '' }); await DB.barrier();
     audit(req, 'account:reset-cosmetics', req.params.id);
     res.json({ success: true });
 }));
@@ -3655,6 +3670,7 @@ this.entities.push(shape);
             bx = p.x; by = p.y;
         }
         let bot = new Entity(this, bx, by, 'ai', "", team);
+        bot.skin = botSkin();
         if (sandboxMode && !this.isSandbox) {           // private sandboxes always start everyone at level 1
             bot.addXP(SANDBOX_SPAWN_SCORE);
         } else if (startScore > 0) {
@@ -9871,33 +9887,6 @@ setInterval(() => {
     }
 }, 50);
 
-// ===================== CHAT =====================
-// Arena chat: a message goes to everyone in the same arena and shows above the sender's name for a few seconds.
-// Anything the profanity filter catches is blocked – the sender is told why and nobody else sees it. Links are
-// blocked too (scams), and each player can send at most CHAT_BURST messages per CHAT_WINDOW_MS.
-const CHAT_MAX_LEN = 100, CHAT_BURST = 4, CHAT_WINDOW_MS = 6000, CHAT_GAP_MS = 700;
-const CHAT_LINK = /(https?:\/\/|www\.|discord\.(gg|com\/invite)|\b[a-z0-9-]{2,}\.(com|net|org|gg|io|xyz|ru|co|me|tk|ly|link|site|online|app)\b)/i;
-function chatHandle(client, data) {
-    const room = client.room;
-    if (!room || !Array.isArray(room.clients) || client.world || room.mode === 'WORLD') return;
-    const no = reason => wsSendObj(client.ws, { type: 'chat_blocked', reason });
-    const p = client.player && !client.player.markedForDeletion ? client.player : null;
-    if (!p) return no('You can chat while you\'re playing.');            // messages show above your tank's name
-    // control characters and invisible / direction-changing characters out, spaces squeezed
-    const text = String(data.text == null ? '' : data.text).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX_LEN);
-    if (!text) return;
-    const now = Date.now();
-    client.chatTimes = (client.chatTimes || []).filter(t => now - t < CHAT_WINDOW_MS);
-    if (client.chatTimes.length >= CHAT_BURST || now - (client.chatTimes[client.chatTimes.length - 1] || 0) < CHAT_GAP_MS) return no('Slow down – you\'re sending messages too fast.');
-    if (client.chatLast === text.toLowerCase() && now - (client.chatLastAt || 0) < 15000) return no('You just sent that.');
-    if (Profanity.isProfane(text)) { client.chatTimes.push(now); return no('Message blocked – it contains language that isn\'t allowed.'); }
-    if (CHAT_LINK.test(text)) return no('Links can\'t be sent in chat.');
-    client.chatTimes.push(now); client.chatLast = text.toLowerCase(); client.chatLastAt = now;
-    const msg = { type: 'chat', id: p.id, name: p.name, nc: p.nameColor || null, team: p.team,
-        staff: isAdminClient(client) || undefined, text };
-    for (const c of room.clients) if (c.ws && c.ws.readyState === WebSocket.OPEN) wsSendObj(c.ws, msg);
-}
-
 // ===================== WEBSOCKET CONNECTION HANDLER =====================
 
 wss.on('connection', (ws, req) => {
@@ -9984,7 +9973,6 @@ wss.on('connection', (ws, req) => {
         if (data.type === 'ac_snap_res') { acOnSnap(client, data); return; }
         if (data.type === 'world_join') { afterAuth(client, () => worldJoin(client)); return; }
         if (data.type && data.type.startsWith('world_') && data.type !== 'world_join') { worldHandle(client,data); return; }
-        if (data.type === 'chat') { chatHandle(client, data); return; }
         if(data.type === 'ping') {
             wsSendObj(ws, ({ type: 'pong', time: data.time, location: SERVER_LOCATION }));   // was "locationl", so the client never showed it
             client.lastPingTime = data.time;
@@ -10045,7 +10033,6 @@ wss.on('connection', (ws, req) => {
             // names are capped and run through the profanity filter here (the input box's limit is only a suggestion)
             client.player = new Entity(room, px, py, 'tank', Profanity.cleanName(data.name, 15, 'Unnamed'), team, true, ws);
             acOnSpawn(client);
-            client.chatName = client.player.name;                            // the name shown on chat messages
             if (room.mode !== 'WORLD' && !room.isSandbox) giveSpawnShield(client.player, PLAYER_SPAWN_SHIELD_MS, true);   // every public arena
             if (sandboxMode && !room.isSandbox) {            // a private sandbox always starts you at level 1
                 client.player.boosted = true;                   // started at the top level: the level achievements don't count
@@ -10056,6 +10043,7 @@ wss.on('connection', (ws, req) => {
                 let user = Users.get(client.dbId);
                 if (user) {
                     client.player.nameColor = shownNameColor(user);
+                    client.player.skin = shownSkin(user);
                 }
             }
             room.entities.push(client.player);
@@ -10100,7 +10088,7 @@ wss.on('connection', (ws, req) => {
                 client.dbId = user.id;
                 staffRole(user.id, user.username).catch(() => {});      // warms the staff cache (maintenance bypass)
                 acOnAuth(client);
-                if (client.player) client.player.nameColor = shownNameColor(user);
+                if (client.player) { client.player.nameColor = shownNameColor(user); if (client.room && client.room.mode !== 'WORLD') client.player.skin = shownSkin(user); }
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: user }));
                 achSync(user.id, client.ws);                              // tiers earned by older progress (and their coins)
             }).catch(err => console.error('[Auth]', err.message)).finally(() => { if (client.authP === p) client.authPending = false; });
@@ -10116,6 +10104,13 @@ wss.on('connection', (ws, req) => {
                     Users.addCoins(client.dbId, -item.cost); Users.set(client.dbId, { unlocked_colors: JSON.stringify(unlocked) });
                     wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
                 }
+            } else if (data.category === 'skins') {
+                const sk = SKIN_BY_ID.get(String(data.itemId || '')), owned = ownedSkins(user), cost = sk ? skinCost(sk) : 0;
+                if (sk && skinOnSale(sk) && cost > 0 && user.coins >= cost && !owned.includes(sk.id)) {
+                    owned.push(sk.id);
+                    Users.addCoins(client.dbId, -cost); Users.set(client.dbId, { unlocked_skins: JSON.stringify(owned) });
+                    wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
+                }
             }
         });
 
@@ -10127,6 +10122,13 @@ wss.on('connection', (ws, req) => {
             if (data.category === 'colors' && allowed) {
                 Users.set(client.dbId, { selected_color: data.itemId });
                 if (client.player) client.player.nameColor = shownNameColor(Users.get(client.dbId));
+                wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
+            }
+            if (data.category === 'skins') {
+                const id = String(data.itemId || '');
+                if (id && !(SKIN_BY_ID.has(id) && ownedSkins(user).includes(id))) return;      // '' takes the skin off
+                Users.set(client.dbId, { selected_skin: id });
+                if (client.player) client.player.skin = shownSkin(Users.get(client.dbId));
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
             }
         });
@@ -10176,6 +10178,7 @@ function bcTank(e, visible, tick, now) {
         type: e.type, team: e.team, hp: e.hp, maxHp: e.getEffectiveMaxHp ? e.getEffectiveMaxHp() : e.maxHp,
         radius: e.radius, angle: Math.round(e.angle * 100) / 100, tankType: e.tankType,
         name: e.name, score: e.score, nameColor: e.nameColor,
+        skin: e.skin || undefined,
         inView: visible,
         opacity: (e.opacity !== undefined) ? Math.round(e.opacity * 100) / 100 : 1,
         powerups: getActivePowerups(e, now),
