@@ -26,15 +26,13 @@
     // client.js keeps these in top-level let / const (shared by name between scripts, but not on window)
     const prof = () => (typeof myProfile !== 'undefined' ? myProfile : null);
     // the first key bound to an action, as shown to players ("E", "Shift", "Right click"…)
-    const kbName = id => (typeof KB !== 'undefined' ? KB.first(id) : ({ up: 'W', left: 'A', down: 'S', right: 'D', fire: 'Left click', autofire: 'E', autospin: 'C', chat: 'Enter', hud: 'U' }[id] || '—'));
+    const kbName = id => (typeof KB !== 'undefined' ? KB.first(id) : ({ up: 'W', left: 'A', down: 'S', right: 'D', fire: 'Left click', autofire: 'E', autospin: 'C', hud: 'U' }[id] || '—'));
 
     // ---------- options (Settings → Gameplay) ----------
-    const OPTS = { hints: 1, toasts: 1, 'confirm-exit': 1, 'big-names': 0, chat: 1 };
+    const OPTS = { hints: 1, toasts: 1, 'confirm-exit': 1, 'big-names': 0 };
     const opt = k => LS.get('opt_' + k, String(OPTS[k] ? 1 : 0)) === '1';
     function applyOpts() {
         window.UI_NAME_SCALE = opt('big-names') ? 1.3 : 1;
-        document.documentElement.classList.toggle('chat-off', !opt('chat'));
-        if (!opt('chat') && window.chatBubbles) window.chatBubbles.clear();
     }
     for (const k of Object.keys(OPTS)) {
         const el = $('opt-' + k); if (!el) continue;
@@ -53,7 +51,7 @@
     };
 
     // ---------- windows ----------
-    const MODALS = ['shop-modal', 'achievements-modal', 'leaderboard-modal', 'profile-modal', 'help-modal', 'full-changelog-modal'];
+    const MODALS = ['shop-modal', 'leaderboard-modal', 'profile-modal', 'help-modal', 'full-changelog-modal'];
     const backdrop = document.createElement('div'); backdrop.id = 'ui-backdrop'; document.body.appendChild(backdrop);
     const isOpen = id => { const m = $(id); return !!m && m.style.display === 'block'; };
     // windows open with a short rise (ui.css "motion") and fade out before they hide
@@ -111,7 +109,7 @@
         UI._lastColor = p.selected_color;
     };
     const _updateAccountUI = window.updateAccountUI;
-    window.updateAccountUI = function () { try { _updateAccountUI && _updateAccountUI(); } catch (e) { console.error(e); } UI.account(); };
+    window.updateAccountUI = function () { try { _updateAccountUI && _updateAccountUI(); } catch (e) { console.error(e); } UI.account(); try { if (typeof renderModePick === 'function') renderModePick(); } catch (e) { } if (UI.refreshWardrobe) UI.refreshWardrobe(); };   // World Mode unlocks when logged in
     function updateAchCount() {
         const el = $('ach-count'); if (!el) return;
         const { got, total } = achCounts();
@@ -233,7 +231,12 @@
     const catalogue = () => (CATALOGUE && CATALOGUE.colors) || (typeof shopItems !== 'undefined' && shopItems.colors) || [];
     fetch('/api/shop').then(r => r.ok ? r.json() : null).then(c => { if (c && c.colors) { CATALOGUE = c; if (isOpen('shop-modal')) renderShop(); } }).catch(() => { });
     let shopTab = 'colors', previewColor = null;
-    window.openShop = function () { if (!prof()) { UI.toast(`${icon('lock')} Log in to use the shop`, 'bad'); return; } shopTab = 'colors'; previewColor = null; openModal('shop-modal'); renderShop(); };
+    window.openShop = function (tab) {
+        if (!prof()) { UI.toast(`${icon('lock')} Log in to use the shop`, 'bad'); return; }
+        shopTab = tab === 'skins' ? 'skins' : 'colors'; previewColor = null;
+        document.querySelectorAll('.shop-tab').forEach(b => b.classList.toggle('active', (b.getAttribute('onclick') || '').includes(shopTab)));
+        openModal('shop-modal'); renderShop();
+    };
     window.openLibrary = window.openShop;
     window.switchTab = function (tab, btn) {
         shopTab = tab;
@@ -241,9 +244,9 @@
         renderShop();
     };
     window.renderShopContent = () => renderShop();
-    function shopSend(type, id) {
+    function shopSend(type, id, category) {
         if (typeof ws === 'undefined' || !ws || ws.readyState !== 1) { UI.toast('Not connected', 'bad'); return; }
-        wsSendObj({ type, category: 'colors', itemId: id });
+        wsSendObj({ type, category: category || 'colors', itemId: id });
     }
     function setPreview(color) {
         const p = prof() || {};
@@ -257,21 +260,18 @@
         const box = $('shop-content'), p = prof(); if (!box || !p) return;
         $('shop-coins').textContent = fmt(p.coins);
         setPreview(previewColor);
-        if (shopTab !== 'colors') {
-            box.innerHTML = `<div class="shop-note">Coming soon</div>`;
-            return;
-        }
+        $('shop-preview').style.display = shopTab === 'colors' ? '' : 'none';
+        if (shopTab === 'skins') { renderSkinShop(box, p); return; }
         let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
         const sub = isSub(p), items = catalogue();
         const card = it => {
             const eq = (p.selected_color || '#ffffff') === it.id, owned = it.id === '#ffffff' || (it.sub ? sub : un.includes(it.id));
             let btn;
-            if (eq) btn = `<button class="ui-btn grey sm" disabled>Equipped</button>`;
-            else if (owned) btn = `<button class="ui-btn sm" data-act="equip" data-id="${esc(it.id)}">Equip</button>`;
+            if (owned) btn = `<button class="ui-btn grey sm" data-act="wardrobe">${eq ? 'Wearing' : 'Owned'} · Wardrobe</button>`;
             else if (it.sub) btn = `<button class="ui-btn gold sm" disabled>${icon('lock')} Subscribers</button>`;
             else { const ok = (p.coins || 0) >= it.cost; btn = `<button class="ui-btn green sm" data-act="buy" data-id="${esc(it.id)}" data-cost="${it.cost}" ${ok ? '' : 'disabled title="Not enough coins"'}>${icon('coin')} ${fmt(it.cost)}</button>`; }
             const a = window.nameStyleAttr ? nameStyleAttr(it.id) : { cls: '', style: `color:${it.id}` };
-            return `<div class="shop-card${eq ? ' equipped' : ''}" data-id="${esc(it.id)}"><span class="sc-name ${a.cls ? 'nm-fancy ' + a.cls : ''}" style="${a.style}">${esc(it.name)}</span>${owned && !eq && !it.sub ? '<span class="sc-owned">Owned</span>' : ''}${btn}</div>`;
+            return `<div class="shop-card${eq ? ' equipped' : ''}" data-id="${esc(it.id)}"><span class="sc-name ${a.cls ? 'nm-fancy ' + a.cls : ''}" style="${a.style}">${esc(it.name)}</span>${btn}</div>`;
         };
         const sec = (title, note, list) => list.length ? `<div class="shop-section"><div class="shop-section-head"><b>${title}</b><small>${note}</small></div><div class="shop-grid">${list.map(card).join('')}</div></div>` : '';
         box.innerHTML =
@@ -284,18 +284,107 @@
     document.addEventListener('click', e => {
         const b = e.target.closest('#shop-content [data-act]'); if (!b) return;
         const id = b.dataset.id;
-        if (b.dataset.act === 'equip') { shopSend('equip_item', id); return; }
+        if (b.dataset.act === 'wardrobe') { UI.openProfile('wardrobe'); return; }   // what you own is worn from the Wardrobe
         if (b.dataset.act === 'buy') {
             const cost = +b.dataset.cost;
             if (cost >= 10000 && !b.dataset.sure) {                                     // big purchases ask once
                 b.dataset.sure = '1'; b.innerHTML = 'Confirm?'; b.classList.replace('green', 'gold');
                 setTimeout(() => { if (b.isConnected) renderShop(); }, 3000); return;
             }
-            shopSend('buy_item', id);
+            shopSend('buy_item', id, b.dataset.cat);
+            if (b.dataset.cat === 'skins') UI.toast(`${icon('check')} Bought – wear it from your Wardrobe`, 'good', 2400);
         }
     });
     document.addEventListener('mouseover', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && c.dataset.id !== previewColor) { previewColor = c.dataset.id; setPreview(previewColor); } });
     document.addEventListener('mouseout', e => { const c = e.target.closest('#shop-content .shop-card'); if (c && !c.contains(e.relatedTarget)) { previewColor = null; setPreview(null); } });
+
+    // ---------- tank skins: shop cards, the Wardrobe, holiday badges ----------
+    const RARITY_ORDER = ['legendary', 'epic', 'rare', 'uncommon', 'common'];
+    const skinList = () => ((CATALOGUE && CATALOGUE.skins) || (window.SHOP_DATA && SHOP_DATA.skins) || []);
+    const ownedSkinIds = p => { try { const a = Array.isArray(p.unlocked_skins) ? p.unlocked_skins : JSON.parse(p.unlocked_skins || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+    // event badge: the holiday's picture with the year on top
+    const HOLIDAY = {
+        isWinter: { name: 'Winter', col: '#3fa9f5', svg: '<g stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="M12 3l-2 2M12 3l2 2M12 21l-2-2M12 21l2-2"/></g>' },
+        isValentines: { name: "Valentine's", col: '#ff5e9a', svg: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="#fff"/>' },
+        isSummer: { name: 'Summer', col: '#ff9f1c', svg: '<circle cx="12" cy="12" r="4.5" fill="#fff"/><g stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></g>' },
+        isHalloween: { name: 'Halloween', col: '#f57c00', svg: '<path d="M12 7c-5 0-7.5 3-7.5 6.5S7 20 12 20s7.5-3 7.5-6.5S17 7 12 7z" fill="#fff"/><path d="M12 7c0-2 1-3.5 3-4" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M8.5 12l1.5 1.5L11.5 12M12.5 12l1.5 1.5 1.5-1.5M8.5 16.5c2 1.3 5 1.3 7 0" stroke="#f57c00" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' }
+    };
+    function holidayBadge(s) {
+        const k = Object.keys(HOLIDAY).find(f => s[f]); if (!k) return '';
+        const h = HOLIDAY[k];
+        return `<div class="sk-holiday" style="--hc:${h.col}" title="${esc(h.name)} ${s.holidayYear || ''} event skin – limited">${s.holidayYear ? `<b>${esc(s.holidayYear)}</b>` : ''}<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">${h.svg}</svg></div>`;
+    }
+    const skinCanvas = (id, size) => `<canvas class="sk-cv" data-skin="${esc(id || '')}" width="${size}" height="${size}"></canvas>`;
+    function skinCard(s, foot, extraCls) {
+        return `<div class="sk-card r-${esc(s.rarity)}${extraCls ? ' ' + extraCls : ''}" data-id="${esc(s.id)}">
+            ${holidayBadge(s)}${s.event ? '<span class="sk-limited">Limited</span>' : ''}
+            <div class="sk-art">${skinCanvas(s.id, 168)}</div>
+            <div class="sk-band"><b>${esc(s.name)}</b><small>${esc(s.rarityName || s.rarity)}</small></div>
+            <div class="sk-foot">${foot}</div></div>`;
+    }
+    function renderSkinShop(box, p) {
+        const owned = ownedSkinIds(p), list = skinList().filter(s => s.onSale || owned.includes(s.id))
+            .sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.cost - a.cost || a.name.localeCompare(b.name));
+        if (!list.length) { box.innerHTML = '<div class="shop-note">No skins in the shop right now.</div>'; return; }
+        box.innerHTML = `<div class="shop-note">Skins show on your tank's body for everyone to see. Wear the ones you own from your <a href="#" data-act="wardrobe">Wardrobe</a>.</div>
+            <div class="sk-grid">${list.map(s => {
+                let foot;
+                if (owned.includes(s.id)) foot = `<button class="ui-btn grey sm" data-act="wardrobe">${p.selected_skin === s.id ? 'Wearing' : 'Owned'} · Wardrobe</button>`;
+                else { const ok = (p.coins || 0) >= s.cost; foot = `<button class="ui-btn green sm" data-act="buy" data-cat="skins" data-id="${esc(s.id)}" data-cost="${s.cost}" ${ok ? '' : 'disabled title="Not enough coins"'}>${icon('coin')} ${fmt(s.cost)}</button>`; }
+                return skinCard(s, foot, owned.includes(s.id) ? 'owned' : '');
+            }).join('')}</div>`;
+        paintSkins(box);
+    }
+    // ---------- the Wardrobe (profile card): wear what you own ----------
+    function renderWardrobe() {
+        const box = $('pf-wardrobe'), p = prof(); if (!box) return;
+        if (!p) { box.innerHTML = '<div class="empty-note">Log in to use your Wardrobe.</div>'; return; }
+        const owned = ownedSkinIds(p), skins = skinList().filter(s => owned.includes(s.id)).sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || a.name.localeCompare(b.name));
+        const cur = p.selected_skin && owned.includes(p.selected_skin) ? p.selected_skin : '';
+        const none = `<div class="sk-card r-none${cur ? '' : ' on'}" data-wear-skin="">
+            <div class="sk-art">${skinCanvas('', 168)}</div><div class="sk-band"><b>No skin</b><small>Plain</small></div>
+            <div class="sk-foot">${cur ? '<button class="ui-btn sm" data-wear-skin="">Wear</button>' : '<button class="ui-btn grey sm" disabled>Wearing</button>'}</div></div>`;
+        let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
+        const sub = isSub(p), cols = [{ id: '#ffffff', name: 'White' }, ...catalogue().filter(c => c.sub ? sub : un.includes(c.id))];
+        const curCol = p.selected_color || '#ffffff';
+        const colCard = c => {
+            const a = window.nameStyleAttr ? nameStyleAttr(c.id) : { cls: '', style: `color:${c.id}` }, on = curCol === c.id;
+            return `<button type="button" class="wr-col${on ? ' on' : ''}" data-wear-color="${esc(c.id)}" ${on ? 'aria-pressed="true"' : ''}><span class="sc-name ${a.cls ? 'nm-fancy ' + a.cls : ''}" style="${a.style}">${esc(c.name || c.id)}</span><small>${on ? 'Wearing' : 'Wear'}</small></button>`;
+        };
+        box.innerHTML = `
+            <div class="set-sub">Tank skins <small class="wr-count">${skins.length} owned</small></div>
+            <div class="sk-grid">${none}${skins.map(s => skinCard(s, s.id === cur ? '<button class="ui-btn grey sm" disabled>Wearing</button>' : `<button class="ui-btn sm" data-wear-skin="${esc(s.id)}">Wear</button>`, s.id === cur ? 'on' : '')).join('')}</div>
+            ${skins.length ? '' : `<div class="pf-empty">You don't own any skins yet. <a href="#" data-shop="skins">Browse the shop</a></div>`}
+            <div class="set-sub">Name colours <small class="wr-count">${cols.length} owned</small></div>
+            <div class="wr-cols">${cols.map(colCard).join('')}</div>
+            <div class="wr-more"><button type="button" class="ui-btn green sm" data-shop="skins">${icon('shop')} Get more in the shop</button></div>`;
+        paintSkins(box);
+    }
+    document.addEventListener('click', e => {
+        const w = e.target.closest('[data-wear-skin]'), c = e.target.closest('[data-wear-color]'), sh = e.target.closest('[data-shop]');
+        if (sh) { e.preventDefault(); openShop(sh.dataset.shop); return; }
+        if (w && w.closest('#pf-wardrobe')) { const id = w.dataset.wearSkin; if (id === (prof() || {}).selected_skin) return; shopSend('equip_item', id, 'skins'); return; }
+        if (c && c.closest('#pf-wardrobe')) { if (c.dataset.wearColor === ((prof() || {}).selected_color || '#ffffff')) return; shopSend('equip_item', c.dataset.wearColor, 'colors'); }
+        const wl = e.target.closest('#shop-content a[data-act="wardrobe"]'); if (wl) { e.preventDefault(); UI.openProfile('wardrobe'); }
+    });
+    // skin previews: drawn once, and the moving ones keep moving while their window is open
+    let skinAnim = 0;
+    function paintSkins(root) {
+        const draw = () => {
+            const cvs = [...document.querySelectorAll('#shop-content canvas.sk-cv, #pf-wardrobe canvas.sk-cv')].filter(cv => cv.offsetParent);
+            if (!cvs.length) { skinAnim = 0; return; }
+            const t = performance.now();
+            for (const cv of cvs) if (typeof drawSkinPreview === 'function' && (!cv.dataset.drawn || cv.dataset.anim === '1')) {
+                const id = cv.dataset.skin, art = typeof SKIN_ART !== 'undefined' ? SKIN_ART.get(id) : null;
+                drawSkinPreview(cv, id || null, t);
+                const ready = !id || (art && (!art.disc || art.disc.ready) && (!art.spin || art.spin.ready) && (!art.back || art.back.ready));
+                if (ready) { cv.dataset.drawn = '1'; cv.dataset.anim = art && art.spin ? '1' : '0'; }
+            }
+            skinAnim = requestAnimationFrame(draw);
+        };
+        if (typeof setSkinCatalog === 'function') setSkinCatalog(skinList());
+        if (!skinAnim) skinAnim = requestAnimationFrame(draw);
+    }
 
     // ---------- achievements: four tiers each (bronze, silver, gold, diamond) ----------
     const TIER_KEYS = ['bronze', 'silver', 'gold', 'diamond'], TIER_NAMES = ['Bronze', 'Silver', 'Gold', 'Diamond'];
@@ -344,11 +433,13 @@
         $('ach-progress-text').textContent = `${got} / ${total} tiers`;
     }
     UI.renderAchievements = renderAchievements;
-    window.openAchievements = async function () {
-        renderAchievements(); openModal('achievements-modal');
-        try { if (typeof loadAchievements === 'function') { await loadAchievements(); if (isOpen('achievements-modal')) renderAchievements(); updateAchCount(); } } catch (e) { }
-    };
-    window.closeAchievements = () => closeModal('achievements-modal');
+    const achOpen = () => isOpen('profile-modal') && pfTab === 'ach';
+    async function showAchievementsTab() {
+        renderAchievements();
+        try { if (typeof loadAchievements === 'function') { await loadAchievements(); if (achOpen()) renderAchievements(); updateAchCount(); } } catch (e) { }
+    }
+    window.openAchievements = () => UI.openProfile('ach');                // achievements are a tab of the profile card
+    window.closeAchievements = () => closeModal('profile-modal');
     window.showAchievementPopup = function (a, progress) {
         if (!a) return;
         try {
@@ -356,7 +447,7 @@
             if (progress) window.achievementProgress = Object.assign(window.achievementProgress || {}, progress);
         } catch (e) { }
         updateAchCount();
-        if (isOpen('achievements-modal')) renderAchievements();
+        if (achOpen()) renderAchievements();
         const feed = $('achievement-feed'); if (!feed) return;
         const t = Math.max(0, Math.min(3, a.tier | 0)), def = achDefs().find(d => d.id === a.base) || { badge: a.badge };
         const el = document.createElement('div'); el.className = 'achievement-popup ap-' + TIER_KEYS[t];
@@ -432,46 +523,6 @@
     }
     setInterval(renderPowerups, 200);
 
-    // ---------- chat (arena only): messages show as text above the sender's name (drawn by client.js); the box to
-    // type in only appears while typing ----------
-    window.chatBubbles = new Map();                  // tank id -> { text, at, until }
-    const chat = (() => {
-        const box = document.createElement('div'); box.id = 'chat-box';
-        box.innerHTML = `<form id="chat-form" autocomplete="off"><input id="chat-input" maxlength="100" enterkeyhint="send" placeholder="Say something…" aria-label="Chat message">
-            <button type="submit" class="chat-send" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z" fill="currentColor"/></svg></button></form>`;
-        document.body.appendChild(box);
-        return { box, form: box.querySelector('#chat-form'), input: box.querySelector('#chat-input') };
-    })();
-    const chatAllowed = () => inGame() && !(typeof isWorldMode !== 'undefined' && isWorldMode) && opt('chat');
-    UI.chatOff = () => !opt('chat');
-    UI.openChat = function () {
-        if (!chatAllowed() || deathOpen()) return false;
-        if (chat.box.classList.contains('typing')) { chat.input.focus(); return true; }
-        if (typeof KB !== 'undefined') KB.releaseAll();                  // don't keep walking while typing
-        chat.box.classList.add('typing'); chat.input.value = ''; chat.openedAt = Date.now();
-        chat.input.focus(); setTimeout(() => { if (chat.box.classList.contains('typing')) chat.input.focus(); }, 0);
-        return true;
-    };
-    function closeChat() { chat.box.classList.remove('typing'); if (document.activeElement === chat.input) chat.input.blur(); }
-    chat.form.addEventListener('submit', e => {
-        e.preventDefault();
-        const text = chat.input.value.replace(/\s+/g, ' ').trim();
-        if (text && typeof ws !== 'undefined' && ws && ws.readyState === 1) wsSendObj({ type: 'chat', text: text.slice(0, 100) });
-        closeChat();
-    });
-    chat.input.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeChat(); } });
-    // clicking away closes the box (but not the blur that can come right after opening it)
-    chat.input.addEventListener('blur', () => { if (Date.now() - (chat.openedAt || 0) > 150) chat.box.classList.remove('typing'); });
-    UI.onChat = function (d) {
-        if (!d || !d.text || d.id == null || !opt('chat')) return;
-        // longer messages stay up a little longer (3.5–9 s)
-        window.chatBubbles.set(d.id, { text: d.text, at: Date.now(), until: Date.now() + Math.min(9000, 3500 + d.text.length * 60) });
-    };
-    UI.onChatBlocked = function (d) { UI.toast(esc((d && d.reason) || 'Message not sent.'), 'bad force', 2600); };
-    // a new game or leaving one clears the chat
-    setInterval(() => { if (!inGame()) { window.chatBubbles.clear(); closeChat(); } }, 1000);
-    setInterval(() => document.documentElement.classList.toggle('in-world', typeof isWorldMode !== 'undefined' && !!isWorldMode), 1000);
-
     // ---------- keybinds (Settings → Controls): click a key to remove it, + to add one ----------
     function renderKeybinds() {
         const list = $('kb-list'); if (!list || typeof KB === 'undefined') return;
@@ -542,7 +593,6 @@
             <span>${k('autofire')} / ${k('autospin')}</span><span>Auto-fire / auto-spin</span>
             <span>${k('ability')}</span><span>Ability: push drones away · Predator scope</span>
             <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat · ${k('upgrades')} shows your build</span>
-            <span>${k('chat')}</span><span>Chat</span>
             <span>${k('hud')}</span><span>Hide the HUD for screenshots</span>
             <span><kbd>Enter</kbd></span><span>Play · play again after dying</span>`;
     }
@@ -606,11 +656,29 @@
     if (window.UI_CHANGELOGS) UI.changelogs(window.UI_CHANGELOGS);
 
     // ---------- profile & statistics ----------
-    UI.openProfile = async function () {
+    // The profile card has three tabs: Statistics, Achievements and the Wardrobe (wear your skins and name colours).
+    let pfTab = 'stats';
+    function setProfileTab(tab) {
+        pfTab = ['stats', 'ach', 'wardrobe'].includes(tab) ? tab : 'stats';
+        document.querySelectorAll('#profile-modal .pf-tab').forEach(b => { const on = b.dataset.tab === pfTab; b.classList.toggle('active', on); b.setAttribute('aria-selected', on); });
+        document.querySelectorAll('#profile-modal .pf-pane').forEach(p => { p.hidden = p.dataset.pane !== pfTab; });
+        if (pfTab === 'ach') showAchievementsTab();
+        if (pfTab === 'wardrobe') renderWardrobe();
+        if (pfTab === 'stats' && !$('profile-content').dataset.loaded) loadStats();
+    }
+    document.addEventListener('click', e => { const b = e.target.closest('#profile-modal .pf-tab'); if (b) setProfileTab(b.dataset.tab); });
+    UI.openProfile = function (tab) {
+        const token = typeof sessionToken !== 'undefined' ? sessionToken : LS.get('sessionToken', '');
+        if (!token) { UI.toast(`${icon('lock')} Log in to see your profile`, 'bad'); return; }
+        $('profile-content').dataset.loaded = '';
+        openModal('profile-modal'); setProfileTab(tab || 'stats');
+    };
+    UI.refreshWardrobe = () => { if (isOpen('profile-modal') && pfTab === 'wardrobe') renderWardrobe(); if (isOpen('shop-modal')) renderShop(); };
+    async function loadStats() {
         const box = $('profile-content'); if (!box) return;
         const token = typeof sessionToken !== 'undefined' ? sessionToken : LS.get('sessionToken', '');
-        if (!token) { UI.toast(`${icon('lock')} Log in to see your statistics`, 'bad'); return; }
-        box.innerHTML = '<div class="empty-note">Loading…</div>'; openModal('profile-modal');
+        box.dataset.loaded = '1';
+        box.innerHTML = '<div class="empty-note">Loading…</div>';
         let s;
         try { const r = await fetch('/api/me/stats', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' }); if (!r.ok) throw 0; s = await r.json(); }
         catch (e) { box.innerHTML = '<div class="empty-note">Couldn\'t load your statistics.</div>'; return; }
@@ -641,7 +709,7 @@
         setAvatar($('pf-av'), $('pf-img'), $('pf-fb'), s.pfp, s.username);
         const ex = $('pf-expand');
         if (ex) ex.onclick = () => { const g = $('pf-overall'), open = !g.classList.contains('open'); g.classList.toggle('open', open); ex.classList.toggle('open', open); ex.setAttribute('aria-expanded', open); ex.querySelector('span').textContent = open ? 'Show less' : 'Show all statistics'; };
-    };
+    }
 
     // ---------- how to play ----------
     UI.openHelp = () => { renderHelpKeys(); openModal('help-modal'); };
@@ -719,7 +787,7 @@
         const h = document.createElement('div'); h.id = 'ig-hints';
         const mv = ['up', 'left', 'down', 'right'].map(kbName).join('');
         const items = isTouch() ? ['Left thumb: move', 'Right thumb: aim & shoot', 'Stats button: upgrade', 'Shoot shapes to level up']
-            : [`${mv.length === 4 ? mv : 'Move keys'}: move`, `Mouse: aim · ${kbName('fire')} to shoot`, `${kbName('autofire')}: auto-fire`, '1–8: upgrade stats', `${kbName('chat')}: chat`];
+            : [`${mv.length === 4 ? mv : 'Move keys'}: move`, `Mouse: aim · ${kbName('fire')} to shoot`, `${kbName('autofire')}: auto-fire`, '1–8: upgrade stats', 'Shoot shapes to level up'];
         h.innerHTML = items.map(t => `<span>${esc(t)}</span>`).join('');
         document.body.appendChild(h);
         hintTimer = setTimeout(hideHints, 8000);
@@ -750,7 +818,7 @@
     // ---------- in-game buttons: labels, desktop auto-fire / auto-spin / full screen / help ----------
     function setTips() {
         const tips = { 'exit-btn': 'Leave game', 'ig-set-btn': 'Settings', 'ig-fire-btn': `Auto-fire  (${kbName('autofire')})`, 'ig-spin-btn': `Auto-spin  (${kbName('autospin')})`,
-            'ig-full-btn': 'Full screen', 'ig-chat-btn': `Chat  (${kbName('chat')})` };
+            'ig-full-btn': 'Full screen' };
         for (const [id, t] of Object.entries(tips)) { const el = $(id); if (el) { el.dataset.tip = t; el.removeAttribute('title'); el.setAttribute('aria-label', t.replace(/\s+\(.*/, '')); } }
     }
     setTips(); UI.setTips = setTips;
@@ -771,12 +839,9 @@
             });
         }
         help.dataset.deskLeft = left;
-        const chatB = $('ig-chat-btn');
-        if (chatB) { chatB.classList.add('desk'); chatB.dataset.deskLeft = left + 50; chatB.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); UI.openChat(); }); }
         const st = document.createElement('style');
         st.textContent = `html.ig-on:not(.touch) .ig-auto.desk, html.ig-on:not(.touch) #ig-help-btn { display: flex !important; top: 10px; }
-            html.ig-on.in-world #ig-chat-btn, html.chat-off #ig-chat-btn { display: none !important; }
-            ${['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn', 'ig-help-btn', 'ig-chat-btn'].map(id => `html:not(.touch) #${id} { left: ${($(id) || help).dataset.deskLeft}px; }`).join('\n')}`;
+            ${['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn', 'ig-help-btn'].map(id => `html:not(.touch) #${id} { left: ${($(id) || help).dataset.deskLeft}px; }`).join('\n')}`;
         document.head.appendChild(st);
     }
     const _igButtons = window.igButtons;
