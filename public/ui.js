@@ -25,11 +25,17 @@
     const UI = window.UI = {};
     // client.js keeps these in top-level let / const (shared by name between scripts, but not on window)
     const prof = () => (typeof myProfile !== 'undefined' ? myProfile : null);
+    // the first key bound to an action, as shown to players ("E", "Shift", "Right click"…)
+    const kbName = id => (typeof KB !== 'undefined' ? KB.first(id) : ({ up: 'W', left: 'A', down: 'S', right: 'D', fire: 'Left click', autofire: 'E', autospin: 'C', chat: 'Enter', hud: 'U' }[id] || '—'));
 
     // ---------- options (Settings → Gameplay) ----------
-    const OPTS = { hints: 1, toasts: 1, 'confirm-exit': 1, 'big-names': 0 };
+    const OPTS = { hints: 1, toasts: 1, 'confirm-exit': 1, 'big-names': 0, chat: 1 };
     const opt = k => LS.get('opt_' + k, String(OPTS[k] ? 1 : 0)) === '1';
-    function applyOpts() { window.UI_NAME_SCALE = opt('big-names') ? 1.3 : 1; }
+    function applyOpts() {
+        window.UI_NAME_SCALE = opt('big-names') ? 1.3 : 1;
+        document.documentElement.classList.toggle('chat-off', !opt('chat'));
+        if (!opt('chat') && window.chatBubbles) window.chatBubbles.clear();
+    }
     for (const k of Object.keys(OPTS)) {
         const el = $('opt-' + k); if (!el) continue;
         el.checked = opt(k);
@@ -39,7 +45,7 @@
 
     // ---------- notices ----------
     UI.toast = function (html, kind, ms) {
-        if (!opt('toasts') && kind !== 'force') return;
+        if (!opt('toasts') && !/\bforce\b/.test(kind || '')) return;
         const box = $('ui-toasts'); if (!box) return;
         const t = document.createElement('div'); t.className = 'ui-toast ' + (kind || ''); t.innerHTML = html; box.appendChild(t);
         while (box.children.length > 4) box.firstChild.remove();
@@ -426,6 +432,121 @@
     }
     setInterval(renderPowerups, 200);
 
+    // ---------- chat (arena only): messages show as text above the sender's name (drawn by client.js); the box to
+    // type in only appears while typing ----------
+    window.chatBubbles = new Map();                  // tank id -> { text, at, until }
+    const chat = (() => {
+        const box = document.createElement('div'); box.id = 'chat-box';
+        box.innerHTML = `<form id="chat-form" autocomplete="off"><input id="chat-input" maxlength="100" enterkeyhint="send" placeholder="Say something…" aria-label="Chat message">
+            <button type="submit" class="chat-send" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z" fill="currentColor"/></svg></button></form>`;
+        document.body.appendChild(box);
+        return { box, form: box.querySelector('#chat-form'), input: box.querySelector('#chat-input') };
+    })();
+    const chatAllowed = () => inGame() && !(typeof isWorldMode !== 'undefined' && isWorldMode) && opt('chat');
+    UI.chatOff = () => !opt('chat');
+    UI.openChat = function () {
+        if (!chatAllowed() || deathOpen()) return false;
+        if (chat.box.classList.contains('typing')) { chat.input.focus(); return true; }
+        if (typeof KB !== 'undefined') KB.releaseAll();                  // don't keep walking while typing
+        chat.box.classList.add('typing'); chat.input.value = ''; chat.openedAt = Date.now();
+        chat.input.focus(); setTimeout(() => { if (chat.box.classList.contains('typing')) chat.input.focus(); }, 0);
+        return true;
+    };
+    function closeChat() { chat.box.classList.remove('typing'); if (document.activeElement === chat.input) chat.input.blur(); }
+    chat.form.addEventListener('submit', e => {
+        e.preventDefault();
+        const text = chat.input.value.replace(/\s+/g, ' ').trim();
+        if (text && typeof ws !== 'undefined' && ws && ws.readyState === 1) wsSendObj({ type: 'chat', text: text.slice(0, 100) });
+        closeChat();
+    });
+    chat.input.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeChat(); } });
+    // clicking away closes the box (but not the blur that can come right after opening it)
+    chat.input.addEventListener('blur', () => { if (Date.now() - (chat.openedAt || 0) > 150) chat.box.classList.remove('typing'); });
+    UI.onChat = function (d) {
+        if (!d || !d.text || d.id == null || !opt('chat')) return;
+        // longer messages stay up a little longer (3.5–9 s)
+        window.chatBubbles.set(d.id, { text: d.text, at: Date.now(), until: Date.now() + Math.min(9000, 3500 + d.text.length * 60) });
+    };
+    UI.onChatBlocked = function (d) { UI.toast(esc((d && d.reason) || 'Message not sent.'), 'bad force', 2600); };
+    // a new game or leaving one clears the chat
+    setInterval(() => { if (!inGame()) { window.chatBubbles.clear(); closeChat(); } }, 1000);
+    setInterval(() => document.documentElement.classList.toggle('in-world', typeof isWorldMode !== 'undefined' && !!isWorldMode), 1000);
+
+    // ---------- keybinds (Settings → Controls): click a key to remove it, + to add one ----------
+    function renderKeybinds() {
+        const list = $('kb-list'); if (!list || typeof KB === 'undefined') return;
+        list.innerHTML = KB_ACTIONS.map(a => `<div class="kb-row" data-act="${a.id}"><span class="kb-label">${esc(a.label)}</span><span class="kb-keys">${
+            (KB.binds[a.id] || []).map(k => `<button type="button" class="kb-key" data-key="${esc(k)}" title="Remove">${esc(KB.name(k))}</button>`).join('') || '<span class="kb-none">none</span>'
+            }<button type="button" class="kb-add" title="Add a key" aria-label="Add a key for ${esc(a.label)}">+</button></span></div>`).join('');
+    }
+    function kbPopup(anchor, html) {
+        document.querySelectorAll('.kb-pop').forEach(p => p.remove());
+        const p = document.createElement('div'); p.className = 'kb-pop'; p.innerHTML = html;
+        anchor.closest('.kb-row').appendChild(p);
+        return p;
+    }
+    let kbCapture = null;                                                // the "press a key" listener while one is active
+    function stopCapture() { if (kbCapture) { document.removeEventListener('keydown', kbCapture.key, true); document.removeEventListener('mousedown', kbCapture.mouse, true); kbCapture = null; } document.querySelectorAll('.kb-pop').forEach(p => p.remove()); }
+    function addBinding(act, input, pop) {
+        if (KB_RESERVED.has(input)) { pop.innerHTML = `<b>${esc(KB.name(input))}</b> is reserved (${input === 'escape' ? 'closes windows' : 'stat upgrades'}). Try another key.`; setTimeout(stopCapture, 1600); return; }
+        const others = KB.actionsOf(input).filter(id => id !== act);
+        const apply = () => {
+            for (const id of others) KB.binds[id] = KB.binds[id].filter(k => k !== input);
+            if (!KB.binds[act].includes(input)) KB.binds[act].push(input);
+            KB.save(); stopCapture(); renderKeybinds(); setTips();
+        };
+        if (KB.binds[act].includes(input)) return stopCapture();
+        if (!others.length) return apply();
+        const names = others.map(id => (KB_ACTIONS.find(a => a.id === id) || {}).label || id).join(', ');
+        pop.innerHTML = `<b>${esc(KB.name(input))}</b> is already used for <i>${esc(names)}</i>. Move it here?<span class="kb-pop-btns"><button type="button" class="kb-yes">Move</button><button type="button" class="kb-no">Cancel</button></span>`;
+        pop.querySelector('.kb-yes').onclick = apply; pop.querySelector('.kb-no').onclick = stopCapture;
+        document.removeEventListener('keydown', kbCapture.key, true); document.removeEventListener('mousedown', kbCapture.mouse, true);
+    }
+    document.addEventListener('click', e => {
+        const t = e.target;
+        if (t.closest && t.closest('#kb-reset')) { stopCapture(); KB.reset(); renderKeybinds(); setTips(); UI.toast('Keybinds reset to the defaults', 'good', 1500); return; }
+        const keyBtn = t.closest && t.closest('.kb-key'), addBtn = t.closest && t.closest('.kb-add');
+        if (!keyBtn && !addBtn) return;
+        const row = (keyBtn || addBtn).closest('.kb-row'), act = row.dataset.act, a = KB_ACTIONS.find(x => x.id === act);
+        stopCapture();
+        if (keyBtn) {
+            const k = keyBtn.dataset.key;
+            const pop = kbPopup(keyBtn, `Remove <b>${esc(KB.name(k))}</b> from <i>${esc(a.label)}</i>?<span class="kb-pop-btns"><button type="button" class="kb-yes red">Remove</button><button type="button" class="kb-no">Cancel</button></span>`);
+            pop.querySelector('.kb-yes').onclick = () => { KB.binds[act] = KB.binds[act].filter(x => x !== k); KB.save(); KB.releaseAll(); stopCapture(); renderKeybinds(); setTips(); };
+            pop.querySelector('.kb-no').onclick = stopCapture;
+            return;
+        }
+        const pop = kbPopup(addBtn, `<div class="kb-catch" tabindex="-1">Press a key, or click a mouse button in this box…</div><span class="kb-pop-btns"><button type="button" class="kb-no">Cancel</button></span>`);
+        pop.querySelector('.kb-no').onclick = stopCapture;
+        const zone = pop.querySelector('.kb-catch'); zone.addEventListener('contextmenu', ev => ev.preventDefault());
+        kbCapture = {
+            key: ev => {
+                ev.preventDefault(); ev.stopImmediatePropagation();
+                if (ev.key === 'Escape') return stopCapture();
+                addBinding(act, ev.key.toLowerCase(), pop);
+            },
+            mouse: ev => {
+                if (!zone.contains(ev.target)) return;                    // clicks elsewhere (Cancel, other buttons) work normally
+                ev.preventDefault(); ev.stopImmediatePropagation();
+                addBinding(act, 'mouse' + ev.button, pop);
+            }
+        };
+        setTimeout(() => { if (!kbCapture) return; document.addEventListener('keydown', kbCapture.key, true); document.addEventListener('mousedown', kbCapture.mouse, true); }, 0);
+    });
+    renderKeybinds();
+    function renderHelpKeys() {
+        const el = $('help-keys'); if (!el) return;
+        const k = id => (typeof KB !== 'undefined' ? (KB.binds[id] || []) : []).map(x => `<kbd>${esc(KB.name(x))}</kbd>`).join(' ') || '<kbd>—</kbd>';
+        el.innerHTML = `<span>${['up', 'left', 'down', 'right'].map(id => `<kbd>${esc(kbName(id))}</kbd>`).join('')}</span><span>Move (or the left thumb stick)</span>
+            <span><kbd>Mouse</kbd></span><span>Aim · ${esc(kbName('fire'))} to shoot (or the right thumb stick)</span>
+            <span>${k('autofire')} / ${k('autospin')}</span><span>Auto-fire / auto-spin</span>
+            <span>${k('ability')}</span><span>Ability: push drones away · Predator scope</span>
+            <span><kbd>1</kbd>–<kbd>8</kbd></span><span>Upgrade a stat · ${k('upgrades')} shows your build</span>
+            <span>${k('chat')}</span><span>Chat</span>
+            <span>${k('hud')}</span><span>Hide the HUD for screenshots</span>
+            <span><kbd>Enter</kbd></span><span>Play · play again after dying</span>`;
+    }
+
     // ---------- leaderboard ----------
     let lbBusy = 0;
     window.openLeaderboard = function () {
@@ -523,7 +644,7 @@
     };
 
     // ---------- how to play ----------
-    UI.openHelp = () => openModal('help-modal');
+    UI.openHelp = () => { renderHelpKeys(); openModal('help-modal'); };
 
     // ---------- random names ----------
     const NA = ['Swift', 'Silent', 'Iron', 'Lucky', 'Rapid', 'Brave', 'Shadow', 'Crimson', 'Neon', 'Frost', 'Turbo', 'Atomic', 'Cosmic', 'Sly', 'Mighty', 'Quantum', 'Solar', 'Rusty', 'Wild', 'Zen'];
@@ -596,7 +717,9 @@
         LS.set('hintsShown', String(n + 1));
         hideHints();
         const h = document.createElement('div'); h.id = 'ig-hints';
-        const items = isTouch() ? ['Left thumb: move', 'Right thumb: aim & shoot', 'Stats button: upgrade', 'Shoot shapes to level up'] : ['WASD: move', 'Mouse: aim · click to shoot', 'E: auto-fire', '1–8: upgrade stats', 'Shoot shapes to level up'];
+        const mv = ['up', 'left', 'down', 'right'].map(kbName).join('');
+        const items = isTouch() ? ['Left thumb: move', 'Right thumb: aim & shoot', 'Stats button: upgrade', 'Shoot shapes to level up']
+            : [`${mv.length === 4 ? mv : 'Move keys'}: move`, `Mouse: aim · ${kbName('fire')} to shoot`, `${kbName('autofire')}: auto-fire`, '1–8: upgrade stats', `${kbName('chat')}: chat`];
         h.innerHTML = items.map(t => `<span>${esc(t)}</span>`).join('');
         document.body.appendChild(h);
         hintTimer = setTimeout(hideHints, 8000);
@@ -625,11 +748,15 @@
     };
 
     // ---------- in-game buttons: labels, desktop auto-fire / auto-spin / full screen / help ----------
-    const tips = { 'exit-btn': 'Leave game', 'ig-set-btn': 'Settings', 'ig-fire-btn': 'Auto-fire  (E)', 'ig-spin-btn': 'Auto-spin  (C)', 'ig-full-btn': 'Full screen' };
-    for (const [id, t] of Object.entries(tips)) { const el = $(id); if (el) { el.dataset.tip = t; el.removeAttribute('title'); el.setAttribute('aria-label', t.replace(/\s+\(.*/, '')); } }
+    function setTips() {
+        const tips = { 'exit-btn': 'Leave game', 'ig-set-btn': 'Settings', 'ig-fire-btn': `Auto-fire  (${kbName('autofire')})`, 'ig-spin-btn': `Auto-spin  (${kbName('autospin')})`,
+            'ig-full-btn': 'Full screen', 'ig-chat-btn': `Chat  (${kbName('chat')})` };
+        for (const [id, t] of Object.entries(tips)) { const el = $(id); if (el) { el.dataset.tip = t; el.removeAttribute('title'); el.setAttribute('aria-label', t.replace(/\s+\(.*/, '')); } }
+    }
+    setTips(); UI.setTips = setTips;
     {
         const help = document.createElement('div'); help.id = 'ig-help-btn'; help.textContent = '?'; help.dataset.tip = 'Controls'; help.setAttribute('role', 'button'); help.setAttribute('aria-label', 'Controls');
-        help.onclick = () => openModal('help-modal');
+        help.onclick = () => UI.openHelp();
         document.body.appendChild(help);
         let left = 110;
         for (const id of ['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn']) {
@@ -644,9 +771,12 @@
             });
         }
         help.dataset.deskLeft = left;
+        const chatB = $('ig-chat-btn');
+        if (chatB) { chatB.classList.add('desk'); chatB.dataset.deskLeft = left + 50; chatB.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); UI.openChat(); }); }
         const st = document.createElement('style');
         st.textContent = `html.ig-on:not(.touch) .ig-auto.desk, html.ig-on:not(.touch) #ig-help-btn { display: flex !important; top: 10px; }
-            ${['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn', 'ig-help-btn'].map(id => `html:not(.touch) #${id} { left: ${($(id) || help).dataset.deskLeft}px; }`).join('\n')}`;
+            html.ig-on.in-world #ig-chat-btn, html.chat-off #ig-chat-btn { display: none !important; }
+            ${['ig-fire-btn', 'ig-spin-btn', 'ig-full-btn', 'ig-help-btn', 'ig-chat-btn'].map(id => `html:not(.touch) #${id} { left: ${($(id) || help).dataset.deskLeft}px; }`).join('\n')}`;
         document.head.appendChild(st);
     }
     const _igButtons = window.igButtons;
@@ -669,20 +799,21 @@
     document.addEventListener('keydown', e => {
         if (e.repeat || MODALS.some(isOpen) || (typeof igSettingsOpen === 'function' && igSettingsOpen())) return;
         if (deathOpen()) {
-            if (e.key === 'Enter' || e.key === ' ') { if (!typing(e)) { e.preventDefault(); UI.playAgain(); } }
+            if (e.key === 'Enter' || e.key === ' ') { if (!typing(e)) { e.preventDefault(); e.stopPropagation(); UI.playAgain(); } }
             else if (e.key === 'Escape') { e.preventDefault(); continueToMenu(); }
             return;
         }
         if (e.key === 'Enter' && menuOpen() && (!typing(e) || e.target.id === 'nameInput')) {
-            const pb = $('playBtn'); if (pb && !pb.disabled && pb.textContent.trim() === 'Play') { e.preventDefault(); spawnPlayer(); }
+            const pb = $('playBtn'); if (pb && !pb.disabled && pb.textContent.trim() === 'Play') { e.preventDefault(); e.stopPropagation(); spawnPlayer(); }
             return;
         }
-        if (typing(e)) return;
-        if ((e.key === 'u' || e.key === 'U') && inGame()) {
-            const off = document.documentElement.classList.toggle('hud-off');
-            UI.toast(off ? 'To turn on HUD again, press <kbd>U</kbd>' : 'HUD shown', '', 1600);
-        }
     });
+    // Hide / show the HUD (its key is set in Settings → Controls, U by default)
+    UI.toggleHud = function () {
+        if (!inGame()) return;
+        const off = document.documentElement.classList.toggle('hud-off');
+        UI.toast(off ? `To turn on HUD again, press <kbd>${esc(kbName('hud'))}</kbd>` : 'HUD shown', '', 1600);
+    };
 
     // ---------- the mobile scoreboard shows as many rows as the screen has room for ----------
     const fitStyle = document.createElement('style'); document.head.appendChild(fitStyle);
