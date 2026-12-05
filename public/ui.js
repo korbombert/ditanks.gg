@@ -236,7 +236,7 @@
     };
     window.renderShopContent = () => renderShop();
     function shopSend(type, id) {
-        if (typeof ws === 'undefined' || !ws || ws.readyState !== 1) { UI.toast('Not connected – try again in a moment.', 'bad'); return; }
+        if (typeof ws === 'undefined' || !ws || ws.readyState !== 1) { UI.toast('Not connected', 'bad'); return; }
         wsSendObj({ type, category: 'colors', itemId: id });
     }
     function setPreview(color) {
@@ -252,7 +252,7 @@
         $('shop-coins').textContent = fmt(p.coins);
         setPreview(previewColor);
         if (shopTab !== 'colors') {
-            box.innerHTML = `<div class="shop-note">${icon('tank')} Tank skins are on the way – they'll show up here first. Coins you save now will work for them.</div>`;
+            box.innerHTML = `<div class="shop-note">Coming soon</div>`;
             return;
         }
         let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
@@ -528,7 +528,7 @@
     // ---------- random names ----------
     const NA = ['Swift', 'Silent', 'Iron', 'Lucky', 'Rapid', 'Brave', 'Shadow', 'Crimson', 'Neon', 'Frost', 'Turbo', 'Atomic', 'Cosmic', 'Sly', 'Mighty', 'Quantum', 'Solar', 'Rusty', 'Wild', 'Zen'];
     // "<adjective> <tank>", e.g. "Swift Overlord" (names are at most 15 characters)
-    const tankNames = () => { try { if (typeof TANK_LEVEL !== 'undefined') return Object.keys(TANK_LEVEL); } catch (e) { } return ['Basic', 'Twin', 'Sniper', 'Overlord', 'Booster', 'Fighter', 'Ranger', 'Predator']; };
+    const tankNames = () => { try { if (typeof TANK_LEVEL !== 'undefined') return Object.keys(TANK_LEVEL); } catch (e) { } return ['Tank', 'Twin', 'Sniper', 'Overlord', 'Booster', 'Fighter', 'Ranger', 'Predator']; };
     UI.randomName = function () {
         const pick = a => a[Math.floor(Math.random() * a.length)], NB = tankNames();
         let n, tries = 0; do { n = pick(NA) + ' ' + pick(NB); } while (n.length > 15 && ++tries < 200);
@@ -544,7 +544,7 @@
         const title = $('death-screen').querySelector('.ds-title');
         title.textContent = d.killerName ? 'You were killed by' : 'Game over';
         $('death-screen').classList.toggle('no-killer', !d.killerName);
-        $('ds-killer').innerHTML = d.killerName ? `${esc(d.killerName)}${d.killerIsBot ? ' <span class="lb-bot">BOT</span>' : ''}${d.killerTank ? ` <span class="ds-ktank">· ${esc(d.killerTank)}</span>` : ''}` : '';
+        $('ds-killer').innerHTML = d.killerName ? `${esc(d.killerName)}${d.killerTank ? ` <span class="ds-ktank"> ${esc(d.killerTank)}</span>` : ''}` : '';
         $('ds-score').textContent = fmt(d.score);
         $('ds-kills').textContent = fmt(d.kills || 0);
         $('ds-level').textContent = d.level || 1;
@@ -556,7 +556,7 @@
         // the coins this run earned (or would have, for a guest), counting up
         const rw = $('ds-reward'); rw.innerHTML = '';
         if (!d.sandbox && d.coins > 0) {
-            rw.innerHTML = `<div class="ds-coins">${icon('coin')}<b>+<span id="ds-coin-n">0</span></b><small>${d.guest ? 'coins – not saved as a guest' : 'coins added to your balance'}</small></div>${d.best ? '<div class="ds-best">★ New personal best</div>' : ''}`;
+            rw.innerHTML = `<div class="ds-coins">${icon('coin')}<b>+<span id="ds-coin-n">0</span></b><small>${d.guest ? 'coins (not saved)' : 'coins earned'}</small></div>${d.best ? '<div class="ds-best">New personal best!</div>' : ''}`;
             const n = d.coins, t0 = performance.now(), el = $('ds-coin-n');
             coinTimer = setInterval(() => { const k = Math.min(1, (performance.now() - t0) / 900); el.textContent = fmt(n * (1 - Math.pow(1 - k, 3))); if (k >= 1) clearInterval(coinTimer); }, 30);
         } else if (d.best) rw.innerHTML = '<div class="ds-best">★ New personal best</div>';
@@ -680,7 +680,7 @@
         if (typing(e)) return;
         if ((e.key === 'u' || e.key === 'U') && inGame()) {
             const off = document.documentElement.classList.toggle('hud-off');
-            UI.toast(off ? 'HUD hidden – press <kbd>U</kbd> to bring it back' : 'HUD shown', '', 1600);
+            UI.toast(off ? 'To turn on HUD again, press <kbd>U</kbd>' : 'HUD shown', '', 1600);
         }
     });
 
