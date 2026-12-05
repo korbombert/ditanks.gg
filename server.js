@@ -4218,36 +4218,45 @@ if (this.hp < effectiveMaxHp) {
             const mz = this.room.maze;
             const preVx = this.vx, preVy = this.vy;          // velocity before this tick's steering (maze pathing can replace the steering)
             let navX = null, navY = null;                    // where the bot is trying to get to this tick
+            // Each bot has its own personality: skill (aim speed and steadiness, how well it leads and dodges, how fast
+            // it reacts) and aggression (how close it fights, how long it stays in a losing fight).
+            if (this.skill == null) {
+                this.skill = 0.5 + Math.random() * 0.5;
+                this.aggro = 0.7 + Math.random() * 0.6;
+                this.strafeDir = Math.random() < 0.5 ? 1 : -1; this.strafeT = 0;
+                this.wobblePhase = Math.random() * Math.PI * 2;
+            }
             this.thinkTimer++;
             if (this.thinkTimer >= 9) {
                 this.thinkTimer = 0;
                 this.evadeVx = 0; this.evadeVy = 0; 
-                let evadeCount = 0;
                 
                 let nearby = this.room.grid.getNearby(this.x, this.y, 600);
 
+                // Dodging: only bullets that will really pass close in the next ~0.7 s, by stepping off their line on the
+                // side the bot is already on. Less skilled bots notice fewer of them.
+                let dodgeX = 0, dodgeY = 0, dodgeW = 0;
                 nearby.bullets.forEach(b => {
                     if (b.owner === this || b.life <= 0) return;
                     let isSameTeam = this.room.mode.includes("TDM") && b.team === this.team && b.team !== 0;
                     if (isSameTeam) return;
-                    let dx = b.x - this.x, dy = b.y - this.y;
-                    if (dx*dx + dy*dy < 62500) { 
-                        let d = Math.sqrt(dx*dx + dy*dy);
-                        let dot = (b.vx * dx + b.vy * dy);
-                        if (dot < 0 && d > 0) {
-                            this.evadeVx += (-dy/d) * moveSpeed;
-                            this.evadeVy += (dx/d) * moveSpeed;
-                            evadeCount++;
-                        }
-                    }
+                    const rx = this.x - b.x, ry = this.y - b.y, vv = b.vx * b.vx + b.vy * b.vy;
+                    if (!vv || rx * rx + ry * ry > 250000) return;
+                    const t = (rx * b.vx + ry * b.vy) / vv;                    // ticks until the closest approach
+                    if (t < 0 || t > 42) return;
+                    const cx = b.x + b.vx * t - this.x, cy = b.y + b.vy * t - this.y, miss = Math.sqrt(cx * cx + cy * cy);
+                    const danger = this.radius + (b.r || 8) + 18;
+                    if (miss > danger || Math.random() > 0.45 + this.skill * 0.55) return;
+                    const sp = Math.sqrt(vv), side = (b.vx * ry - b.vy * rx) >= 0 ? 1 : -1;   // which side of the line we're on
+                    const w = (1 - miss / danger) + 0.3;
+                    dodgeX += (-b.vy / sp) * side * w; dodgeY += (b.vx / sp) * side * w; dodgeW += w;
                 });
-
-                if (evadeCount > 0) {
-                    this.evadeVx /= evadeCount;
-                    this.evadeVy /= evadeCount;
+                if (dodgeW > 0) {
+                    const m = Math.hypot(dodgeX, dodgeY) || 1;
+                    this.evadeVx = dodgeX / m * moveSpeed; this.evadeVy = dodgeY / m * moveSpeed;
                 }
 
-                let enemyTarget = null; let minEnemyDistSq = Infinity;
+                let enemyTarget = null; let minEnemyDistSq = Infinity, minEnemyW = Infinity;
                 let shapeTarget = null; let minShapeDistSq = Infinity;
                 let droneTarget = null; let minDroneDistSq = Infinity;
                 let powerupTarget = null; let minPowerupDistSq = Infinity;
@@ -4281,8 +4290,10 @@ if (this.hp < effectiveMaxHp) {
                         if ((this.tankType === 'Overlord' || this.tankType === 'Overseer')) detectionDist *= 1.2;
                         let detectionSq = detectionDist * detectionDist;
                         
-                        if(distSq < detectionSq && distSq < minEnemyDistSq && (!mz || mz.los(this.x, this.y, e.x, e.y, 4))) { 
-                            minEnemyDistSq = distSq; 
+                        // like a player, goes for a hurt tank before a healthy one a little closer
+                        const hpFrac = e.maxHp ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 1, w = distSq * (0.55 + 0.45 * hpFrac);
+                        if(distSq < detectionSq && w < minEnemyW && (!mz || mz.los(this.x, this.y, e.x, e.y, 4))) { 
+                            minEnemyW = w; minEnemyDistSq = distSq; 
                             enemyTarget = e; 
                         }
                     } else if (isPowerup) {
@@ -4323,8 +4334,16 @@ if (this.hp < effectiveMaxHp) {
                     }
                 }
                 this.targetId = this.aiTarget ? (this.aiTarget.id || null) : null;
-                
-                this.isFleeing = (this.hp / effectiveMaxHpForFlee) < 0.25;
+                // a new enemy takes a moment to react to (0.15–0.5 s) before the first shot
+                if (this.aiTarget !== this.prevAiTarget) {
+                    const t = this.aiTarget;
+                    if (t && (t.type === 'tank' || t.type === 'ai' || t.owner !== undefined)) this.reactUntil = Date.now() + 150 + (1 - this.skill) * 350;
+                    this.prevAiTarget = t;
+                }
+                // Backs off when badly hurt – sooner when outmatched by a much bigger tank, later when aggressive.
+                const hpFrac = this.hp / effectiveMaxHpForFlee;
+                const outmatched = enemyTarget && enemyTarget.score > Math.max(2000, this.score * 2.5);
+                this.isFleeing = hpFrac < 0.32 - this.aggro * 0.1 || (outmatched && hpFrac < 0.55);
 
                 // Separation: push away from other nearby tanks/bots so idle AI
                 // doesn't stack on top of each other while wandering/gathering.
@@ -4368,9 +4387,14 @@ if (this.hp < effectiveMaxHp) {
                     let dTargetSq = dx*dx + dy*dy;
                     let dTarget = Math.sqrt(dTargetSq);
                     let bSpd = ((6 * 0.998) + (this.stats[3] * (0.4 * 0.995))) * (TANK_SPECS[this.tankType].barrels[0]?.spd || 1);
+                    // leads moving targets (two passes), but only as well as its skill allows
+                    const lead = 0.55 + this.skill * 0.45;
                     let timeToHit = dTarget / (bSpd || 1);
-                    predX += (target.vx || 0) * timeToHit;
-                    predY += (target.vy || 0) * timeToHit;
+                    predX = target.x + (target.vx || 0) * timeToHit * lead;
+                    predY = target.y + (target.vy || 0) * timeToHit * lead;
+                    timeToHit = Math.hypot(predX - this.x, predY - this.y) / (bSpd || 1);
+                    predX = target.x + (target.vx || 0) * timeToHit * lead;
+                    predY = target.y + (target.vy || 0) * timeToHit * lead;
                 }              
                 if (isDestroyer) {
 
@@ -4391,7 +4415,6 @@ if (this.hp < effectiveMaxHp) {
             isShooting = true;
         }
 
-        if (!mz) return;
         break aiMove;
     }
 
@@ -4419,14 +4442,17 @@ if (this.hp < effectiveMaxHp) {
     // Check both conditions to fire, otherwise stop firing
 isShooting = (aimError < 0.25 && dist < 1050);
 
-    if (!mz) return;
     break aiMove;
 }
-                if (this.isFleeing && !target.isShape) {
+                const isTankTarget = target.type === 'tank' || target.type === 'ai';
+                if (this.isFleeing && !SHAPE_TYPES.has(target.type)) {
                     this.angle = Math.atan2(predY - this.y, predX - this.x);
                     isShooting = true;
-                    this.vx -= Math.cos(this.angle) * moveSpeed;
-                    this.vy -= Math.sin(this.angle) * moveSpeed;
+                    // backs away in a zigzag rather than a straight line, firing behind it
+                    if (--this.strafeT <= 0) { this.strafeDir = -this.strafeDir; this.strafeT = 25 + Math.random() * 35; }
+                    const za = this.angle + Math.PI + this.strafeDir * 0.6;
+                    this.vx += Math.cos(za) * moveSpeed;
+                    this.vy += Math.sin(za) * moveSpeed;
                 } else {
                     this.angle = Math.atan2(predY - this.y, predX - this.x);
                     isShooting = true;
@@ -4436,7 +4462,21 @@ isShooting = (aimError < 0.25 && dist < 1050);
                         this.vx -= Math.cos(evadeAngle) * moveSpeed;
                         this.vy -= Math.sin(evadeAngle) * moveSpeed;
                     } else {
+                        const build = BOT_BUILD_OF[this.tankType] || 'bullet';
                         let keepDist = (this.tankType === 'Overlord' || this.tankType === 'Overseer') ? 450 : (this.tankType === 'Sniper' ? 300 : (target.isShape ? 50 : 150));
+                        if (isTankTarget) {
+                            // fights at a range that suits the tank: rammers close in, snipers and drone tanks hang back,
+                            // the rest trade shots at mid range – nearer the more aggressive the bot is
+                            keepDist = build === 'rammer' ? 0 : build === 'sniper' ? 520 : build === 'drone' ? 470 : 330;
+                            if (build !== 'rammer') keepDist *= 1.25 - this.aggro * 0.35;
+                            // and strafes from side to side like a player, changing direction now and then
+                            if (build !== 'rammer') {
+                                if (--this.strafeT <= 0) { this.strafeDir = -this.strafeDir; this.strafeT = 35 + Math.random() * 85; }
+                                const sa = this.angle + this.strafeDir * Math.PI / 2;
+                                this.vx += Math.cos(sa) * moveSpeed * 0.8;
+                                this.vy += Math.sin(sa) * moveSpeed * 0.8;
+                            }
+                        }
                         let dx = target.x - this.x;
                         let dy = target.y - this.y;
                         let distSq = dx*dx + dy*dy;
@@ -4471,7 +4511,6 @@ if (tooDeep) {
     this.vy += Math.sin(retreatAngle) * moveSpeed * 1.4;
 
     navX = safeZone.x; navY = safeZone.y;
-    if (!mz) return;
     break aiMove;
 }
                 // For TDM modes, bots should flee/wander toward their own base corner,
@@ -4545,6 +4584,30 @@ if (tooDeep) {
                 }
             }
             } // end aiMove
+
+            // Moves like a player: whatever it wants to do this tick (chase, strafe, dodge, keep its distance) adds up
+            // to at most one key-press worth of acceleration, so bots are no faster than people.
+            {
+                const dvx = this.vx - preVx, dvy = this.vy - preVy, dv = Math.hypot(dvx, dvy);
+                if (dv > moveSpeed) { this.vx = preVx + dvx / dv * moveSpeed; this.vy = preVy + dvy / dv * moveSpeed; }
+            }
+            // Aims like a player: the barrel turns toward where the bot wants to shoot at a limited speed and never
+            // holds perfectly still; it holds fire while it reacts to a new enemy or is still swinging onto a tank.
+            {
+                const tgt = this.aiTarget && !this.aiTarget.markedForDeletion ? this.aiTarget : null;
+                if (this.aimAngle == null || !tgt) this.aimAngle = this.angle;
+                else {
+                    const want = this.angle, diff = Math.atan2(Math.sin(want - this.aimAngle), Math.cos(want - this.aimAngle));
+                    const maxTurn = 0.09 + this.skill * 0.13;                     // radians per tick
+                    this.aimAngle += Math.max(-maxTurn, Math.min(maxTurn, diff * (0.3 + this.skill * 0.4)));
+                    this.wobblePhase += 0.045 + Math.random() * 0.03;
+                    const shaky = (1 - this.skill) * 0.1 + 0.015;
+                    this.angle = this.aimAngle + (Math.sin(this.wobblePhase) + 0.45 * Math.sin(this.wobblePhase * 2.7)) * shaky;
+                    const onTank = tgt.type === 'tank' || tgt.type === 'ai';
+                    if (Date.now() < (this.reactUntil || 0) && tgt.type !== 'powerup' && !SHAPE_TYPES.has(tgt.type)) isShooting = false;
+                    else if (onTank && Math.abs(diff) > 0.4) isShooting = false;
+                }
+            }
 
             if (mz && navX !== null) isShooting = this.mazeSteer(preVx, preVy, navX, navY, moveSpeed, isShooting);
             
@@ -4642,8 +4705,8 @@ class Drone {
         
         if (owner.tankType === 'Necromancer') {
             this.hp = (15 + (owner.stats[4] * 5)) * 2;
-            this.dmg = 12 + (owner.stats[5] * 3);
-            this.radius = 12;                     // 20% smaller
+            this.dmg = 15 + (owner.stats[5] * 4);      // was 12 + 3 per point: about 30% more
+            this.radius = 15;                          // was 12: 25% bigger squares
             this.isNecroSquare = true;
         } else {
             this.radius = 14.4;                   // drawn as an equilateral triangle (20% smaller than 18)
@@ -9808,6 +9871,33 @@ setInterval(() => {
     }
 }, 50);
 
+// ===================== CHAT =====================
+// Arena chat: a message goes to everyone in the same arena and shows above the sender's name for a few seconds.
+// Anything the profanity filter catches is blocked – the sender is told why and nobody else sees it. Links are
+// blocked too (scams), and each player can send at most CHAT_BURST messages per CHAT_WINDOW_MS.
+const CHAT_MAX_LEN = 100, CHAT_BURST = 4, CHAT_WINDOW_MS = 6000, CHAT_GAP_MS = 700;
+const CHAT_LINK = /(https?:\/\/|www\.|discord\.(gg|com\/invite)|\b[a-z0-9-]{2,}\.(com|net|org|gg|io|xyz|ru|co|me|tk|ly|link|site|online|app)\b)/i;
+function chatHandle(client, data) {
+    const room = client.room;
+    if (!room || !Array.isArray(room.clients) || client.world || room.mode === 'WORLD') return;
+    const no = reason => wsSendObj(client.ws, { type: 'chat_blocked', reason });
+    const p = client.player && !client.player.markedForDeletion ? client.player : null;
+    if (!p) return no('You can chat while you\'re playing.');            // messages show above your tank's name
+    // control characters and invisible / direction-changing characters out, spaces squeezed
+    const text = String(data.text == null ? '' : data.text).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX_LEN);
+    if (!text) return;
+    const now = Date.now();
+    client.chatTimes = (client.chatTimes || []).filter(t => now - t < CHAT_WINDOW_MS);
+    if (client.chatTimes.length >= CHAT_BURST || now - (client.chatTimes[client.chatTimes.length - 1] || 0) < CHAT_GAP_MS) return no('Slow down – you\'re sending messages too fast.');
+    if (client.chatLast === text.toLowerCase() && now - (client.chatLastAt || 0) < 15000) return no('You just sent that.');
+    if (Profanity.isProfane(text)) { client.chatTimes.push(now); return no('Message blocked – it contains language that isn\'t allowed.'); }
+    if (CHAT_LINK.test(text)) return no('Links can\'t be sent in chat.');
+    client.chatTimes.push(now); client.chatLast = text.toLowerCase(); client.chatLastAt = now;
+    const msg = { type: 'chat', id: p.id, name: p.name, nc: p.nameColor || null, team: p.team,
+        staff: isAdminClient(client) || undefined, text };
+    for (const c of room.clients) if (c.ws && c.ws.readyState === WebSocket.OPEN) wsSendObj(c.ws, msg);
+}
+
 // ===================== WEBSOCKET CONNECTION HANDLER =====================
 
 wss.on('connection', (ws, req) => {
@@ -9894,6 +9984,7 @@ wss.on('connection', (ws, req) => {
         if (data.type === 'ac_snap_res') { acOnSnap(client, data); return; }
         if (data.type === 'world_join') { afterAuth(client, () => worldJoin(client)); return; }
         if (data.type && data.type.startsWith('world_') && data.type !== 'world_join') { worldHandle(client,data); return; }
+        if (data.type === 'chat') { chatHandle(client, data); return; }
         if(data.type === 'ping') {
             wsSendObj(ws, ({ type: 'pong', time: data.time, location: SERVER_LOCATION }));   // was "locationl", so the client never showed it
             client.lastPingTime = data.time;
@@ -9954,6 +10045,7 @@ wss.on('connection', (ws, req) => {
             // names are capped and run through the profanity filter here (the input box's limit is only a suggestion)
             client.player = new Entity(room, px, py, 'tank', Profanity.cleanName(data.name, 15, 'Unnamed'), team, true, ws);
             acOnSpawn(client);
+            client.chatName = client.player.name;                            // the name shown on chat messages
             if (room.mode !== 'WORLD' && !room.isSandbox) giveSpawnShield(client.player, PLAYER_SPAWN_SHIELD_MS, true);   // every public arena
             if (sandboxMode && !room.isSandbox) {            // a private sandbox always starts you at level 1
                 client.player.boosted = true;                   // started at the top level: the level achievements don't count
