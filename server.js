@@ -733,7 +733,8 @@ const shopSkins = () => SKINS.filter(s => !s.hidden).map(s => ({ id: s.id, name:
     onSale: skinOnSale(s), event: isEventSkin(s) || undefined, isWinter: s.isWinter || undefined, isValentines: s.isValentines || undefined, isSummer: s.isSummer || undefined,
     isHalloween: s.isHalloween || undefined, holidayYear: s.holidayYear || undefined, availableUntil: s.availableUntil || undefined,
     svg: s.svg || '', spinSvg: s.spinSvg || undefined, spin: s.spin || undefined, backSvg: s.backSvg || undefined, backScale: s.backScale || undefined, pulse: s.pulse || undefined,
-    barrel: s.barrel || undefined, hueCycle: s.hueCycle || undefined, sparkles: s.sparkles || undefined }));
+    barrel: s.barrel || undefined, hueCycle: s.hueCycle || undefined, sparkles: s.sparkles || undefined,
+    glowSvg: s.glowSvg || undefined, flicker: s.flicker || undefined }));
 function saveLobbyConfig(roomId, config) {
     DB.w('INSERT OR REPLACE INTO lobby_configs (room_id, config) VALUES (?, ?)', roomId, JSON.stringify(config));
 }
