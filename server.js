@@ -101,6 +101,7 @@ function runDbWorker(cfg) {
                 play_ms INTEGER NOT NULL DEFAULT 0, total_score INTEGER NOT NULL DEFAULT 0, best_score INTEGER NOT NULL DEFAULT 0, best_tank TEXT, best_level INTEGER NOT NULL DEFAULT 0,
                 shapes INTEGER NOT NULL DEFAULT 0, coins_earned INTEGER NOT NULL DEFAULT 0, longest_ms INTEGER NOT NULL DEFAULT 0, best_kills INTEGER NOT NULL DEFAULT 0,
                 tanks TEXT NOT NULL DEFAULT '{}', modes TEXT NOT NULL DEFAULT '{}', first_at INTEGER, updated_at INTEGER);
+            CREATE TABLE IF NOT EXISTS friends (user_id TEXT NOT NULL, friend_id TEXT NOT NULL, since INTEGER, PRIMARY KEY (user_id, friend_id));
         `);
         // Migrations run after every CREATE TABLE above, since they ALTER tables that must already exist.
         for (const q of MIGRATIONS = [
@@ -108,11 +109,14 @@ function runDbWorker(cfg) {
             `ALTER TABLE users ADD COLUMN high_score INTEGER DEFAULT 0`, `ALTER TABLE users ADD COLUMN kills INTEGER DEFAULT 0`,
             `ALTER TABLE users ADD COLUMN sub_until INTEGER DEFAULT 0`,
             `ALTER TABLE users ADD COLUMN unlocked_skins TEXT DEFAULT '[]'`, `ALTER TABLE users ADD COLUMN selected_skin TEXT DEFAULT ''`,
+            // friends & profiles: the code in a player's friend link, their privacy settings (social) and their profile card
+            `ALTER TABLE users ADD COLUMN friend_code TEXT`, `ALTER TABLE users ADD COLUMN social TEXT DEFAULT '{}'`, `ALTER TABLE users ADD COLUMN card TEXT DEFAULT '{}'`,
             'ALTER TABLE world_meta ADD COLUMN layout_version INTEGER NOT NULL DEFAULT 1',
             ...['session_coins INTEGER NOT NULL DEFAULT 0', 'score REAL NOT NULL DEFAULT 0', 'level INTEGER NOT NULL DEFAULT 1', "tank_type TEXT NOT NULL DEFAULT 'Basic'",
                 'stat_points INTEGER NOT NULL DEFAULT 0', 'car_x REAL', 'car_y REAL', 'car_a REAL', 'job TEXT', 'job_last INTEGER NOT NULL DEFAULT 0', 'play_ms INTEGER NOT NULL DEFAULT 0',
                 'job_cd INTEGER NOT NULL DEFAULT 0', 'car_fuel REAL', 'souv TEXT', 'stay_bid INTEGER', 'stay_until INTEGER', 'job_tasks INTEGER NOT NULL DEFAULT 0'].map(c => 'ALTER TABLE world_players ADD COLUMN ' + c)
         ]) { if (tryRun(q)) console.log(`[Database] Migration successful: ${q}`); }
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_friend_code ON users (friend_code); CREATE INDEX IF NOT EXISTS friends_by_friend ON friends (friend_id);');
     }
     const LB_INSERT = `INSERT INTO leaderboard_scores (mode, score, tank, pos_x, pos_y, scorer_name, scorer_is_bot, scorer_account_id, scorer_account_name,
         killer_name, killer_is_bot, killer_account_id, killer_account_name, created_at)
@@ -831,7 +835,7 @@ app.use(ASSETS.middleware);
 app.use(compression({ threshold: 1024, level: 6, brotli: { params: { [require('zlib').constants.BROTLI_PARAM_QUALITY]: 5 } } }));
 app.use(express.static(path.join(__dirname, 'public')));
 const jsonBody = express.json(), jsonBig = express.json({ limit: '16mb' });
-app.use((req, res, next) => (req.path === '/api/hub/db' ? jsonBig : jsonBody)(req, res, next));
+app.use((req, res, next) => (req.path === '/api/hub/db' || req.path === '/api/hub/hello' ? jsonBig : jsonBody)(req, res, next));
 
 // ===================== REGIONS: hub <-> region servers =====================
 const regionPeers = new Map();          // hub only: id -> { id, name, url, servers, players, world, seen }
@@ -878,6 +882,7 @@ if (REGION.isHub) {
         if (!/^[a-z0-9]{1,12}$/.test(id) || id === REGION.id) return res.status(400).json({ error: `region id "${id}" is invalid or the hub's own` });
         const first = !regionPeers.has(id);
         regionPeers.set(id, { id, name: String(b.name || id).slice(0, 40), url: String(b.url || '').replace(/\/+$/, ''), servers: b.servers || {}, players: +b.players || 0, world: +b.world || 0, seen: Date.now() });
+        if (Array.isArray(b.presence)) regionPresence.set(id, { list: b.presence.slice(0, 20000).map(e => ({ ...e, rg: id })), seen: Date.now() });   // friends' status
         if (first) { await dbAsk({ k: 'region', rg: id }); console.log(`[Region] "${b.name}" (${id}) connected from ${b.url}`); }
         res.json({ ok: true, hub: { id: REGION.id, name: REGION.name } });
     }));
@@ -924,7 +929,7 @@ function regionHeartbeat() {
     if (REGION.isHub) return;
     const beat = async () => {
         try {
-            const r = await fetch(REGION.hubUrl + '/api/hub/hello', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-key': REGION.key }, body: JSON.stringify(regionSelf()), signal: AbortSignal.timeout(8000) });
+            const r = await fetch(REGION.hubUrl + '/api/hub/hello', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-key': REGION.key }, body: JSON.stringify({ ...regionSelf(), presence: localPresence() }), signal: AbortSignal.timeout(8000) });
             if (!r.ok) console.error('[Region] hub refused the check-in:', r.status, (await r.text()).slice(0, 120));
         } catch (e) { console.error('[Region] check-in failed:', e.message); }
     };
@@ -2199,15 +2204,38 @@ app.post('/api/admin/anticheat/scan/:cid', requirePerm('players.mod'), (req, res
 
 // ===================== ROUTING =====================
 
-async function handleUserLogin(res, providerId, username, pfp, provider) {
-    username = Profanity.cleanName(username, 32, 'Player');                // shown to other players (leaderboards, World Mode)
+// ---- account names: "<Adjective> <Tank word>#<4 digits>", e.g. Wild Destroyer#8070 ----
+// A new account gets one at random (the Google / Discord name is never shown); the picture from the login is kept.
+// The tag makes the whole name unique, so friends can tell two "Careful Tank"s apart.
+const NAME_ADJ = ['Wild', 'Careful', 'Hurried', 'Brave', 'Silent', 'Swift', 'Lucky', 'Sneaky', 'Mighty', 'Clever', 'Fierce', 'Calm', 'Bold', 'Rusty',
+    'Cosmic', 'Frosty', 'Sly', 'Jolly', 'Grumpy', 'Sleepy', 'Eager', 'Rapid', 'Steady', 'Restless', 'Daring', 'Gentle', 'Noble', 'Proud', 'Quiet',
+    'Reckless', 'Shiny', 'Speedy', 'Sturdy', 'Tiny', 'Giant', 'Crafty', 'Dizzy', 'Fearless', 'Happy', 'Hasty', 'Humble', 'Lazy', 'Loyal', 'Merry',
+    'Nimble', 'Patient', 'Plucky', 'Rowdy', 'Spicy', 'Stealthy', 'Valiant', 'Wary', 'Witty', 'Zealous', 'Atomic', 'Crimson', 'Golden', 'Electric',
+    'Furious', 'Mystic', 'Turbo', 'Polished', 'Dashing', 'Curious', 'Gallant', 'Feisty', 'Prickly', 'Rugged', 'Stormy', 'Vivid'];
+const NAME_NOUN = ['Destroyer', 'Tank', 'Sniper', 'Overlord', 'Ranger', 'Hunter', 'Gunner', 'Booster', 'Fighter', 'Trapper', 'Smasher', 'Predator',
+    'Stalker', 'Twin', 'Triplet', 'Pounder', 'Rocketeer', 'Guardian', 'Commander', 'Raider', 'Brawler', 'Sentinel', 'Phantom', 'Juggernaut', 'Warden',
+    'Striker', 'Marksman', 'Bomber', 'Drifter', 'Assassin', 'Overseer', 'Spreader', 'Annihilator', 'Landmine', 'Battleship', 'Factory', 'Manager',
+    'Hybrid', 'Skimmer', 'Cannon', 'Turret', 'Bulwark', 'Vanguard', 'Scout', 'Pilot', 'Captain', 'Rover', 'Titan'];
+const pickOf = a => a[crypto.randomInt(a.length)];
+async function randomAccountName() {
+    let name = '';
+    for (let i = 0; i < 12; i++) {
+        name = `${pickOf(NAME_ADJ)} ${pickOf(NAME_NOUN)}#${String(crypto.randomInt(10000)).padStart(4, '0')}`;
+        if (!await DB.get('SELECT 1 AS x FROM users WHERE username = ?', name)) break;
+    }
+    return name;
+}
+
+async function handleUserLogin(res, providerId, providerName, pfp, provider) {
     const user = await DB.get("SELECT id FROM users WHERE id = ?", providerId);
     const sessionToken = crypto.randomBytes(32).toString('hex');
     if (!user) {
+        const username = await randomAccountName();
         await DB.run(`INSERT INTO users (id, username, pfp, provider, session_token, unlocked_colors) VALUES (?, ?, ?, ?, ?, ?)`,
             providerId, username, pfp, provider, sessionToken, JSON.stringify(['#ffffff']));
     } else {
-        Users.set(providerId, { username, pfp, session_token: sessionToken });   // also updates the in-memory copy if they're online
+        // the account keeps its name; only the picture follows the Google / Discord one
+        Users.set(providerId, { pfp, session_token: sessionToken });   // also updates the in-memory copy if they're online
         await DB.barrier();
     }
     res.redirect(`/?token=${sessionToken}`);
@@ -2836,26 +2864,6 @@ app.get('/api/leaderboard', ah(async (req, res) => {
     res.json(result);
 }));
 
-// The logged-in player's statistics for the profile card
-app.get('/api/me/stats', ah(async (req, res) => {
-    const token = (req.headers.authorization || '').split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Not logged in' });
-    const u = await DB.get('SELECT id, username, pfp, provider, coins, high_score, kills, selected_color, sub_until FROM users WHERE session_token = ?', token);
-    if (!u) return res.status(404).json({ error: 'Not logged in' });
-    const s = await DB.get('SELECT * FROM user_stats WHERE user_id = ?', u.id) || {};
-    const a = await DB.get('SELECT COUNT(*) AS c FROM user_achievements_v2 WHERE user_id = ?', u.id);
-    let tanks = {}, modes = {};
-    try { tanks = JSON.parse(s.tanks || '{}'); } catch (e) { }
-    try { modes = JSON.parse(s.modes || '{}'); } catch (e) { }
-    res.set('Cache-Control', 'no-store').json({
-        username: u.username, pfp: u.pfp, provider: u.provider, coins: u.coins || 0, nameColor: u.selected_color, subscriber: (u.sub_until || 0) > Date.now(), subUntil: u.sub_until || 0,
-        games: s.games || 0, deaths: s.deaths || 0, kills: Math.max(s.kills || 0, u.kills || 0), playMs: s.play_ms || 0, totalScore: s.total_score || 0,
-        bestScore: Math.max(s.best_score || 0, u.high_score || 0), bestTank: s.best_tank || null, bestLevel: s.best_level || 0, shapes: s.shapes || 0,
-        coinsEarned: s.coins_earned || 0, longestMs: s.longest_ms || 0, bestKills: s.best_kills || 0, since: s.first_at || null,
-        achievements: a ? a.c : 0, achievementsTotal: ACH_TOTAL, tanks, modes
-    });
-}));
-
 app.get('/api/me/achievements', ah(async (req, res) => {
     try {
         const authHeader = req.headers.authorization;
@@ -2884,6 +2892,212 @@ app.get('/api/me/achievements', ah(async (req, res) => {
         res.status(500).json({ error: 'Internal Server Error', details: dbError.message });
     }
 }));
+// ===================== FRIENDS & PROFILES =====================
+// Friends are added with a link: every account has a friend code (users.friend_code), and whoever opens
+// /?friend=<code> while logged in can add that player, which makes them friends both ways (the link itself is the
+// invitation, so there is nothing to accept). A new code makes the old link stop working.
+// Presence: every server knows which logged-in players are on it (what they play, their score and tank). Regions send
+// that list to the hub with their 5-second check-in; the hub answers /api/friends from all of them. A player who set
+// their status to Invisible looks offline to their friends however they play (filtered here, from their own settings).
+// Settings (users.social): { invisible, hideInv }. Profile card (users.card, subscribers only): see CARD_* below.
+const FRIEND_MAX = 200;
+const FRIEND_CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
+const newFriendCode = () => Array.from({ length: 10 }, () => FRIEND_CODE_CHARS[crypto.randomInt(FRIEND_CODE_CHARS.length)]).join('');
+const jsonOf = (t, d) => { try { const v = JSON.parse(t || ''); return v && typeof v === 'object' ? v : d; } catch (e) { return d; } };
+const socialOf = u => { const o = jsonOf(u && u.social, {}); return { invisible: !!o.invisible, hideInv: !!o.hideInv }; };
+// the profile card a subscriber can style. Every value is checked against these lists when it is saved.
+const CARD_THEMES = ['default', 'ocean', 'sunset', 'forest', 'grape', 'ember', 'midnight', 'candy', 'gold', 'aurora', 'steel', 'mint'];
+const CARD_PATTERNS = ['none', 'dots', 'stripes', 'grid', 'waves', 'bubbles'];
+const CARD_FRAMES = ['none', 'ring', 'glow', 'double'];
+function cardOf(u) {
+    const c = jsonOf(u && u.card, {});
+    return {
+        theme: CARD_THEMES.includes(c.theme) ? c.theme : 'default',
+        pattern: CARD_PATTERNS.includes(c.pattern) ? c.pattern : 'none',
+        frame: CARD_FRAMES.includes(c.frame) ? c.frame : 'none',
+        accent: /^#[0-9a-f]{6}$/i.test(c.accent || '') ? c.accent.toLowerCase() : '',
+        bio: typeof c.bio === 'string' ? c.bio.slice(0, 90) : '',
+        showcase: typeof c.showcase === 'string' && SKIN_BY_ID.has(c.showcase) && ownedSkins(u).includes(c.showcase) ? c.showcase : '',
+        favTank: typeof c.favTank === 'string' && TANK_SPECS[c.favTank] ? c.favTank : ''
+    };
+}
+async function userFromReq(req) {
+    const token = tokenFrom(req); if (!token) return null;
+    return await DB.get('SELECT * FROM users WHERE session_token = ?', String(token));
+}
+async function friendCodeOf(u) {
+    if (u.friend_code) return u.friend_code;
+    for (let i = 0; i < 8; i++) {
+        const code = newFriendCode();
+        try { const r = await DB.run('UPDATE users SET friend_code = ? WHERE id = ? AND friend_code IS NULL', code, u.id); if (r.changes) { Users._apply(u.id, x => { x.friend_code = code; }); return code; } }
+        catch (e) { continue; }                                          // (taken – the unique index said no) try another
+        const again = await DB.get('SELECT friend_code FROM users WHERE id = ?', u.id); if (again && again.friend_code) return again.friend_code;
+    }
+    return null;
+}
+const isFriend = async (a, b) => !!(a && b && await DB.get('SELECT 1 AS x FROM friends WHERE user_id = ? AND friend_id = ?', a, b));
+
+// ---- presence ----
+const PRESENCE_RANK = { playing: 4, spectating: 3, world: 2, menu: 1 };
+// this server's logged-in players: one entry each (the "most active" connection when they have several tabs open)
+function localPresence() {
+    const by = new Map();
+    for (const c of allClients) {
+        if (!c.dbId || c.closed) continue;
+        let e;
+        if (c.world) {
+            const p = c.player;
+            e = { u: c.dbId, st: 'world', mode: 'WORLD', score: p ? Math.floor(p.score || 0) : 0, tank: p ? p.tankType : '' };
+        } else if (c.room && c.room.mode !== 'WORLD') {
+            const room = c.room, mode = room.mode, srv = room.isSandbox ? room.sandboxCode : String(room.id).split('-').slice(1).join('-');
+            const p = c.player && !c.player.markedForDeletion && c.player.hp > 0 ? c.player : null;
+            e = p ? { u: c.dbId, st: 'playing', mode, srv, score: Math.floor(p.score || 0), tank: p.tankType, team: (mode === '2TDM' || mode === '4TDM') ? p.team : 0, lvl: p.level }
+                : { u: c.dbId, st: c.connectedAt && Date.now() - c.connectedAt > 1000 && c.everSpawned ? 'spectating' : 'menu', mode, srv };
+            e.players = room.clients.filter(x => x.player && x.player.type !== 'ai').length;
+        } else e = { u: c.dbId, st: 'menu' };
+        e.rg = REGION.id;
+        const old = by.get(c.dbId);
+        if (!old || (PRESENCE_RANK[e.st] || 0) > (PRESENCE_RANK[old.st] || 0)) by.set(c.dbId, e);
+    }
+    return [...by.values()];
+}
+const regionPresence = new Map();       // hub only: region id -> { list, seen }
+// every logged-in player on every server: user id -> presence (the hub's own players win a tie)
+function presenceAll() {
+    const out = new Map(), now = Date.now();
+    for (const [rg, r] of regionPresence) {
+        if (now - r.seen > REGION_STALE) { regionPresence.delete(rg); continue; }
+        for (const e of r.list) if (e && typeof e.u === 'string') { const old = out.get(e.u); if (!old || (PRESENCE_RANK[e.st] || 0) > (PRESENCE_RANK[old.st] || 0)) out.set(e.u, e); }
+    }
+    for (const e of localPresence()) { const old = out.get(e.u); if (!old || (PRESENCE_RANK[e.st] || 0) >= (PRESENCE_RANK[old.st] || 0)) out.set(e.u, e); }
+    return out;
+}
+function presenceFor(e) {
+    if (!e) return null;
+    const out = { st: e.st, rg: e.rg };
+    for (const k of ['mode', 'srv', 'score', 'tank', 'team', 'lvl', 'players']) if (e[k] != null && e[k] !== '') out[k] = e[k];
+    const rgInfo = e.rg === REGION.id ? { name: REGION.name } : regionPeers.get(e.rg);
+    if (rgInfo) out.rgName = rgInfo.name;
+    return out;
+}
+
+// ---- the public part of an account (what friends see) ----
+const publicUser = u => ({ id: u.id, username: u.username, pfp: u.pfp, nameColor: shownNameColor(u), sub: isSubscriber(u) });
+// A profile: the card, statistics, and the inventory unless its owner hid it from friends. self = the owner is asking.
+async function profileData(u, self) {
+    const s = await DB.get('SELECT * FROM user_stats WHERE user_id = ?', u.id) || {};
+    const a = await DB.get('SELECT COUNT(*) AS c FROM user_achievements_v2 WHERE user_id = ?', u.id);
+    const fc = await DB.get('SELECT COUNT(*) AS c FROM friends WHERE user_id = ?', u.id);
+    const social = socialOf(u), sub = isSubscriber(u);
+    const out = {
+        id: u.id, self: !!self, username: u.username, pfp: u.pfp, provider: self ? u.provider : undefined, coins: self ? (u.coins || 0) : undefined,
+        nameColor: shownNameColor(u), subscriber: sub, subUntil: self ? (u.sub_until || 0) : undefined,
+        card: sub ? cardOf(u) : null, savedCard: self ? cardOf(u) : undefined, friends: fc ? fc.c : 0,
+        games: s.games || 0, deaths: s.deaths || 0, kills: Math.max(s.kills || 0, u.kills || 0), playMs: s.play_ms || 0, totalScore: s.total_score || 0,
+        bestScore: Math.max(s.best_score || 0, u.high_score || 0), bestTank: s.best_tank || null, bestLevel: s.best_level || 0, shapes: s.shapes || 0,
+        coinsEarned: s.coins_earned || 0, longestMs: s.longest_ms || 0, bestKills: s.best_kills || 0, since: s.first_at || null,
+        achievements: a ? a.c : 0, achievementsTotal: ACH_TOTAL, tanks: jsonOf(s.tanks, {}), modes: jsonOf(s.modes, {}),
+        settings: self ? social : undefined, inventoryHidden: !self && social.hideInv
+    };
+    if (self || !social.hideInv) {
+        let colors = jsonOf(u.unlocked_colors, ['#ffffff']); if (!Array.isArray(colors)) colors = ['#ffffff'];
+        if (sub) for (const it of SHOP_COLOR.values()) if (it.sub && !colors.includes(it.id)) colors.push(it.id);
+        out.inventory = { skins: ownedSkins(u).filter(id => SKIN_BY_ID.has(id)), colors: colors.filter(c => c === '#ffffff' || SHOP_COLOR.has(c) || /^#[0-9a-f]{6}$/i.test(c)),
+            skin: shownSkin(u) || '', color: shownNameColor(u) };
+    }
+    return out;
+}
+
+// the logged-in player's own profile (the profile card)
+app.get('/api/me/stats', ah(async (req, res) => {
+    const u = await userFromReq(req);
+    if (!u) return res.status(401).json({ error: 'Not logged in' });
+    res.set('Cache-Control', 'no-store').json(await profileData(u, true));
+}));
+// a friend's profile (or your own)
+app.get('/api/profile/:id', ah(async (req, res) => {
+    const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
+    const id = String(req.params.id || '');
+    if (id !== me.id && !await isFriend(me.id, id)) return res.status(403).json({ error: 'You can only see the profiles of your friends.' });
+    const u = id === me.id ? me : await DB.get('SELECT * FROM users WHERE id = ?', id);
+    if (!u) return res.status(404).json({ error: 'No such player' });
+    const data = await profileData(u, u.id === me.id);
+    if (u.id !== me.id && !socialOf(u).invisible) data.presence = presenceFor(presenceAll().get(u.id));
+    res.set('Cache-Control', 'no-store').json(data);
+}));
+// your friends, where each of them is (if they're online and not invisible), and your friend link
+app.get('/api/friends', ah(async (req, res) => {
+    const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
+    const code = await friendCodeOf(me);
+    const rows = await DB.all(`SELECT u.*, f.since AS f_since FROM friends f JOIN users u ON u.id = f.friend_id WHERE f.user_id = ?`, me.id);
+    const pres = presenceAll();
+    const friends = rows.map(u => {
+        const p = socialOf(u).invisible ? null : presenceFor(pres.get(u.id));
+        return { ...publicUser(u), since: u.f_since || 0, presence: p };
+    }).sort((a, b) => (PRESENCE_RANK[(b.presence || {}).st] || 0) - (PRESENCE_RANK[(a.presence || {}).st] || 0) || String(a.username).localeCompare(String(b.username)));
+    res.set('Cache-Control', 'no-store').json({ me: { id: me.id, username: me.username, code, settings: socialOf(me) }, friends, max: FRIEND_MAX });
+}));
+// who a friend link belongs to (shown before adding them)
+app.get('/api/friends/code/:code', ah(async (req, res) => {
+    const code = String(req.params.code || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
+    const u = code && await DB.get('SELECT * FROM users WHERE friend_code = ?', code);
+    if (!u) return res.status(404).json({ error: 'This friend link has expired or doesn\'t exist.' });
+    const me = await userFromReq(req);
+    res.set('Cache-Control', 'no-store').json({ ...publicUser(u), self: !!me && me.id === u.id, friends: !!me && await isFriend(me.id, u.id) });
+}));
+app.post('/api/friends/add', ah(async (req, res) => {
+    const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Log in to add friends.' });
+    const code = String((req.body && req.body.code) || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
+    const u = code && await DB.get('SELECT * FROM users WHERE friend_code = ?', code);
+    if (!u) return res.status(404).json({ error: 'This friend link has expired or doesn\'t exist.' });
+    if (u.id === me.id) return res.status(400).json({ error: 'That\'s your own friend link.' });
+    if (await isFriend(me.id, u.id)) return res.json({ ok: true, already: true, friend: publicUser(u) });
+    for (const id of [me.id, u.id]) {
+        const n = await DB.get('SELECT COUNT(*) AS c FROM friends WHERE user_id = ?', id);
+        if (n && n.c >= FRIEND_MAX) return res.status(400).json({ error: id === me.id ? `You already have ${FRIEND_MAX} friends.` : `${u.username} already has ${FRIEND_MAX} friends.` });
+    }
+    const now = Date.now();
+    await DB.tx([['INSERT OR IGNORE INTO friends (user_id, friend_id, since) VALUES (?, ?, ?)', [me.id, u.id, now]], ['INSERT OR IGNORE INTO friends (user_id, friend_id, since) VALUES (?, ?, ?)', [u.id, me.id, now]]]);
+    // tell the other player straight away if they're on this server
+    for (const c of allClients) if (c.dbId === u.id && !c.closed) wsSendObj(c.ws, { type: 'friend_added', friend: publicUser(me) });
+    res.json({ ok: true, friend: publicUser(u) });
+}));
+app.post('/api/friends/remove', ah(async (req, res) => {
+    const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
+    const id = String((req.body && req.body.id) || '');
+    await DB.tx([['DELETE FROM friends WHERE user_id = ? AND friend_id = ?', [me.id, id]], ['DELETE FROM friends WHERE user_id = ? AND friend_id = ?', [id, me.id]]]);
+    res.json({ ok: true });
+}));
+// a new friend link (the old one stops working)
+app.post('/api/friends/reset-link', ah(async (req, res) => {
+    const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
+    for (let i = 0; i < 8; i++) {
+        const code = newFriendCode();
+        try { await DB.run('UPDATE users SET friend_code = ? WHERE id = ?', code, me.id); Users._apply(me.id, x => { x.friend_code = code; }); return res.json({ ok: true, code }); } catch (e) { }
+    }
+    res.status(500).json({ error: 'Couldn\'t make a new link – try again.' });
+}));
+// privacy: appear invisible, hide the inventory from friends
+app.post('/api/me/settings', ah(async (req, res) => {
+    const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
+    const b = req.body || {}, cur = socialOf(me);
+    if ('invisible' in b) cur.invisible = !!b.invisible;
+    if ('hideInv' in b) cur.hideInv = !!b.hideInv;
+    Users.set(me.id, { social: JSON.stringify(cur) });
+    res.json({ ok: true, settings: cur });
+}));
+// the profile card (subscribers). Saved values are kept if the subscription lapses, and show again when it's renewed.
+app.post('/api/me/card', ah(async (req, res) => {
+    const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
+    if (!isSubscriber(me)) return res.status(403).json({ error: 'Customising your profile card comes with the Ditanks subscription.' });
+    const b = req.body || {};
+    const bio = Profanity.clean(String(b.bio || '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim()).slice(0, 90);
+    const card = { theme: String(b.theme || ''), pattern: String(b.pattern || ''), frame: String(b.frame || ''), accent: String(b.accent || ''), bio, showcase: String(b.showcase || ''), favTank: String(b.favTank || '') };
+    const clean = cardOf({ ...me, card: JSON.stringify(card) });
+    Users.set(me.id, { card: JSON.stringify(clean) });
+    res.json({ ok: true, card: clean });
+}));
+
 // ===================== ADMIN API =====================
 // Everything the admin panel (admin.html) uses. Every change is written to an in-memory audit log (newest first).
 const adminAudit = [];
@@ -8080,7 +8294,7 @@ function worldGoto(client, scene, x, y) {
     worldDetach(client);
     const room = scene === 'ext' ? worldRoom : worldGetInterior(scene);
     const user = Users.get(client.dbId);
-    const ent = new Entity(room, x, y, 'tank', Profanity.cleanName(user?.username, 20, 'Player'), 0, true, client.ws);
+    const ent = new Entity(room, x, y, 'tank', Profanity.cleanName(String(user?.username || '').replace(/#\d{4}$/, ''), 20, 'Player'), 0, true, client.ws);   // (the account name without its #tag)
     ent.nameColor = shownNameColor(user);
     worldApplyProgress(ent, w.prog);
     if (w.buff && !w.dead) { ent.worldSpeedUntil = w.buff.su; Object.assign(ent.powerups, w.buff.pu); if (w.buff.hpf != null) ent.hp = ent.getEffectiveMaxHp() * w.buff.hpf; }
@@ -10017,6 +10231,21 @@ wss.on('connection', (ws, req) => {
             if (!roomToJoin || roomToJoin.status === 'stopped') return;
             client.room = roomToJoin;
             client.room.clients.push(client);
+            // came here from the friends list: watch that friend (spectate) or join their team (the next spawn).
+            // Only for real friends – checked once the login is known.
+            client.followUser = null; client.friendOk = null; client.friendP = null;
+            const fid = typeof data.friend === 'string' ? data.friend.slice(0, 80) : '';
+            if (fid) client.friendP = new Promise(done => {
+                const check = () => {
+                    if (!client.dbId) return done();
+                    DB.get('SELECT 1 AS x FROM friends WHERE user_id = ? AND friend_id = ?', client.dbId, fid).then(r => {
+                        if (r && client.room === roomToJoin) { client.friendOk = fid; if (data.follow) { client.followUser = fid; followFriend(client); } }
+                    }).catch(() => { }).finally(done);
+                };
+                // the page sends this before its login: wait for the login (auth_login runs friendWait), at most 5 s
+                if (client.dbId) afterAuth(client, check);
+                else { client.friendWait = check; setTimeout(() => { if (client.friendWait === check) { client.friendWait = null; done(); } }, 5000); }
+            });
             if (roomToJoin.isSandbox) roomToJoin.broadcastArena();        // includes the newcomer; everyone's player count updates
             else wsSendObj(ws, roomToJoin.arenaInfo(client));
         }
@@ -10026,6 +10255,7 @@ wss.on('connection', (ws, req) => {
             if (room && room.isSandbox && room.owner === client) room.applySandboxSettings(data);
         }
         else if (data.type === 'spawn') {
+          const doSpawn = () => {
             const room = client.room;
             if (!room || room.status === 'stopped') return;
             if (GameConfig.maintenance && !isAdminClient(client)) { wsSendObj(ws, { type: 'broadcast', msgType: 'maintenance', message: 'The game is in maintenance mode – please try again in a little while.' }); return; }
@@ -10034,6 +10264,12 @@ wss.on('connection', (ws, req) => {
             if (room.mode === "2TDM") team = Math.random() > 0.5 ? 1 : 2;
             else if (room.mode === "4TDM") team = Math.floor(Math.random() * 4) + 1;
             else team = room.nextEntityId + 100;
+            // "Join" from the friends list: the friend's team, if they're alive in this team arena
+            if (data.friend && client.friendOk === data.friend && (room.mode === '2TDM' || room.mode === '4TDM')) {
+                const f = room.clients.find(c => c.dbId === client.friendOk && c.player && !c.player.markedForDeletion && c.player.hp > 0);
+                if (f && f.player.team >= 1 && f.player.team <= (room.mode === '2TDM' ? 2 : 4)) team = f.player.team;
+            }
+            client.followUser = null;
 
             let px, py;
             if (room.mode === "2TDM") {
@@ -10068,8 +10304,11 @@ wss.on('connection', (ws, req) => {
                 }
             }
             room.entities.push(client.player);
+            client.everSpawned = true;
             
             wsSendObj(ws, ({ type: 'init', id: client.player.id, team: team, nc: client.player.nameColor, name1: client.player.name }));
+          };
+            if (data.friend && client.friendP) client.friendP.then(() => { if (!client.closed) doSpawn(); }); else doSpawn();
         }
         else if (data.type === 'input' && client.player && !client.player.markedForDeletion) {
             const p = client.player;
@@ -10112,7 +10351,10 @@ wss.on('connection', (ws, req) => {
                 if (client.player) { client.player.nameColor = shownNameColor(user); if (client.room && client.room.mode !== 'WORLD') client.player.skin = shownSkin(user); }
                 wsSendObj(client.ws, ({ type: 'profile_update', profile: user }));
                 achSync(user.id, client.ws);                              // tiers earned by older progress (and their coins)
-            }).catch(err => console.error('[Auth]', err.message)).finally(() => { if (client.authP === p) client.authPending = false; });
+            }).catch(err => console.error('[Auth]', err.message)).finally(() => {
+                if (client.authP === p) client.authPending = false;
+                if (client.friendWait) { const f = client.friendWait; client.friendWait = null; f(); }      // a friend's arena joined before the login
+            });
         }
 
         if (data.type === 'buy_item') afterAuth(client, () => {
@@ -10180,6 +10422,13 @@ wss.on('connection', (ws, req) => {
         leaveRoom(client);
     });
 });
+
+// Spectating a friend (picked in the friends list): the camera follows their tank, and finds it again when they respawn
+function followFriend(c) {
+    const room = c.room; if (!room || c.player) return;
+    const f = room.clients.find(x => x.dbId === c.followUser && x.player && !x.player.markedForDeletion && x.player.hp > 0);
+    if (f) c.spectatingId = f.player.id;
+}
 
 // ===================== BROADCAST INTERVAL =====================
 
@@ -10350,6 +10599,7 @@ setInterval(() => {
                     const psKey = ps.xp + '|' + ps.level + '|' + ps.statPoints + '|' + ps.stats.join(',') + '|' + ps.tankType + '|' + ps.score + '|' + Object.keys(ps.powerups).join(',');
                     if (psKey !== c.lastStatsKey || tickCount - (c.lastStatsTick || 0) > 120) { c.lastStatsKey = psKey; c.lastStatsTick = tickCount; wsSendObj(c.ws, ps); }   // only when something changed (plus a 2 s refresh)
                 } else {
+                    if (c.followUser) followFriend(c);
                     if (!c.spectatingId) {
                         let top = null; for (const t of tanks) if (!top || t.score > top.score) top = t;
                         c.spectatingId = top ? top.id : null;
