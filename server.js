@@ -111,6 +111,8 @@ function runDbWorker(cfg) {
             `ALTER TABLE users ADD COLUMN unlocked_skins TEXT DEFAULT '[]'`, `ALTER TABLE users ADD COLUMN selected_skin TEXT DEFAULT ''`,
             // friends & profiles: the code in a player's friend link, their privacy settings (social) and their profile card
             `ALTER TABLE users ADD COLUMN friend_code TEXT`, `ALTER TABLE users ADD COLUMN social TEXT DEFAULT '{}'`, `ALTER TABLE users ADD COLUMN card TEXT DEFAULT '{}'`,
+            `ALTER TABLE users ADD COLUMN badges TEXT DEFAULT '[]'`,
+            `ALTER TABLE users ADD COLUMN card_items TEXT DEFAULT '[]'`,   // profile frames and avatar decorations bought with coins   // badges staff gave the account (owner, developer, tester, beta)
             'ALTER TABLE world_meta ADD COLUMN layout_version INTEGER NOT NULL DEFAULT 1',
             ...['session_coins INTEGER NOT NULL DEFAULT 0', 'score REAL NOT NULL DEFAULT 0', 'level INTEGER NOT NULL DEFAULT 1', "tank_type TEXT NOT NULL DEFAULT 'Basic'",
                 'stat_points INTEGER NOT NULL DEFAULT 0', 'car_x REAL', 'car_y REAL', 'car_a REAL', 'job TEXT', 'job_last INTEGER NOT NULL DEFAULT 0', 'play_ms INTEGER NOT NULL DEFAULT 0',
@@ -964,8 +966,8 @@ const STAFF_ROLE_IDS = {
 const STAFF_ORDER = ['owner', 'developer', 'tester'];          // highest first – a member gets the highest title they hold
 const STAFF_PERMS = {
     owner: ['*'],
-    developer: ['view', 'players.test', 'players.mod', 'economy', 'accounts.view', 'accounts.edit', 'world.edit', 'servers', 'announce', 'icons'],
-    tester: ['view', 'players.test', 'accounts.view'],
+    developer: ['view', 'players.test', 'players.mod', 'economy', 'accounts.view', 'accounts.edit', 'world.edit', 'servers', 'announce', 'icons', 'badges', 'badges.beta'],
+    tester: ['view', 'players.test', 'accounts.view', 'badges.beta'],
 };
 // what every permission unlocks (sent to the admin panel so it can explain greyed-out tools)
 const PERM_INFO = {
@@ -981,6 +983,9 @@ const PERM_INFO = {
     'announce': 'Broadcasts and changelogs',
     'icons': 'Upload and replace game icons',
     'settings': 'Game config, maintenance, kick-all, downtime',
+    'badges.owner': 'Give and take the Owner badge',
+    'badges': 'Give and take the Developer and Tester badges',
+    'badges.beta': 'Give and take the Beta Player badge',
 };
 const staffCan = (role, perm) => !!role && !!STAFF_PERMS[role] && (STAFF_PERMS[role].includes('*') || STAFF_PERMS[role].includes(perm));
 const staffPermList = role => !role ? [] : STAFF_PERMS[role].includes('*') ? Object.keys(PERM_INFO) : STAFF_PERMS[role].slice();
@@ -2822,6 +2827,20 @@ app.post('/api/admin/accounts/:id/subscription', requirePerm('economy'), ah(asyn
     audit(req, 'account:subscription', `${u.username} (${id}) → ${until ? new Date(until).toISOString().slice(0, 10) : 'ended'}`);
     res.json({ success: true, sub_until: until });
 }));
+// give or take a badge (who may give which: BADGES[...].perm)
+app.post('/api/admin/accounts/:id/badges', requirePerm('view'), ah(async (req, res) => {
+    const id = req.params.id, badge = String((req.body && req.body.badge) || ''), on = !!(req.body && req.body.on), def = BADGES[badge];
+    if (!def || def.auto) return res.status(400).json({ error: 'No such badge.' });
+    if (!staffCan(req.staffRole, def.perm)) return res.status(403).json({ error: `Your role (${req.staffRole}) can't give or take the ${def.name} badge.` });
+    await Users.load(id); const u = Users.get(id) || await DB.get('SELECT id, username, badges FROM users WHERE id = ?', id);
+    if (!u) return res.status(404).json({ error: 'No such account.' });
+    const set = new Set(givenBadges(u)); if (on) set.add(badge); else set.delete(badge);
+    const list = BADGE_ORDER.filter(b => set.has(b));
+    Users.set(id, { badges: JSON.stringify(list) }); await DB.barrier();
+    for (const c of allClients) if (c.dbId === id) { const usr = Users.get(id); if (usr) wsSendObj(c.ws, { type: 'profile_update', profile: usr }); }
+    audit(req, 'account:badge', `${u.username} (${id}) ${on ? '+' : '-'}${badge}`);
+    res.json({ success: true, badges: list });
+}));
 // every achievement with its four tiers (target, description, coin reward)
 const ACH_PUBLIC = ACHIEVEMENTS.map(a => ({ id: a.id, name: a.name, badge: a.badge, unit: a.unit || null, goals: a.goals,
     description: achTierDesc(a, 0), tiers: ACH_TIERS.map((T, t) => ({ id: achRowId(a.id, t), key: T.key, name: T.name, reward: T.reward, goal: a.goals[t], description: achTierDesc(a, t) })) }));
@@ -2905,21 +2924,64 @@ const FRIEND_CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const newFriendCode = () => Array.from({ length: 10 }, () => FRIEND_CODE_CHARS[crypto.randomInt(FRIEND_CODE_CHARS.length)]).join('');
 const jsonOf = (t, d) => { try { const v = JSON.parse(t || ''); return v && typeof v === 'object' ? v : d; } catch (e) { return d; } };
 const socialOf = u => { const o = jsonOf(u && u.social, {}); return { invisible: !!o.invisible, hideInv: !!o.hideInv }; };
-// the profile card a subscriber can style. Every value is checked against these lists when it is saved.
-const CARD_THEMES = ['default', 'ocean', 'sunset', 'forest', 'grape', 'ember', 'midnight', 'candy', 'gold', 'aurora', 'steel', 'mint'];
+// The profile card. Everyone can write a bio, pronouns and a status line, and wear the avatar frames and decorations
+// they bought with coins (CARD_ITEMS); subscribers also style it (like Discord
+// Nitro profiles): a banner (preset or their own two colours) with a pattern, the card's own theme colours, a highlight
+// colour, an avatar frame and decoration, a profile effect, the name's font and glow, a showcase skin and a signature
+// tank. Every value is checked against these lists when it's saved and again when it's read.
+const CARD_THEMES = ['default', 'ocean', 'sunset', 'forest', 'grape', 'ember', 'midnight', 'candy', 'gold', 'aurora', 'steel', 'mint', 'custom'];
 const CARD_PATTERNS = ['none', 'dots', 'stripes', 'grid', 'waves', 'bubbles'];
 const CARD_FRAMES = ['none', 'ring', 'glow', 'double'];
+const CARD_DECOS = ['none', 'sparkle', 'orbit', 'crown', 'halo', 'blaze', 'rainbow', 'hearts'];
+const CARD_EFFECTS = ['none', 'snow', 'stars', 'confetti', 'bubbles', 'embers', 'petals'];
+const CARD_FONTS = ['default', 'serif', 'mono', 'italic', 'wide', 'impact'];
+const CARD_FREE = ['bio', 'pronouns', 'status', 'frame', 'deco'];             // the rest is for subscribers
+// Avatar frames and decorations are bought with coins, one by one (anyone can buy them, no subscription needed).
+// The id is what's stored in users.card_items: 'frame:<name>' / 'deco:<name>'. "Plain" and "None" are free.
+const CARD_ITEMS = {
+    'frame:ring': { name: 'Ring frame', cost: 6000 }, 'frame:glow': { name: 'Glow frame', cost: 9000 }, 'frame:double': { name: 'Double frame', cost: 9000 },
+    'deco:sparkle': { name: 'Sparkle', cost: 15000 }, 'deco:orbit': { name: 'Orbit', cost: 15000 }, 'deco:hearts': { name: 'Hearts', cost: 18000 },
+    'deco:halo': { name: 'Halo', cost: 20000 }, 'deco:crown': { name: 'Crown', cost: 30000 }, 'deco:blaze': { name: 'Blaze', cost: 35000 }, 'deco:rainbow': { name: 'Rainbow', cost: 35000 }
+};
+const CARD_SHOP = Object.entries(CARD_ITEMS).map(([id, it]) => ({ id, name: it.name, cost: it.cost }));
+const ownedCardItems = u => { const a = jsonOf(u && u.card_items, []); return Array.isArray(a) ? a.filter(id => CARD_ITEMS[id]) : []; };
+const ownsCardItem = (u, kind, v) => v === 'none' || ownedCardItems(u).includes(kind + ':' + v);
+const hexOr = v => /^#[0-9a-f]{6}$/i.test(v || '') ? String(v).toLowerCase() : '';
+const oneOf = (list, v, d) => list.includes(v) ? v : d;
 function cardOf(u) {
     const c = jsonOf(u && u.card, {});
     return {
-        theme: CARD_THEMES.includes(c.theme) ? c.theme : 'default',
-        pattern: CARD_PATTERNS.includes(c.pattern) ? c.pattern : 'none',
-        frame: CARD_FRAMES.includes(c.frame) ? c.frame : 'none',
-        accent: /^#[0-9a-f]{6}$/i.test(c.accent || '') ? c.accent.toLowerCase() : '',
         bio: typeof c.bio === 'string' ? c.bio.slice(0, 90) : '',
+        pronouns: typeof c.pronouns === 'string' ? c.pronouns.slice(0, 24) : '',
+        status: typeof c.status === 'string' ? c.status.slice(0, 60) : '',
+        theme: oneOf(CARD_THEMES, c.theme, 'default'), bannerA: hexOr(c.bannerA), bannerB: hexOr(c.bannerB),
+        pattern: oneOf(CARD_PATTERNS, c.pattern, 'none'),
+        frame: ownsCardItem(u, 'frame', oneOf(CARD_FRAMES, c.frame, 'none')) ? oneOf(CARD_FRAMES, c.frame, 'none') : 'none',   // only if bought
+        accent: hexOr(c.accent), themeA: hexOr(c.themeA), themeB: hexOr(c.themeB),
+        deco: ownsCardItem(u, 'deco', oneOf(CARD_DECOS, c.deco, 'none')) ? oneOf(CARD_DECOS, c.deco, 'none') : 'none',
+        effect: oneOf(CARD_EFFECTS, c.effect, 'none'),
+        font: oneOf(CARD_FONTS, c.font, 'default'), glow: !!c.glow,
         showcase: typeof c.showcase === 'string' && SKIN_BY_ID.has(c.showcase) && ownedSkins(u).includes(c.showcase) ? c.showcase : '',
         favTank: typeof c.favTank === 'string' && TANK_SPECS[c.favTank] ? c.favTank : ''
     };
+}
+// what others see: the whole card for a subscriber, the free part for everyone else
+function shownCard(u) {
+    const c = cardOf(u); if (isSubscriber(u)) return c;
+    const out = {}; for (const k of CARD_FREE) out[k] = c[k]; return out;
+}
+// ---- badges: Owner, Developer, Tester, Beta Player (given by staff) and Subscriber (automatic) ----
+// Who may give which: the Owner badge only the owner; Developer and Tester the owner and developers; Beta Player any
+// staff member. A player whose Discord staff role is owner / developer / tester shows that badge as well.
+const BADGES = { owner: { name: 'Owner', perm: 'badges.owner' }, developer: { name: 'Developer', perm: 'badges' }, tester: { name: 'Tester', perm: 'badges' },
+    beta: { name: 'Beta Player', perm: 'badges.beta' }, subscriber: { name: 'Subscriber', auto: true } };
+const BADGE_ORDER = Object.keys(BADGES);
+const givenBadges = u => { const b = jsonOf(u && u.badges, []); return Array.isArray(b) ? b.filter(x => BADGES[x] && !BADGES[x].auto) : []; };
+function badgesOf(u, role) {
+    const given = new Set(givenBadges(u));
+    if (role && BADGES[role]) given.add(role);
+    if (isSubscriber(u)) given.add('subscriber');
+    return BADGE_ORDER.filter(b => given.has(b));
 }
 async function userFromReq(req) {
     const token = tokenFrom(req); if (!token) return null;
@@ -2982,7 +3044,8 @@ function presenceFor(e) {
 }
 
 // ---- the public part of an account (what friends see) ----
-const publicUser = u => ({ id: u.id, username: u.username, pfp: u.pfp, nameColor: shownNameColor(u), sub: isSubscriber(u) });
+const publicUser = u => ({ id: u.id, username: u.username, pfp: u.pfp, nameColor: shownNameColor(u), sub: isSubscriber(u),
+    badges: badgesOf(u, staffRoleCached(u.id, u.username)), status: cardOf(u).status || '' });
 // A profile: the card, statistics, and the inventory unless its owner hid it from friends. self = the owner is asking.
 async function profileData(u, self) {
     const s = await DB.get('SELECT * FROM user_stats WHERE user_id = ?', u.id) || {};
@@ -2992,18 +3055,20 @@ async function profileData(u, self) {
     const out = {
         id: u.id, self: !!self, username: u.username, pfp: u.pfp, provider: self ? u.provider : undefined, coins: self ? (u.coins || 0) : undefined,
         nameColor: shownNameColor(u), subscriber: sub, subUntil: self ? (u.sub_until || 0) : undefined,
-        card: sub ? cardOf(u) : null, savedCard: self ? cardOf(u) : undefined, friends: fc ? fc.c : 0,
+        card: shownCard(u), savedCard: self ? cardOf(u) : undefined, friends: fc ? fc.c : 0,
+        badges: badgesOf(u, await staffRole(u.id, u.username).catch(() => null)),
         games: s.games || 0, deaths: s.deaths || 0, kills: Math.max(s.kills || 0, u.kills || 0), playMs: s.play_ms || 0, totalScore: s.total_score || 0,
         bestScore: Math.max(s.best_score || 0, u.high_score || 0), bestTank: s.best_tank || null, bestLevel: s.best_level || 0, shapes: s.shapes || 0,
         coinsEarned: s.coins_earned || 0, longestMs: s.longest_ms || 0, bestKills: s.best_kills || 0, since: s.first_at || null,
         achievements: a ? a.c : 0, achievementsTotal: ACH_TOTAL, tanks: jsonOf(s.tanks, {}), modes: jsonOf(s.modes, {}),
-        settings: self ? social : undefined, inventoryHidden: !self && social.hideInv
+        settings: self ? social : undefined, inventoryHidden: !self && social.hideInv,
+        cardItems: self ? ownedCardItems(u) : undefined, cardShop: CARD_SHOP
     };
     if (self || !social.hideInv) {
         let colors = jsonOf(u.unlocked_colors, ['#ffffff']); if (!Array.isArray(colors)) colors = ['#ffffff'];
         if (sub) for (const it of SHOP_COLOR.values()) if (it.sub && !colors.includes(it.id)) colors.push(it.id);
         out.inventory = { skins: ownedSkins(u).filter(id => SKIN_BY_ID.has(id)), colors: colors.filter(c => c === '#ffffff' || SHOP_COLOR.has(c) || /^#[0-9a-f]{6}$/i.test(c)),
-            skin: shownSkin(u) || '', color: shownNameColor(u) };
+            skin: shownSkin(u) || '', color: shownNameColor(u), cardItems: ownedCardItems(u) };
     }
     return out;
 }
@@ -3047,6 +3112,7 @@ app.get('/api/friends/code/:code', ah(async (req, res) => {
 }));
 app.post('/api/friends/add', ah(async (req, res) => {
     const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Log in to add friends.' });
+    if (!rateOkKey('fadd:' + me.id, 15, 60000)) return res.status(429).json({ error: 'Slow down a little – try again in a minute.' });
     const code = String((req.body && req.body.code) || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
     const u = code && await DB.get('SELECT * FROM users WHERE friend_code = ?', code);
     if (!u) return res.status(404).json({ error: 'This friend link has expired or doesn\'t exist.' });
@@ -3071,6 +3137,7 @@ app.post('/api/friends/remove', ah(async (req, res) => {
 // a new friend link (the old one stops working)
 app.post('/api/friends/reset-link', ah(async (req, res) => {
     const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
+    if (!rateOkKey('freset:' + me.id, 5, 60000)) return res.status(429).json({ error: 'Slow down a little – try again in a minute.' });
     for (let i = 0; i < 8; i++) {
         const code = newFriendCode();
         try { await DB.run('UPDATE users SET friend_code = ? WHERE id = ?', code, me.id); Users._apply(me.id, x => { x.friend_code = code; }); return res.json({ ok: true, code }); } catch (e) { }
@@ -3086,17 +3153,30 @@ app.post('/api/me/settings', ah(async (req, res) => {
     Users.set(me.id, { social: JSON.stringify(cur) });
     res.json({ ok: true, settings: cur });
 }));
-// the profile card (subscribers). Saved values are kept if the subscription lapses, and show again when it's renewed.
+// the profile card. Bio, pronouns and status: everyone. The rest: subscribers – kept if the subscription lapses, and
+// shown again when it's renewed (a non-subscriber saving their bio doesn't wipe them).
+const cleanLine = (v, max) => Profanity.clean(String(v || '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim()).slice(0, max);
 app.post('/api/me/card', ah(async (req, res) => {
     const me = await userFromReq(req); if (!me) return res.status(401).json({ error: 'Not logged in' });
-    if (!isSubscriber(me)) return res.status(403).json({ error: 'Customising your profile card comes with the Ditanks subscription.' });
-    const b = req.body || {};
-    const bio = Profanity.clean(String(b.bio || '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim()).slice(0, 90);
-    const card = { theme: String(b.theme || ''), pattern: String(b.pattern || ''), frame: String(b.frame || ''), accent: String(b.accent || ''), bio, showcase: String(b.showcase || ''), favTank: String(b.favTank || '') };
-    const clean = cardOf({ ...me, card: JSON.stringify(card) });
+    if (!rateOkKey('card:' + me.id, 20, 60000)) return res.status(429).json({ error: 'Slow down a little – try again in a minute.' });
+    const b = req.body || {}, sub = isSubscriber(me), cur = cardOf(me);
+    const next = { ...cur, bio: cleanLine(b.bio, 90), pronouns: cleanLine(b.pronouns, 24), status: cleanLine(b.status, 60) };
+    for (const k of ['frame', 'deco']) if (k in b) next[k] = String(b[k] || '');      // anyone, if they bought it (cardOf checks)
+    if (sub) for (const k of ['theme', 'bannerA', 'bannerB', 'pattern', 'accent', 'themeA', 'themeB', 'effect', 'font', 'showcase', 'favTank'])
+        if (k in b) next[k] = String(b[k] || '');
+    if (sub && 'glow' in b) next.glow = !!b.glow;
+    const clean = cardOf({ ...me, card: JSON.stringify(next) });
     Users.set(me.id, { card: JSON.stringify(clean) });
-    res.json({ ok: true, card: clean });
+    res.json({ ok: true, card: clean, subOnlyKept: !sub });
 }));
+// rate limit for HTTP actions (per key, e.g. per account)
+const httpRates = new Map();
+function rateOkKey(key, max, windowMs) {
+    const now = Date.now(); let r = httpRates.get(key);
+    if (!r || now - r.t > windowMs) { r = { n: 0, t: now }; httpRates.set(key, r); }
+    if (httpRates.size > 50000) for (const [k, v] of httpRates) if (now - v.t > windowMs) httpRates.delete(k);
+    return ++r.n <= max;
+}
 
 // ===================== ADMIN API =====================
 // Everything the admin panel (admin.html) uses. Every change is written to an in-memory audit log (newest first).
@@ -3266,7 +3346,7 @@ app.get('/api/admin/accounts', requirePerm('accounts.view'), ah(async (req, res)
     }));
 }));
 app.get('/api/admin/accounts/:id', requirePerm('accounts.view'), ah(async (req, res) => {
-    const id = req.params.id, u = await DB.get('SELECT id, username, pfp, provider, coins, unlocked_colors, selected_color, high_score, kills, sub_until, session_token FROM users WHERE id = ?', id);
+    const id = req.params.id, u = await DB.get('SELECT id, username, pfp, provider, coins, unlocked_colors, selected_color, high_score, kills, sub_until, session_token, badges FROM users WHERE id = ?', id);
     if (!u) return res.status(404).json({ error: 'No such account.' });
     const wrow = await DB.get('SELECT * FROM world_players WHERE user_id = ?', id), ach = await DB.all('SELECT a.name, a.badge, ua.unlocked_at FROM user_achievements_v2 ua JOIN achievements_v2 a ON a.id = ua.achievement_id WHERE ua.user_id = ? ORDER BY ua.unlocked_at DESC', id);
     const houses = [...houseOwner].filter(([, o]) => o.owner_id === id).map(([hid, o]) => ({ hid, since: o.purchased_at }));
@@ -3277,7 +3357,7 @@ app.get('/api/admin/accounts/:id', requirePerm('accounts.view'), ah(async (req, 
         cash: Math.floor(wc ? wc.world.sessionCoins : wrow.session_coins), job: wrow.job, jobTasks: wrow.job_tasks, car: wrow.owned_car, fuel: wrow.car_fuel, playMinutes: Math.round((wrow.play_ms || 0) / 60000), lastSeen: wrow.last_seen, x: wrow.x, y: wrow.y
     } : null;
     let colors = ['#ffffff']; try { colors = JSON.parse(u.unlocked_colors); } catch (e) { }
-    res.json({ ...u, session_token: undefined, has_session: !!u.session_token, coins: live ? live.coins : u.coins, unlocked_colors: colors, online: !!Users.refs.get(id), inWorld: !!wc, world, houses, achievements: ach });
+    res.json({ ...u, session_token: undefined, badges: givenBadges(u), badgesShown: badgesOf(u, await staffRole(u.id, u.username).catch(() => null)), has_session: !!u.session_token, coins: live ? live.coins : u.coins, unlocked_colors: colors, online: !!Users.refs.get(id), inWorld: !!wc, world, houses, achievements: ach });
 }));
 // Account edits go through Users so a player who is online sees them at once (and the copy stays in step).
 app.patch('/api/admin/accounts/:id', requirePerm('economy'), ah(async (req, res) => {
@@ -10234,6 +10314,13 @@ wss.on('connection', (ws, req) => {
             // came here from the friends list: watch that friend (spectate) or join their team (the next spawn).
             // Only for real friends – checked once the login is known.
             client.followUser = null; client.friendOk = null; client.friendP = null;
+            // a party link (team modes): spawn on the party's team
+            client.party = null;
+            if (typeof data.party === 'string' && (roomToJoin.mode === '2TDM' || roomToJoin.mode === '4TDM')) {
+                const code = partyCodeOf(data.party), p = code && roomToJoin.parties && roomToJoin.parties.get(code);
+                if (p) { p.at = Date.now(); client.party = { code, team: p.team }; wsSendObj(ws, { type: 'party', code, team: p.team, joined: true }); }
+                else if (code) wsSendObj(ws, { type: 'party', code, error: 'This party link has expired – pick a team by playing, then share a new one.' });
+            }
             const fid = typeof data.friend === 'string' ? data.friend.slice(0, 80) : '';
             if (fid) client.friendP = new Promise(done => {
                 const check = () => {
@@ -10254,6 +10341,26 @@ wss.on('connection', (ws, req) => {
             if (room && room.isSandbox && room.owner && !room.clients.includes(room.owner)) room.owner = client;
             if (room && room.isSandbox && room.owner === client) room.applySandboxSettings(data);
         }
+        else if (data.type === 'party_link') {
+            // "Copy party link" (team modes): the page made the code (so it could copy the link straight away); the
+            // party gets this player's team – the one they're on, or the smallest team if they haven't spawned yet
+            const room = client.room; if (!room || (room.mode !== '2TDM' && room.mode !== '4TDM')) return;
+            if (!rateOk(client, 'party', 10, 60000)) return;
+            const code = partyCodeOf(data.code); if (!code) return;
+            if (!room.parties) room.parties = new Map();
+            const now = Date.now();
+            for (const [k, p] of room.parties) if (now - p.at > PARTY_TTL) room.parties.delete(k);
+            if (room.parties.size > 2000) return;
+            let party = client.party && room.parties.get(client.party.code);
+            if (!party) {
+                const alive = client.player && !client.player.markedForDeletion && client.player.hp > 0;
+                const team = alive ? client.player.team : balancedTeam(room, client);
+                if (room.parties.has(code)) return wsSendObj(ws, { type: 'party', code, error: 'retry' });
+                party = { team, at: now }; room.parties.set(code, party); client.party = { code, team };
+            }
+            party.at = now;
+            wsSendObj(ws, { type: 'party', code: client.party.code, team: party.team, created: true });
+        }
         else if (data.type === 'spawn') {
           const doSpawn = () => {
             const room = client.room;
@@ -10261,9 +10368,12 @@ wss.on('connection', (ws, req) => {
             if (GameConfig.maintenance && !isAdminClient(client)) { wsSendObj(ws, { type: 'broadcast', msgType: 'maintenance', message: 'The game is in maintenance mode – please try again in a little while.' }); return; }
             if (client.player && !client.player.markedForDeletion) return;   // already alive
             let team;
-            if (room.mode === "2TDM") team = Math.random() > 0.5 ? 1 : 2;
-            else if (room.mode === "4TDM") team = Math.floor(Math.random() * 4) + 1;
+            if (room.mode === '2TDM' || room.mode === '4TDM') team = balancedTeam(room, client);   // the team with the fewest players
             else team = room.nextEntityId + 100;
+            // a party link: the party's team (and the party stays alive while its players keep playing)
+            if (client.party && (room.mode === '2TDM' || room.mode === '4TDM') && room.parties && room.parties.has(client.party.code)) {
+                const p = room.parties.get(client.party.code); p.at = Date.now(); team = p.team;
+            }
             // "Join" from the friends list: the friend's team, if they're alive in this team arena
             if (data.friend && client.friendOk === data.friend && (room.mode === '2TDM' || room.mode === '4TDM')) {
                 const f = room.clients.find(c => c.dbId === client.friendOk && c.player && !c.player.markedForDeletion && c.player.hp > 0);
@@ -10367,6 +10477,14 @@ wss.on('connection', (ws, req) => {
                     Users.addCoins(client.dbId, -item.cost); Users.set(client.dbId, { unlocked_colors: JSON.stringify(unlocked) });
                     wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
                 }
+            } else if (data.category === 'card_items') {
+                // a profile frame or avatar decoration
+                const id = String(data.itemId || ''), it = CARD_ITEMS[id], owned = ownedCardItems(user);
+                if (it && user.coins >= it.cost && !owned.includes(id)) {
+                    owned.push(id);
+                    Users.addCoins(client.dbId, -it.cost); Users.set(client.dbId, { card_items: JSON.stringify(owned) });
+                    wsSendObj(client.ws, ({ type: 'profile_update', profile: Users.get(client.dbId) }));
+                }
             } else if (data.category === 'skins') {
                 const sk = SKIN_BY_ID.get(String(data.itemId || '')), owned = ownedSkins(user), cost = sk ? skinCost(sk) : 0;
                 if (sk && skinOnSale(sk) && cost > 0 && user.coins >= cost && !owned.includes(sk.id)) {
@@ -10422,6 +10540,33 @@ wss.on('connection', (ws, req) => {
         leaveRoom(client);
     });
 });
+
+// at most max actions of one kind per connection in windowMs
+function rateOk(c, key, max, windowMs) {
+    const now = Date.now(), r = (c.rates || (c.rates = {}))[key] || (c.rates[key] = { n: 0, t: now });
+    if (now - r.t > windowMs) { r.n = 0; r.t = now; }
+    return ++r.n <= max;
+}
+// Party links: room.parties = code -> { team, at }. A party is forgotten 6 hours after anyone last used it.
+const PARTY_TTL = 6 * 3600 * 1000;
+const partyCodeOf = c => { const v = String(c || '').toLowerCase(); return /^[a-z0-9]{6,12}$/.test(v) ? v : null; };
+// Team modes: a new player goes to the team with the fewest players (bots only break ties, then chance decides).
+// A party link or "Join" on a friend overrides this – see the spawn handler.
+function balancedTeam(room, except) {
+    const n = room.mode === '2TDM' ? 2 : 4, humans = new Array(n + 1).fill(0), all = new Array(n + 1).fill(0);
+    for (const e of room.entities) {
+        if (!e || e.markedForDeletion || !(e.team >= 1 && e.team <= n) || (e.type !== 'tank' && e.type !== 'ai')) continue;
+        if (except && except.player === e) continue;
+        all[e.team]++; if (e.type === 'tank') humans[e.team]++;
+    }
+    let best = [];
+    for (let t = 1; t <= n; t++) {
+        if (!best.length) { best = [t]; continue; }
+        const b = best[0], d = humans[t] - humans[b] || all[t] - all[b];
+        if (d < 0) best = [t]; else if (d === 0) best.push(t);
+    }
+    return best[Math.floor(Math.random() * best.length)];
+}
 
 // Spectating a friend (picked in the friends list): the camera follows their tank, and finds it again when they respawn
 function followFriend(c) {
