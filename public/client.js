@@ -585,6 +585,34 @@ function getTeamColor(team) {
 
 
 
+// A tank's name with its score under it, both above the tank. Sizes follow the zoom (fov) like the rest of the HUD
+// text; Settings → "Bigger names" multiplies the name by UI_NAME_SCALE. top = the screen y of the tank's top edge.
+function drawTankLabel(ctx, name, color, score, sx, top, alpha) {
+    const k = 1 / fov, ns0 = window.UI_NAME_SCALE || 1;
+    const nameFont = Math.max(8.5, 17.5 * k) * ns0, scoreFont = Math.max(6.5, 12.5 * k);
+    const scoreY = top - Math.max(4, 9 * k), nameY = scoreY - scoreFont - Math.max(2, 3 * k);
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round'; ctx.miterLimit = 2;
+    if (name) {
+        ctx.font = `bold ${nameFont}px Ubuntu`;
+        const ns = nameFillStyle(ctx, color, sx, nameY, name);              // plain, two-tone or animated colour
+        ctx.lineWidth = Math.max(3, nameFont * 0.2);
+        ctx.fillStyle = ns.fill; ctx.strokeStyle = ns.stroke;
+        ctx.strokeText(name, sx, nameY);
+        if (ns.glow) { ctx.shadowColor = ns.glow; ctx.shadowBlur = 8; }
+        ctx.fillText(name, sx, nameY);
+        ctx.shadowBlur = 0;
+    }
+    ctx.font = `bold ${scoreFont}px Ubuntu`;
+    ctx.lineWidth = Math.max(2.5, scoreFont * 0.22);
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000';
+    const txt = formatScore(Math.floor(score || 0));
+    ctx.strokeText(txt, sx, scoreY);
+    ctx.fillText(txt, sx, scoreY);
+    ctx.restore();
+}
+
 function formatScore(num) {
 
     if (num < 1000) return num.toString();
@@ -1548,6 +1576,7 @@ let serverData = {};
 // The hub (this website) lists every region: its own arenas and those of the other region servers. Accounts are
 // shared; each region has its own arenas and World Mode, so picking a region connects the game to that server.
 let REGIONS = [], gameRegion = null;
+let friendGo = null;                              // { id, follow, join }: set by the friends list (ui.js) before it connects
 const regionPing = new Map();                     // region id -> round-trip ms
 // The server sends snapshots in a compact form (slimEntity / slimBullet / slimDrone in server.js): default values left
 // out, angles in hundredths of a radian, radii in tenths. This puts every field back exactly as the rest of the client
@@ -1966,11 +1995,14 @@ localStorage.setItem('playerName', playerName);
 
 
 
+const fgo = friendGo && friendGo.join ? friendGo.id : null;        // "Join" from the friends list: their team
+friendGo = null;
 wsSendObj(({
 
     type: 'spawn',
 
-    name: playerName
+    name: playerName,
+    ...(fgo ? { friend: fgo } : {})
 
 }));
 
@@ -6056,7 +6088,10 @@ function connectWS(regionStr, modeStr) {
     ws.onopen = () => {
 
         AEGIS.hello();                                   // device id + clock zone for the anticheat (before anything else)
-        wsSendObj(({ type: 'spectate', mode: modeStr, region: regionStr }));
+        // friendGo (ui.js, friends list): watch that friend, or join their team when we spawn
+        const fg = typeof friendGo !== 'undefined' && friendGo;
+        wsSendObj(({ type: 'spectate', mode: modeStr, region: regionStr, ...(fg ? { friend: fg.id, follow: !!fg.follow } : {}) }));
+        if (fg && !fg.join) friendGo = null;                // (spectating: the server keeps following them on this connection)
 
         document.getElementById('playBtn').innerText = "Play";
 
@@ -6233,6 +6268,9 @@ function connectWS(regionStr, modeStr) {
         }
         else if (data.type === 'kill') {
             if (window.UI && UI.onKill) UI.onKill(data);
+        }
+        else if (data.type === 'friend_added') {
+            if (window.UI && UI.onFriendAdded) UI.onFriendAdded(data.friend);
         }
 
         else if(data.type === 'pong') {
@@ -7866,53 +7904,7 @@ if (e.square) {
 
             if (['tank', 'ai'].includes(e.type)) {
 
-    const isWhite = !e.nameColor || ["white", "#fff", "#ffffff"].includes(e.nameColor);
-
-    
-
-    // 1. Calculate scaled values once for this entity
-
-    const sRadius = scaleSize(e.radius);
-
-    const nameOffset = scaleSize(25);  // Scaled gap for name
-
-    const scoreOffset = scaleSize(12); // Scaled gap for score
-
-    
-
-    // 2. Set Font Size (Already correctly scaled in your code)
-
-    let fontSize = Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1); 
-    ctx.font = `bold ${fontSize}px Ubuntu`;
-    ctx.textAlign = "center";
-    // 3. Render Name (plain, two-tone or animated colour – nameFillStyle)
-    const ns = nameFillStyle(ctx, e.nameColor, sx, sy - sRadius - nameOffset, e.name);
-    ctx.fillStyle = ns.fill;
-    ctx.strokeStyle = ns.stroke;
-    ctx.lineWidth = 3;
-    // Use sx, sy (which are worldToScreen results) and subtract scaled offsets
-    ctx.strokeText(e.name, sx, sy - sRadius - nameOffset);
-    if (ns.glow) { ctx.shadowColor = ns.glow; ctx.shadowBlur = 8; }
-    ctx.fillText(e.name, sx, sy - sRadius - nameOffset);
-    if (ns.glow) ctx.shadowBlur = 0;
-
-    
-
-    // 4. Render Score
-
-    fontSize = Math.max(5.5, 11 / fov); 
-
-    ctx.font = `bold ${fontSize}px Ubuntu`;
-
-    ctx.fillStyle = "white";
-
-    ctx.strokeStyle = "black";
-
-    const displayScore = formatScore(Math.floor(e.score));
-
-    ctx.strokeText(displayScore, sx, sy - sRadius - scoreOffset);
-
-    ctx.fillText(displayScore, sx, sy - sRadius - scoreOffset);
+    drawTankLabel(ctx, e.name, e.nameColor, e.score, sx, sy - scaleSize(e.radius), ctx.globalAlpha);
 }
 
         }
@@ -7952,7 +7944,7 @@ if (e.square) {
     });
 
     const wcSvcDrawn = new Set();
-    const hpBars = [];
+    const hpBars = [], nameTags = [];
     shapeEntities.concat(tankEntities).forEach(en => {
 
         if(!en.inView){ return; }
@@ -8049,57 +8041,10 @@ if (e.square) {
 
 
         if (['tank', 'ai'].includes(en.type)) {
-
-            const isWhite = !en.nameColor || en.nameColor === "white" || en.nameColor === "#fff" || en.nameColor === "#ffffff";
-
-
-
-            // Manager invisibility: fade name/score along with the body
-
-            const drawOpacity = (en.tankType === 'Manager') ? (en.opacity ?? 1) : 1;
-
-            // Always render yourself at full opacity so you can see your own position
-
-            const isSelf = (en.id === myId);
-
-            const effectiveOpacity = isSelf ? 1 : drawOpacity;
-
-            ctx.globalAlpha = effectiveOpacity;
-            ctx.lineJoin = "round"; 
-            ctx.lineWidth = 3;
-            // Instead of 14px constant:
-            let fontSize = Math.max(7, 14 / fov) * (window.UI_NAME_SCALE || 1); 
-            ctx.font = `bold ${fontSize}px Ubuntu`;
-            ctx.textAlign = "center";
-            const nameY = sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 25;
-            const ns = nameFillStyle(ctx, en.nameColor, sx, nameY, en.name);   // plain, two-tone or animated colour
-            ctx.fillStyle = ns.fill;
-            ctx.strokeStyle = ns.stroke;
-            ctx.strokeText(en.name, sx, nameY);
-            if (ns.glow) { ctx.shadowColor = ns.glow; ctx.shadowBlur = 8; }
-            ctx.fillText(en.name, sx, nameY);
-            if (ns.glow) ctx.shadowBlur = 0;
-
-            
-
-            fontSize = Math.max(5.5, 11 / fov); 
-
-            ctx.font = `bold ${fontSize}px Ubuntu`;
-
-            ctx.fillStyle = "white";
-
-            ctx.strokeStyle = "black";
-
-            const displayScore = formatScore(Math.floor(en.score));
-
-            ctx.strokeText(displayScore, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 12);
-
-            ctx.fillText(displayScore, sx, sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius) - 12);
-
-
-
-            ctx.globalAlpha = 1;
-
+            // the name and score are drawn last, over every body and barrel (see nameTags below), so no barrel can hide them
+            const drawOpacity = (en.tankType === 'Manager') ? (en.opacity ?? 1) : 1;   // Manager invisibility fades them too
+            const top = sy - scaleSize(en.fl ? 115 * (1 + 0.8 * en.fl.alt) : en.veh ? Math.max(en.radius, 30) : en.radius);
+            nameTags.push({ name: en.name, color: en.nameColor, score: en.score, sx, top, a: en.id === myId ? 1 : drawOpacity });
         }
 
         
@@ -8139,6 +8084,7 @@ if (e.square) {
         ctx.fillStyle = '#85e37d';
         ctx.fillRect(b.sx - barWidth / 2, b.sy + barOffset, barWidth * Math.max(0, Math.min(1, b.en.hp / b.en.maxHp)), barHeight);
     }
+    for (const t of nameTags) drawTankLabel(ctx, t.name, t.color, t.score, t.sx, t.top, t.a);   // names on top of everything
     ctx.globalAlpha = 1;
 
     if (drawCounter % 10 === 0) {
