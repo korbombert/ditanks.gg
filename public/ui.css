@@ -206,23 +206,27 @@ button.acc-avatar:hover { border-color: var(--blue); }
 .shop-card:hover { transform: translateY(-1px); border-color: #4a5157; }
 .shop-card.equipped { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(0, 178, 225, .35); }
 .shop-card .sc-name { font: 700 17px 'Ubuntu', sans-serif; color: #fff; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shop-card .sc-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+.shop-card .sc-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 0 1px var(--nmo)); }
 .shop-card .ui-btn { width: 100%; }
 .shop-card .sc-owned { font-size: 11.5px; color: #9aa3ab; font-weight: 700; margin-top: -4px; }
 .shop-note { background: #fff; border: 2px dashed #c9cdd1; border-radius: 10px; padding: 10px 12px; color: var(--ink-2); font-size: 13.5px; font-weight: 700; margin-bottom: 8px; }
 .shop-note.sub-on { border-style: solid; border-color: #f0c040; background: #fffaf0; color: #7a5a00; }
 
 /* ---------- name colours: two-tone (exotic) and animated (subscriber) ---------- */
-.nm-fancy { -webkit-background-clip: text; background-clip: text; color: transparent !important; -webkit-text-fill-color: transparent; background-size: 200% 100%; }
-.nm-fx-rainbow { background-image: linear-gradient(90deg, #ff4d4d, #ffb84d, #fff04d, #4dff88, #4dc3ff, #a64dff, #ff4d4d); animation: nmSlide 3s linear infinite; }
-.nm-fx-gold { background-image: linear-gradient(100deg, #b8860b 0%, #ffd84d 35%, #fffbe6 50%, #ffd84d 65%, #b8860b 100%); animation: nmSlide 2.4s linear infinite; }
-.nm-fx-neon { background-image: linear-gradient(90deg, #39ff14, #a8ff8a, #39ff14); animation: nmSlide 2s linear infinite, nmGlow 1.4s ease-in-out infinite alternate; }
-.nm-fx-fire { background-image: linear-gradient(90deg, #ff2a00, #ff7a00, #ffe14d, #ff7a00, #ff2a00); animation: nmSlide 1.6s linear infinite; }
-.nm-fx-galaxy { background-image: linear-gradient(90deg, #7b2ff7, #2fb8ff, #f72fd6, #7b2ff7); animation: nmSlide 4s linear infinite; }
-.nm-fx-frost { background-image: linear-gradient(100deg, #8fe9ff 0%, #ffffff 45%, #8fe9ff 55%, #4fb7e8 100%); animation: nmSlide 2.8s linear infinite; }
+/* --nmo: the outline colour of a fancy name – black, unless the colour has its own: animated (subscriber) colours get a
+   darker shade of themselves (the rainbow's cycles with it), Chrome a white-grey edge (set inline, see NAME_STROKES) */
+@property --nmo { syntax: '<color>'; inherits: true; initial-value: #000; }
+.nm-fancy { -webkit-background-clip: text; background-clip: text; color: transparent !important; -webkit-text-fill-color: transparent; background-size: 200% 100%; --nmo: #000; }
+.nm-fx-rainbow { background-image: linear-gradient(90deg, #ff4d4d, #ffb84d, #fff04d, #4dff88, #4dc3ff, #a64dff, #ff4d4d); animation: nmSlide 3s linear infinite, nmRainbowEdge 3s linear infinite; --nmo: #7a1a1a; }
+@keyframes nmRainbowEdge { 0%, 100% { --nmo: #7a1a1a; } 17% { --nmo: #7a4a0a; } 33% { --nmo: #6b6a0a; } 50% { --nmo: #0f6b33; } 67% { --nmo: #0f4f7a; } 83% { --nmo: #4a1a7a; } }
+.nm-fx-gold { background-image: linear-gradient(100deg, #b8860b 0%, #ffd84d 35%, #fffbe6 50%, #ffd84d 65%, #b8860b 100%); animation: nmSlide 2.4s linear infinite; --nmo: #6b4c03; }
+.nm-fx-neon { background-image: linear-gradient(90deg, #39ff14, #a8ff8a, #39ff14); animation: nmSlide 2s linear infinite, nmGlow 1.4s ease-in-out infinite alternate; --nmo: #156b06; }
+.nm-fx-fire { background-image: linear-gradient(90deg, #ff2a00, #ff7a00, #ffe14d, #ff7a00, #ff2a00); animation: nmSlide 1.6s linear infinite; --nmo: #7f2200; }
+.nm-fx-galaxy { background-image: linear-gradient(90deg, #7b2ff7, #2fb8ff, #f72fd6, #7b2ff7); animation: nmSlide 4s linear infinite; --nmo: #331070; }
+.nm-fx-frost { background-image: linear-gradient(100deg, #8fe9ff 0%, #ffffff 45%, #8fe9ff 55%, #4fb7e8 100%); animation: nmSlide 2.8s linear infinite; --nmo: #1a6488; }
 @keyframes nmSlide { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
-@keyframes nmGlow { from { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #39ff14); } to { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 7px #39ff14); } }
-.sb-text .nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+@keyframes nmGlow { from { filter: drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 0 2px #39ff14); } to { filter: drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 0 7px #39ff14); } }
+.sb-text .nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 0 1px var(--nmo)); }
 
 /* ---------- achievements ---------- */
 #achievement-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; max-height: none; overflow: visible; }
@@ -533,7 +537,7 @@ html.touch .pu-pin .pu-time { min-width: 42px; }
 .wr-col.on { border-color: var(--blue); box-shadow: 0 0 0 2px #fff inset; }
 .wr-col.on small { color: #7fdcff; }
 .wr-more { display: flex; justify-content: center; margin: 4px 0 6px; }
-.wr-col .sc-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000); }
+.wr-col .sc-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1.5px var(--nmo)) drop-shadow(0 0 1px var(--nmo)); }
 
 /* =====================================================================================================================
    PROFILE CARD – a banner with the avatar, name and #tag; subscribers style the banner, pattern, accent and frame
@@ -566,7 +570,7 @@ html.touch .pu-pin .pu-time { min-width: 42px; }
 .pf-idtxt { flex: 1; min-width: 0; padding-top: 8px; }
 .pf-nameline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .pf-name { font: 700 24px 'Ubuntu', sans-serif; display: inline-block; color: #fff; text-shadow: -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 0 #000; }
-.pf-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 1px 0 #000); }
+.pf-name.nm-fancy { text-shadow: none; filter: drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 1px 0 var(--nmo)); }
 .pf-nameline .nm-tag { font-size: 15px; color: var(--ink-3); margin-left: -4px; align-self: flex-end; padding-bottom: 3px; }
 .pf-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font: 700 13px 'Ubuntu', sans-serif; color: var(--ink-2); }
 .pf-meta > span { display: inline-flex; align-items: center; gap: 5px; }
@@ -854,7 +858,7 @@ html.hud-off #ig-sbx-btn { visibility: hidden !important; }
 .nf-wide { letter-spacing: .14em; }
 .nf-impact { font-family: Impact, 'Arial Black', 'Haettenschweiler', sans-serif !important; font-weight: 400 !important; letter-spacing: .02em; }
 .pf-name.nglow { filter: drop-shadow(0 0 6px var(--accent)) drop-shadow(0 0 2px var(--accent)); }
-.pf-name.nm-fancy.nglow { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 0 7px var(--accent)); }
+.pf-name.nm-fancy.nglow { filter: drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 0 1px var(--nmo)) drop-shadow(0 0 7px var(--accent)); }
 
 /* avatar decorations */
 .dk { position: absolute; pointer-events: none; font-style: normal; z-index: 3; }
