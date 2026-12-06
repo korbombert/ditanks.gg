@@ -235,15 +235,16 @@ const shopItems = {
 
     colors: [
 
+        // (a fallback until /api/shop answers – the real catalogue is SHOP_ITEMS in game/settings.js)
         { id: '#ff0000', name: 'Red', cost: 5000 },
 
-        { id: '#00ff00', name: 'Green', cost: 5000 },
+        { id: '#ff8c1a', name: 'Orange', cost: 5000 },
 
-        { id: '#0000ff', name: 'Blue', cost: 5000 },
+        { id: '#00e5ff', name: 'Cyan', cost: 5000 },
 
-        { id: '#ff00ff', name: 'Pink', cost: 5000 },
+        { id: '#a259ff', name: 'Purple', cost: 5000 },
 
-        { id: '#ffff00', name: 'Yellow', cost: 5000 }
+        { id: '#ff00ff', name: 'Pink', cost: 5000 }
 
     ],
 
@@ -1370,9 +1371,11 @@ function getAimAngle(originX, originY) {
 // ---- name colours: '#rrggbb' plain, 'gr:rrggbb-rrggbb' two-tone (Exotic), 'fx:<name>' animated (subscribers) ----
 // For the page (scoreboard, shop, profile): a class + inline style. The CSS for the classes is in /ui.css.
 const NAME_FX = new Set(['rainbow', 'gold', 'neon', 'fire', 'galaxy', 'frost']);
+// Outline colours of their own for some name colours (the rest: a darker shade of the colour, or black for white)
+const NAME_STROKES = { 'gr:e6edf3-8fa3b5': '#eef2f6' };          // Chrome: a white-grey edge, like polished metal
 function nameStyleAttr(color) {
     const c = String(color || '#ffffff');
-    if (c.startsWith('gr:')) { const [a, b] = c.slice(3).split('-'); if (/^[0-9a-f]{6}$/i.test(a) && /^[0-9a-f]{6}$/i.test(b)) return { cls: 'nm-fancy', style: `background-image:linear-gradient(90deg,#${a},#${b})` }; }
+    if (c.startsWith('gr:')) { const [a, b] = c.slice(3).split('-'); if (/^[0-9a-f]{6}$/i.test(a) && /^[0-9a-f]{6}$/i.test(b)) return { cls: 'nm-fancy', style: `background-image:linear-gradient(90deg,#${a},#${b})${NAME_STROKES[c] ? ';--nmo:' + NAME_STROKES[c] : ''}` }; }
     if (c.startsWith('fx:') && NAME_FX.has(c.slice(3))) return { cls: 'nm-fancy nm-fx-' + c.slice(3), style: '' };
     return { cls: '', style: `color:${/^#[0-9a-f]{3,8}$/i.test(c) ? c : '#ffffff'}` };
 }
@@ -1388,16 +1391,22 @@ function nameFillStyle(c2d, color, x, y, text) {
     if (c.startsWith('gr:')) {
         const [a, b] = c.slice(3).split('-');
         if (!/^[0-9a-f]{6}$/i.test(a) || !/^[0-9a-f]{6}$/i.test(b)) return { fill: '#ffffff', stroke: '#000000' };
-        return { fill: lin([[0, '#' + a], [1, '#' + b]]), stroke: darkenColor('#' + b, 62) };
+        return { fill: lin([[0, '#' + a], [1, '#' + b]]), stroke: NAME_STROKES[c] || darkenColor('#' + b, 62) };
     }
+    // animated (subscriber) colours: the outline is the same moving colours, darkened – not black
     const k = (t * 0.55) % 1;                                    // 0..1, loops – the "light" moving across the name
     switch (c.slice(3)) {
-        case 'rainbow': { const h = (t * 120) % 360; return { fill: lin([0, .25, .5, .75, 1].map(o => [o, `hsl(${(h + o * 300) % 360},100%,62%)`])), stroke: '#1a1a1a' }; }
-        case 'gold': return { fill: lin([[0, '#b8860b'], [k - .18, '#ffd84d'], [k, '#fffbe6'], [k + .18, '#ffd84d'], [1, '#b8860b']]), stroke: '#4d3800' };
-        case 'neon': { const l = 55 + 12 * Math.sin(t * 4); return { fill: `hsl(110,100%,${l}%)`, stroke: '#0b3d05', glow: '#39ff14' }; }
-        case 'fire': { const f = Math.sin(t * 9) * 0.08; return { fill: lin([[0, '#ff2a00'], [.35 + f, '#ff7a00'], [.55 + f, '#ffe14d'], [.75 - f, '#ff7a00'], [1, '#ff2a00']]), stroke: '#3d0a00', glow: '#ff5a00' }; }
-        case 'galaxy': { const h = (t * 40) % 360; return { fill: lin([[0, `hsl(${265 + 20 * Math.sin(t)},90%,60%)`], [.5, `hsl(${(200 + h * .2) % 360},95%,62%)`], [1, `hsl(${315 + 20 * Math.cos(t)},90%,62%)`]]), stroke: '#160832' }; }
-        case 'frost': return { fill: lin([[0, '#4fb7e8'], [k - .2, '#8fe9ff'], [k, '#ffffff'], [k + .2, '#8fe9ff'], [1, '#4fb7e8']]), stroke: '#08324a' };
+        case 'rainbow': { const h = (t * 120) % 360, at = (o, l) => `hsl(${(h + o * 300) % 360},${l > 50 ? 100 : 85}%,${l}%)`;
+            return { fill: lin([0, .25, .5, .75, 1].map(o => [o, at(o, 62)])), stroke: lin([0, .25, .5, .75, 1].map(o => [o, at(o, 27)])) }; }
+        case 'gold': return { fill: lin([[0, '#b8860b'], [k - .18, '#ffd84d'], [k, '#fffbe6'], [k + .18, '#ffd84d'], [1, '#b8860b']]),
+            stroke: lin([[0, '#5c4105'], [k - .18, '#7d5f00'], [k, '#8f7414'], [k + .18, '#7d5f00'], [1, '#5c4105']]) };
+        case 'neon': { const l = 55 + 12 * Math.sin(t * 4); return { fill: `hsl(110,100%,${l}%)`, stroke: `hsl(110,90%,${l - 34}%)`, glow: '#39ff14' }; }
+        case 'fire': { const f = Math.sin(t * 9) * 0.08; return { fill: lin([[0, '#ff2a00'], [.35 + f, '#ff7a00'], [.55 + f, '#ffe14d'], [.75 - f, '#ff7a00'], [1, '#ff2a00']]),
+            stroke: lin([[0, '#7a1400'], [.35 + f, '#853c00'], [.55 + f, '#806800'], [.75 - f, '#853c00'], [1, '#7a1400']]), glow: '#ff5a00' }; }
+        case 'galaxy': { const h = (t * 40) % 360, a = 265 + 20 * Math.sin(t), b = (200 + h * .2) % 360, d = 315 + 20 * Math.cos(t);
+            return { fill: lin([[0, `hsl(${a},90%,60%)`], [.5, `hsl(${b},95%,62%)`], [1, `hsl(${d},90%,62%)`]]), stroke: lin([[0, `hsl(${a},80%,26%)`], [.5, `hsl(${b},85%,25%)`], [1, `hsl(${d},80%,26%)`]]) }; }
+        case 'frost': return { fill: lin([[0, '#4fb7e8'], [k - .2, '#8fe9ff'], [k, '#ffffff'], [k + .2, '#8fe9ff'], [1, '#4fb7e8']]),
+            stroke: lin([[0, '#15587a'], [k - .2, '#1f7896'], [k, '#3d8fae'], [k + .2, '#1f7896'], [1, '#15587a']]) };
     }
     return { fill: '#ffffff', stroke: '#000000' };
 }
@@ -6847,7 +6856,8 @@ function drawSkinSparkles(c, sp, radius, now) {
 }
 fetch('/api/shop').then(r => r.json()).then(d => { window.SHOP_DATA = d; setSkinCatalog(d.skins); }).catch(() => { });
 const SKIN_RING = 0.74;                         // the disc's share of the body radius (the rest is the team-colour ring)
-function drawSkinLayer(c, id, layer, radius, t) {
+// square = the body is a square (Necromancer): the design fills a square inside the ring instead of a disc
+function drawSkinLayer(c, id, layer, radius, t, square) {
     const a = SKIN_ART.get(id); if (!a) return;
     const now = t != null ? t : performance.now();
     if (layer === 'back') {
@@ -6860,9 +6870,11 @@ function drawSkinLayer(c, id, layer, radius, t) {
         } else drawSkinBitmap(c, a.back, a.def, now, radius * (a.def.backScale || 1.4), true);
         return;
     }
-    const r = radius * SKIN_RING;
+    const half = square ? radius * 0.8142 * SKIN_RING : 0;          // (the square body's half-width, scaled like the disc)
+    const r = square ? half * 1.04 : radius * SKIN_RING;
+    const outline = () => { c.beginPath(); if (square) c.rect(-half, -half, half * 2, half * 2); else c.arc(0, 0, r, 0, Math.PI * 2); };
     c.save();
-    c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.clip();
+    outline(); c.clip();
     drawSkinBitmap(c, a.disc, a.def, now, r, false);
     if (a.glow && a.glow.ready) {
         const ga = c.globalAlpha; c.globalAlpha = ga * skinFlicker(now);
@@ -6878,7 +6890,7 @@ function drawSkinLayer(c, id, layer, radius, t) {
     }
     c.restore();
     c.save();
-    c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2);                     // a thin dark edge between the design and the ring
+    outline();                                                         // a thin dark edge between the design and the ring
     c.lineWidth = Math.max(1, radius * 0.07); c.strokeStyle = 'rgba(0,0,0,0.28)'; c.stroke();
     c.restore();
     if (a.def.sparkles) drawSkinSparkles(c, a.def.sparkles, radius, now);
@@ -6913,7 +6925,9 @@ function drawBarrelShape(c, length, width, width2, st) {
             const step = big * 1.1;
             for (let x = -big; x < length + big; x += step) { c.beginPath(); c.moveTo(x, -big); c.lineTo(x + step * 0.45, -big); c.lineTo(x + step * 0.45 - big * 0.8, big); c.lineTo(x - big * 0.8, big); c.closePath(); c.fill(); }
         }
-        if (st.tip) { c.fillStyle = st.tip; c.fillRect(length - Math.max(length * 0.18, big * 0.35), -big, length, big * 2); }
+        // the tip band: a fifth of the barrel (at least a bit for thin barrels), but never more than a third – drone
+        // spawners are short and wide, and a width-based tip used to cover the whole barrel
+        if (st.tip) { const tl = Math.min(Math.max(length * 0.18, big * 0.35), length * 0.3); c.fillStyle = st.tip; c.fillRect(length - tl, -big, length, big * 2); }
         c.restore();
         c.beginPath();
         c.moveTo(0, -width / 2); c.lineTo(length, -width2 / 2); c.lineTo(length, width2 / 2); c.lineTo(0, width / 2); c.closePath();
@@ -7030,6 +7044,7 @@ if (specs.square) {
         squareSize * 2
 
     );
+    if (en.skin) drawSkinLayer(context, en.skin, 'disc', radius, undefined, true);   // Necromancer: the design in a square
 
 } else {
 
