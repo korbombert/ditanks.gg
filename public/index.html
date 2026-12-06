@@ -348,41 +348,6 @@
             margin-top: 15px; cursor: pointer; color: #555;
             text-decoration: underline; font-size: 14px; font-weight: bold;
         }
-        /* Sandbox: party link in the menu, settings panel in game */
-        #sandbox-menu {
-            display: none; margin: 4px auto 6px; width: 85%; padding: 8px 10px; box-sizing: border-box;
-            background: #fff; border: 3px solid #ccc; border-bottom-width: 5px; border-radius: 6px;
-            font-size: 13px; color: #444; text-align: left;
-        }
-        #sandbox-menu b { color: #222; letter-spacing: 1px; }
-        .sbx-copy {
-            border: none; border-radius: 5px; border-bottom: 3px solid #b8860b; background: #f0a824; color: #fff;
-            font: bold 13px 'Ubuntu', sans-serif; padding: 6px 10px; cursor: pointer; margin-top: 6px; width: 100%;
-        }
-        .sbx-copy:active { transform: translateY(1px); border-bottom-width: 2px; }
-        #sandbox-panel {
-            display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%) scale(var(--ui-scale));
-            transform-origin: top center; z-index: 60; min-width: 300px; max-width: 360px;
-            background: rgba(0,0,0,0.45); border: 4px solid #555; border-radius: 10px; color: #fff;
-            font: bold 13px 'Ubuntu', sans-serif; padding: 8px 10px;
-            text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
-        }
-        #sandbox-panel .sbx-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-        #sandbox-panel .sbx-row + .sbx-row { margin-top: 6px; }
-        #sandbox-panel button {
-            border: none; border-radius: 5px; border-bottom: 3px solid #0085a8; background: #00b2e1; color: #fff;
-            font: bold 12px 'Ubuntu', sans-serif; padding: 5px 9px; cursor: pointer; text-shadow: none; white-space: nowrap;
-        }
-        #sandbox-panel button.alt { background: #777; border-bottom-color: #555; }
-        #sandbox-panel button.hold { background: #8bc34a; border-bottom-color: #5f8a2e; user-select: none; -webkit-user-select: none; touch-action: none; }
-        #sandbox-panel button.hold.on { background: #5f8a2e; }
-        #sandbox-panel label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-        #sandbox-panel input[type=number] {
-            width: 84px; padding: 3px 5px; border-radius: 4px; border: 2px solid #555; font: bold 12px 'Ubuntu', sans-serif;
-        }
-        #sbx-settings { display: none; margin-top: 8px; border-top: 2px solid #777; padding-top: 8px; }
-        #sbx-settings.open { display: block; }
-        #sbx-settings .sbx-note { font-size: 11px; color: #ddd; font-weight: normal; margin-top: 4px; }
         #disconnect-reason {
             color: #f14e54; font-weight: bold; margin-top: 10px; font-size: 14px;
             display: none; align-items: center; justify-content: center; gap: 6px;
@@ -1100,16 +1065,17 @@
         <select id="gameModeInput" aria-label="Game mode"><option>Loading</option></select>
         <div id="mode-pick" class="mdd"></div>
         <select id="regionInput" aria-label="Server"><option>Loading</option></select>
-        <div id="sandbox-menu">
-            <div id="sandbox-menu-text">Private sandbox</div>
-            <button type="button" class="sbx-copy" onclick="copyPartyLink(this)"><span data-ico="copy"></span> Copy party link</button>
-        </div>
         <div class="name-wrap">
             <input type="text" id="nameInput" placeholder="This is the tale of..." maxlength="15" autocomplete="nickname" aria-label="Tank name" enterkeyhint="go">
             <button type="button" id="name-dice" class="name-dice" title="Random name" aria-label="Random name" onclick="UI.randomName()"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="8.5" cy="8.5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.6" fill="currentColor"/></svg></button>
         </div>
 
         <button class="btn" id="playBtn" onclick="spawnPlayer()" disabled aria-label="Play game">Connecting...</button>
+        <!-- team modes and Sandbox: a link that brings friends into this arena (and onto your team) -->
+        <div id="party-row" hidden>
+            <button type="button" id="party-copy" class="party-btn"><span data-ico="copy"></span> Copy party link</button>
+            <span id="party-note"></span>
+        </div>
 
         <div id="disconnect-reason">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
@@ -1274,25 +1240,7 @@
         <div id="stats-container"></div>
     </div>
 
-    <div id="sandbox-panel">
-        <div class="sbx-row">
-            <span id="sbx-title">Sandbox</span>
-            <span style="display:flex; gap:6px;">
-                <button type="button" onclick="copyPartyLink(this)"><span data-ico="copy"></span> Party link</button>
-                <button type="button" class="alt" id="sbx-gear" onclick="toggleSandboxSettings()"><span data-ico="settings"></span> Settings</button>
-            </span>
-        </div>
-        <div class="sbx-row">
-            <span style="font-weight:normal">Hold <b>K</b> to level up</span>
-            <button type="button" class="hold" id="sbx-hold">⏫ Hold to level up</button>
-        </div>
-        <div id="sbx-settings">
-            <label>Max shapes <input type="number" id="sbx-shapes" min="0" max="400" step="10"></label>
-            <label style="margin-top:5px">Arena size <input type="number" id="sbx-size" min="800" max="8000" step="100"></label>
-            <label style="margin-top:5px">Bots <input type="number" id="sbx-bots" min="0" max="20" step="1"></label>
-            <div class="sbx-row"><span class="sbx-note" id="sbx-owner-note"></span><button type="button" id="sbx-apply" onclick="sendSandboxSettings()">Apply</button></div>
-        </div>
-    </div>
+    <button type="button" id="ig-sbx-btn" onclick="UI.openSandbox()" aria-label="Sandbox"><span data-ico="mode_sandbox"></span><span>Sandbox</span></button>
 
     <div id="scoreboard">
         <div id="sb-title">Scoreboard</div>
@@ -1475,6 +1423,36 @@
         </div>
     </div>
     <div id="fr-list"></div>
+</div>
+
+<!-- Sandbox: the room's link, level-up and settings (opened from the Sandbox button at the top left) -->
+<div id="sandbox-modal" class="modal ui-modal sbx-modal">
+    <div class="modal-header">
+        <h2><span data-ico="mode_sandbox"></span> <span id="sbx-title">Sandbox</span></h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('sandbox-modal')">✖</button>
+    </div>
+    <div id="sbx-info" class="sbx-info"></div>
+    <div class="sbx-grid">
+        <div class="sbx-card">
+            <b><span data-ico="copy"></span> Invite friends</b>
+            <p>Anyone who opens the link joins this room.</p>
+            <button type="button" class="ui-btn gold sm" onclick="UI.copySandboxLink(this)"><span data-ico="copy"></span> Copy party link</button>
+        </div>
+        <div class="sbx-card">
+            <b><span data-ico="level"></span> Level up</b>
+            <p>Hold <kbd>K</kbd> in game, or hold this button.</p>
+            <button type="button" class="ui-btn green sm hold" id="sbx-hold">⏫ Hold to level up</button>
+        </div>
+    </div>
+    <div class="sbx-card" id="sbx-settings">
+        <b><span data-ico="settings"></span> Room settings</b>
+        <div class="sbx-fields">
+            <label>Max shapes <input type="number" class="ui-input" id="sbx-shapes" min="0" max="400" step="10"></label>
+            <label>Arena size <input type="number" class="ui-input" id="sbx-size" min="800" max="8000" step="100"></label>
+            <label>Bots <input type="number" class="ui-input" id="sbx-bots" min="0" max="20" step="1"></label>
+        </div>
+        <div class="sbx-foot"><span class="sbx-note" id="sbx-owner-note"></span><button type="button" class="ui-btn sm" id="sbx-apply" onclick="sendSandboxSettings()">Apply</button></div>
+    </div>
 </div>
 
 <!-- a friend link someone opened -->
