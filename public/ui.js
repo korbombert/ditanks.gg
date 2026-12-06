@@ -52,7 +52,7 @@
     };
 
     // ---------- windows ----------
-    const MODALS = ['shop-modal', 'leaderboard-modal', 'profile-modal', 'help-modal', 'full-changelog-modal', 'friends-modal', 'friend-invite-modal'];
+    const MODALS = ['shop-modal', 'leaderboard-modal', 'profile-modal', 'help-modal', 'full-changelog-modal', 'friends-modal', 'friend-invite-modal', 'sandbox-modal'];
     const backdrop = document.createElement('div'); backdrop.id = 'ui-backdrop'; document.body.appendChild(backdrop);
     const isOpen = id => { const m = $(id); return !!m && m.style.display === 'block'; };
     // windows open with a short rise (ui.css "motion") and fade out before they hide
@@ -100,7 +100,7 @@
         $('ui-coins').textContent = fmt(p.coins);
         $('ui-sub').style.display = isSub(p) ? '' : 'none';
         const nameEl = $('ui-username'), [nb, nt] = UI.splitTag(p.username || 'Player');
-        nameEl.innerHTML = esc(nb) + (nt ? `<span class="nm-tag">${esc(nt)}</span>` : ''); nameEl.title = p.username || '';
+        nameEl.innerHTML = `<span class="nm-base">${esc(nb)}</span>` + (nt ? `<span class="nm-tag">${esc(nt)}</span>` : ''); nameEl.title = p.username || '';
         if (!UI._friendsLoaded && UI.loadFriends) { UI._friendsLoaded = true; UI.loadFriends(); }
         updateAchCount();
         if (isOpen('shop-modal')) renderShop();
@@ -149,7 +149,7 @@
 
     // ---------- icons on coloured buttons: the main shape turns white, its details take the button's colour ----------
     // (e.g. the shield on the purple admin button is white with a purple tick)
-    const RECOLOR_SEL = '.ui-btn img.gi, .auth-btn img.gi, .btn img.gi, .shop-tab.on img.gi, .shop-tab.active img.gi, .sbx-copy img.gi, #sandbox-panel button img.gi';
+    const RECOLOR_SEL = '.ui-btn img.gi, .auth-btn img.gi, .btn img.gi, .shop-tab.on img.gi, .shop-tab.active img.gi, .party-btn img.gi, #ig-sbx-btn img.gi';
     const recolorCache = new Map();
     const hexRgb = h => { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); const v = parseInt(h, 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; };
     const rgbHex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
@@ -631,9 +631,10 @@
     if (window.UI_CHANGELOGS) UI.changelogs(window.UI_CHANGELOGS);
 
     // ---------- PROFILE: the card at the top, then Statistics, Achievements and Inventory ----------
-    // The same window shows your own profile and a friend's (UI.openFriendProfile). Yours has a Customise button: a
-    // subscriber can style the card (banner, pattern, accent colour, avatar frame, a short bio, a showcase skin and a
-    // signature tank) and every friend who opens their profile sees it. The Inventory is where you wear the skins and
+    // The same window shows your own profile and a friend's (UI.openFriendProfile). Yours has an Edit profile button:
+    // everyone writes a bio, pronouns and a status; a subscriber also styles the card like a Discord Nitro profile
+    // (banner, pattern, theme colours, highlight colour, avatar frame and decoration, profile effect, name font and glow,
+    // showcase skin, signature tank) and every friend who opens their profile sees it. Badges sit next to the name. The Inventory is where you wear the skins and
     // name colours you own; you can hide it from friends.
     // themes: [name, banner background, default accent]
     const CARD_THEMES = {
@@ -648,11 +649,48 @@
         gold: ['Gold', 'linear-gradient(135deg, #b8860b 0%, #f4cf4c 45%, #fff1a8 60%, #d9a514 100%)', '#d29c0f'],
         aurora: ['Aurora', 'linear-gradient(135deg, #00b894 0%, #2f86eb 50%, #8a5cd6 100%)', '#3b82e8'],
         steel: ['Steel', 'linear-gradient(135deg, #4b5866 0%, #7f8e9d 55%, #b8c4cf 100%)', '#6c7d8e'],
-        mint: ['Mint', 'linear-gradient(135deg, #12b886 0%, #38d9a9 50%, #9ff5df 100%)', '#16b98a']
+        mint: ['Mint', 'linear-gradient(135deg, #12b886 0%, #38d9a9 50%, #9ff5df 100%)', '#16b98a'],
+        custom: ['Custom', '', '#7b6cf0']                              // two colours of your own (bannerA → bannerB)
     };
     const CARD_PATTERNS = { none: 'None', dots: 'Dots', stripes: 'Stripes', grid: 'Grid', waves: 'Waves', bubbles: 'Bubbles' };
     const CARD_FRAMES = { none: 'Plain', ring: 'Ring', glow: 'Glow', double: 'Double' };
     const CARD_ACCENTS = ['#00b2e1', '#1293e8', '#3fbf5f', '#16b98a', '#ffcf3f', '#f5a623', '#f14e54', '#ee6fa5', '#9b59b6', '#5b6b7b', '#2b2f33', '#ffffff'];
+    const CARD_DECOS = { none: 'None', sparkle: 'Sparkle', orbit: 'Orbit', crown: 'Crown', halo: 'Halo', blaze: 'Blaze', rainbow: 'Rainbow', hearts: 'Hearts' };
+    const CARD_EFFECTS = { none: 'None', snow: 'Snowfall', stars: 'Starlight', confetti: 'Confetti', bubbles: 'Bubbles', embers: 'Embers', petals: 'Petals' };
+    const CARD_FONTS = { default: 'Classic', serif: 'Serif', mono: 'Mono', italic: 'Italic', wide: 'Wide', impact: 'Heavy' };
+    // ready-made profile theme colour pairs: [name, primary, accent]
+    const THEME_PAIRS = [['Nebula', '#1e1f4b', '#5a3ea8'], ['Deep sea', '#0f2027', '#2c5364'], ['Graphite', '#232526', '#4b4f54'], ['Dusk', '#3a1c71', '#d76d77'],
+        ['Peach', '#ffd3a5', '#fd8b85'], ['Lime', '#d4fc79', '#5fbf3f'], ['Rose', '#fbd3e9', '#e07ab0'], ['Cloud', '#eef4ff', '#c9daf5']];
+    const BADGE_INFO = { owner: ['Owner', 'role_owner'], developer: ['Developer', 'role_developer'], tester: ['Tester', 'role_tester'], beta: ['Beta Player', 'badge_beta'], subscriber: ['Subscriber', 'badge_sub'] };
+    // the badge icons next to a name (a tooltip names each one)
+    const badgesHtml = (list, cls) => Array.isArray(list) && list.length ? `<span class="pf-badges${cls ? ' ' + cls : ''}">${list.filter(b => BADGE_INFO[b]).map(b => `<span class="bdg" data-tip="${BADGE_INFO[b][0]}" title="${BADGE_INFO[b][0]}" aria-label="${BADGE_INFO[b][0]}">${icon(BADGE_INFO[b][1])}</span>`).join('')}</span>` : '';
+    UI.badgesHtml = badgesHtml;
+    // relative brightness of a #rrggbb colour, 0 (black) … 1 (white)
+    const hexLum = hex => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return 1; const n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
+    const bannerBg = c => c && c.theme === 'custom' && c.bannerA ? `linear-gradient(135deg, ${c.bannerA} 0%, ${c.bannerB || c.bannerA} 100%)` : (CARD_THEMES[c && c.theme] || CARD_THEMES.default)[1];
+    // avatar decorations: drawn around the picture (CSS does the moving)
+    function decoHtml(k) {
+        if (k === 'sparkle') return '<i class="dk spk s1">✦</i><i class="dk spk s2">✦</i><i class="dk spk s3">✧</i><i class="dk spk s4">✦</i>';
+        if (k === 'orbit') return '<i class="dk orbit"><b></b><b></b></i>';
+        if (k === 'crown') return '<i class="dk crown"><svg viewBox="0 0 24 18"><path d="M2 6l5 4 5-8 5 8 5-4-2 11H4z" fill="#ffcf3d" stroke="#b8860b" stroke-width="1.4" stroke-linejoin="round"/><circle cx="12" cy="12" r="1.8" fill="#e74c3c"/><circle cx="6.5" cy="13" r="1.2" fill="#3ba3ff"/><circle cx="17.5" cy="13" r="1.2" fill="#3ba3ff"/></svg></i>';
+        if (k === 'halo') return '<i class="dk halo"></i>';
+        if (k === 'blaze' || k === 'rainbow') return `<i class="dk ring ${k}"></i>`;
+        if (k === 'hearts') return '<i class="dk hrt h1">❤</i><i class="dk hrt h2">❤</i><i class="dk hrt h3">❤</i>';
+        return '';
+    }
+    // profile effects: particles over the whole card
+    const FX_COLORS = { confetti: ['#ff5e7e', '#ffd23d', '#3fbf5f', '#3ba3ff', '#b57bff', '#ff9f43'], petals: ['#ffb7d0', '#ff8fb8', '#ffd1e1'], embers: ['#ffb347', '#ff7a1f', '#ffd27a'] };
+    function fxHtml(k) {
+        const n = { snow: 26, stars: 18, confetti: 26, bubbles: 14, embers: 18, petals: 14 }[k] || 0, cols = FX_COLORS[k];
+        let h = '';
+        for (let i = 0; i < n; i++) {
+            const x = (i * 37 + Math.random() * 30) % 100, dur = (k === 'stars' ? 1.6 : k === 'bubbles' ? 5 : 4) + Math.random() * 3, dl = -Math.random() * dur;
+            const sz = k === 'snow' ? 2 + Math.random() * 4 : k === 'stars' ? 7 + Math.random() * 8 : k === 'bubbles' ? 6 + Math.random() * 12 : k === 'embers' ? 2 + Math.random() * 3 : 5 + Math.random() * 5;
+            const y = k === 'stars' ? Math.random() * 100 : 0;
+            h += `<i style="--x:${x.toFixed(1)}%;--y:${y.toFixed(1)}%;--d:${dur.toFixed(2)}s;--dl:${dl.toFixed(2)}s;--s:${sz.toFixed(1)}px;--r:${Math.floor(Math.random() * 360)}deg${cols ? `;--c:${cols[i % cols.length]}` : ''}">${k === 'stars' ? '✦' : ''}</i>`;
+        }
+        return `<div class="pf-fx fx-${k}" aria-hidden="true">${h}</div>`;
+    }
     // "Wild Destroyer#8070" → ["Wild Destroyer", "#8070"]
     const splitTag = n => { const m = String(n || '').match(/^(.*?)(#\d{4})$/); return m ? [m[1], m[2]] : [String(n || ''), '']; };
     UI.splitTag = splitTag;
@@ -694,7 +732,7 @@
     document.addEventListener('click', e => { const b = e.target.closest('#profile-modal .pf-tab'); if (b) setProfileTab(b.dataset.tab); });
     async function openProfileFor(who, tab) {
         if (!authToken()) { UI.toast(`${icon('lock')} Log in to see profiles`, 'bad'); return; }
-        pfWho = who || null; pfData = null; cardDraft = null;
+        pfWho = who || null; pfData = null; cardDraft = null; applyProfileTheme(null);
         $('pf-title').textContent = pfWho ? 'Friend\'s profile' : 'Your profile';
         $('pf-hero').innerHTML = '<div class="pf-hero pf-skel"><div class="pf-banner"></div><div class="pf-idrow"><div class="acc-avatar pf-av"></div><div class="pf-idtxt"><i class="sk-line"></i><i class="sk-line short"></i></div></div></div>';
         openModal('profile-modal'); setProfileTab(tab || 'stats');
@@ -712,7 +750,7 @@
     }
     UI.openProfile = tab => openProfileFor(null, tab);
     UI.openFriendProfile = (id, tab) => openProfileFor(id, tab);
-    UI.refreshInventory = () => { if (isOpen('profile-modal') && pfSelf() && pfData) { if (pfTab === 'inventory') renderInventory(); syncSelfHero(); } if (isOpen('shop-modal')) renderShop(); };
+    UI.refreshInventory = () => { if (isOpen('profile-modal') && pfSelf() && pfData) { if (pfTab === 'inventory') renderInventory(); syncSelfHero(); cardOwnershipChanged(); } if (isOpen('shop-modal')) renderShop(); };
     // your own name colour / coins change while the window is open (shop, equip): keep the card in step
     function syncSelfHero() {
         const p = prof(); if (!p || !pfData || !pfSelf()) return;
@@ -740,28 +778,37 @@
         if (self && d.coins != null) meta.push(`${icon('coin')} ${fmt(d.coins)}`);
         let acts = '';
         if (preview) acts = '';
-        else if (self) acts = `<button type="button" class="ui-btn ${d.subscriber ? 'gold' : 'grey'} sm" data-pf="customise">${icon(d.subscriber ? 'palette' : 'lock')} Customise</button>`;
+        else if (self) acts = `<button type="button" class="ui-btn ${d.subscriber ? 'gold' : 'grey'} sm" data-pf="customise">${icon('palette')} Edit profile</button>`;
         else acts = friendActions({ id: d.id, presence: d.presence }, true);
-        return `<div class="pf-hero pat-${esc(c.pattern || 'none')} frame-${esc(c.frame || 'none')}${c.theme && c.theme !== 'default' ? ' themed' : ''}" style="--banner:${th[1]};--accent:${accent}">
+        // the card's own theme colours (top to bottom); light or dark text to match
+        const tA = c.themeA || '', tB = c.themeB || c.themeA || '', tinted = !!(tA || c.themeB);
+        const dark = tinted && (hexLum(tA || tB) + hexLum(tB || tA)) / 2 < 0.42;
+        const cls = ['pf-hero', `pat-${c.pattern || 'none'}`, `frame-${c.frame || 'none'}`, c.theme && c.theme !== 'default' ? 'themed' : '', tinted ? 'tinted' : '', dark ? 'dark' : ''].filter(Boolean).join(' ');
+        const style = `--banner:${bannerBg(c)};--accent:${accent}${tinted ? `;--tA:${tA || tB};--tB:${tB || tA}` : ''}`;
+        const [base, tag] = splitTag(d.username || 'Player');
+        const nameCls = 'pf-name' + (c.font && c.font !== 'default' ? ' nf-' + c.font : '') + (c.glow ? ' nglow' : '') + (String(d.nameColor || '#fff').startsWith('#') ? '' : ' nm-fancy');
+        return `<div class="${esc(cls)}" style="${style}">
             <div class="pf-banner">
                 ${pres ? `<span class="pf-pres st-${pres.cls}"><i class="fr-dot ${pres.cls}"></i>${esc(pres.line)}</span>` : ''}
                 ${c.showcase ? `<div class="pf-show" title="Showcase skin">${skinCanvas(c.showcase, 150)}</div>` : ''}
             </div>
             <div class="pf-idrow">
-                <div class="acc-avatar pf-av"><img alt="" referrerpolicy="no-referrer"><span class="pf-fb"></span></div>
+                <div class="pf-avw deco-${esc(c.deco || 'none')}"><div class="acc-avatar pf-av"><img alt="" referrerpolicy="no-referrer"><span class="pf-fb"></span></div>${c.deco && c.deco !== 'none' ? decoHtml(c.deco) : ''}</div>
                 <div class="pf-idtxt">
-                    <div class="pf-nameline">${UI.nameTagHtml(d.username || 'Player', d.nameColor || '#ffffff', 'pf-name')}${d.subscriber ? '<span class="sub-badge">★ Subscriber</span>' : ''}</div>
+                    <div class="pf-nameline">${UI.nameHtml(base || 'Player', d.nameColor || '#ffffff', nameCls)}${tag ? `<span class="nm-tag">${esc(tag)}</span>` : ''}${c.pronouns ? `<span class="pf-pron">${esc(c.pronouns)}</span>` : ''}${badgesHtml(d.badges)}</div>
+                    ${c.status ? `<div class="pf-status">${icon('chat')}<span>${esc(c.status)}</span></div>` : ''}
                     <div class="pf-meta">${meta.map(m => `<span>${m}</span>`).join('')}${c.favTank ? `<span class="pf-fav" title="Signature tank">${tankIcon(c.favTank)}${esc(c.favTank)}</span>` : ''}</div>
                     ${c.bio ? `<div class="pf-bio">${esc(c.bio)}</div>` : ''}
                 </div>
                 ${acts ? `<div class="pf-acts">${acts}</div>` : ''}
-            </div></div>`;
+            </div>
+            ${c.effect && c.effect !== 'none' ? fxHtml(c.effect) : ''}</div>`;
     }
     function fillHero(root, d) {
         const av = root.querySelector('.pf-av'); if (av) setAvatar(av, av.querySelector('img'), av.querySelector('.pf-fb'), d.pfp, splitTag(d.username)[0]);
         paintSkins(root);
     }
-    function renderHero() { const box = $('pf-hero'); if (!box || !pfData) return; box.innerHTML = heroHtml(pfData, null, false); fillHero(box, pfData); }
+    function renderHero() { const box = $('pf-hero'); if (!box || !pfData) return; box.innerHTML = heroHtml(pfData, null, false); fillHero(box, pfData); if (pfTab !== 'card') applyProfileTheme(pfData.card); }
     document.addEventListener('click', e => {
         const b = e.target.closest('#profile-modal [data-pf]'); if (!b) return;
         if (b.dataset.pf === 'customise') setProfileTab('card');
@@ -801,7 +848,7 @@
                 let un = []; try { un = Array.isArray(p.unlocked_colors) ? p.unlocked_colors : JSON.parse(p.unlocked_colors || '[]'); } catch (e) { }
                 const sub = isSub(p), owned = ownedSkinIds(p);
                 return { skins: owned, colors: ['#ffffff', ...catalogue().filter(c => c.sub ? sub : un.includes(c.id)).map(c => c.id)],
-                    skin: p.selected_skin && owned.includes(p.selected_skin) ? p.selected_skin : '', color: p.selected_color || '#ffffff' };
+                    skin: p.selected_skin && owned.includes(p.selected_skin) ? p.selected_skin : '', color: p.selected_color || '#ffffff', cardItems: cardOwned() };
             }
         }
         return pfData && pfData.inventory;
@@ -819,6 +866,7 @@
             <div class="inv-seg" role="tablist">
                 <button type="button" data-inv="skins" class="${invTab === 'skins' ? 'on' : ''}">${icon('tank')} Tank skins <em>${skins.length}</em></button>
                 <button type="button" data-inv="colors" class="${invTab === 'colors' ? 'on' : ''}">${icon('palette')} Name colours <em>${cols.length}</em></button>
+                <button type="button" data-inv="items" class="${invTab === 'items' ? 'on' : ''}">${icon('user')} Frames &amp; decorations <em>${(inv.cardItems || []).length}</em></button>
             </div>
             ${self ? `<label class="ui-switch" title="Friends who open your profile won't see your skins and name colours"><input type="checkbox" id="inv-hide"${hide ? ' checked' : ''}><i></i><span>Hide from friends</span></label>` : ''}
         </div>`;
@@ -829,6 +877,17 @@
             const none = self ? `<div class="sk-card r-none${inv.skin ? '' : ' on'}"><div class="sk-art">${skinCanvas('', 168)}</div><div class="sk-band"><b>No skin</b><small>Plain</small></div><div class="sk-foot">${wearBtn('')}</div></div>` : '';
             body = (skins.length || self) ? `<div class="sk-grid inv-grid">${none}${skins.map(s => skinCard(s, foot(s.id), s.id === inv.skin ? 'on' : '')).join('')}</div>` : '';
             if (!skins.length) body += self ? `<div class="pf-empty">You don't own any skins yet. <a href="#" data-shop="skins">Browse the shop</a></div>` : `<div class="pf-empty">${esc(first)} doesn't own any skins yet.</div>`;
+        } else if (invTab === 'items') {
+            const items = inv.cardItems || [], cur = (pfData.card || {});
+            const card = id => {
+                const [kind, v] = id.split(':'), name = (kind === 'deco' ? CARD_DECOS : CARD_FRAMES)[v] || v, wearing = cur[kind] === v;
+                const art = kind === 'deco' ? `<span class="iv-av"><i class="iv-pic"></i>${decoHtml(v)}</span>` : `<span class="iv-av frame-${v}"><i class="iv-pic"></i></span>`;
+                return `<div class="iv-item${wearing ? ' on' : ''}">${art}<b>${esc(name)}</b><small>${kind === 'deco' ? 'Decoration' : 'Frame'}</small>${self
+                    ? (wearing ? '<button class="ui-btn grey sm" disabled>Wearing</button>' : `<button class="ui-btn sm" data-wear-item="${esc(id)}">Wear</button>`)
+                    : (wearing ? '<span class="iv-wearing">Wearing</span>' : '')}</div>`;
+            };
+            body = items.length ? `<div class="iv-grid">${items.map(card).join('')}</div>`
+                : `<div class="pf-empty">${self ? 'You don\'t own any frames or decorations yet – buy them in <a href="#" data-pf="customise">Edit profile</a>.' : `${esc(first)} doesn't own any frames or decorations yet.`}</div>`;
         } else {
             const colCard = c => {
                 const a = window.nameStyleAttr ? nameStyleAttr(c.id) : { cls: '', style: `color:${c.id}` }, on = inv.color === c.id;
@@ -836,9 +895,21 @@
             };
             body = `<div class="wr-cols">${cols.map(colCard).join('')}</div>`;
         }
-        box.innerHTML = head + body + (self ? `<div class="wr-more"><button type="button" class="ui-btn green sm" data-shop="${invTab === 'colors' ? 'colors' : 'skins'}">${icon('shop')} Get more in the shop</button></div>` : '');
+        box.innerHTML = head + body + (self && invTab !== 'items' ? `<div class="wr-more"><button type="button" class="ui-btn green sm" data-shop="${invTab === 'colors' ? 'colors' : 'skins'}">${icon('shop')} Get more in the shop</button></div>` : '');
+        box.querySelectorAll('.iv-item').forEach(el => el.style.setProperty('--accent', ((pfData.card || {}).accent) || '#00b2e1'));
         paintSkins(box);
     }
+    document.addEventListener('click', async e => {
+        const wi = e.target.closest('#pf-inventory [data-wear-item]');
+        if (wi && pfData) {
+            const [kind, v] = wi.dataset.wearItem.split(':'); wi.disabled = true;
+            try {
+                const r = await api('/api/me/card', Object.assign({}, CARD_BLANK, pfData.savedCard || pfData.card || {}, { [kind]: v }));
+                pfData.savedCard = r.card; pfData.card = pfData.subscriber ? r.card : { bio: r.card.bio, pronouns: r.card.pronouns, status: r.card.status, frame: r.card.frame, deco: r.card.deco };
+                renderHero(); renderInventory();
+            } catch (err) { wi.disabled = false; UI.toast(esc(err.message), 'bad'); }
+        }
+    });
     document.addEventListener('click', e => {
         const t = e.target.closest('#pf-inventory [data-inv]'); if (t) { invTab = t.dataset.inv; renderInventory(); return; }
         const w = e.target.closest('#pf-inventory [data-wear-skin]'), c = e.target.closest('#pf-inventory [data-wear-color]');
@@ -853,77 +924,178 @@
         catch (err) { e.target.checked = !on; UI.toast(esc(err.message), 'bad'); }
     });
 
-    // ---- the card editor (subscribers) ----
+    // ---- avatar frames and decorations: bought with coins (server: CARD_ITEMS); "Plain" / "None" are free ----
+    const cardOwned = () => {
+        const p = pfSelf() && prof(); let a = p ? p.card_items : null;
+        if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = null; } }
+        return Array.isArray(a) ? a : ((pfData && pfData.cardItems) || []);
+    };
+    const cardItem = id => ((pfData && pfData.cardShop) || []).find(x => x.id === id) || null;
+    const ownsItem = (kind, v) => !v || v === 'none' || cardOwned().includes(kind + ':' + v);
+    const myCoins = () => { const p = prof(); return p ? (p.coins || 0) : (pfData && pfData.coins) || 0; };
+    const shortCoins = n => n >= 1000 ? (n % 1000 ? (n / 1000).toFixed(1) : n / 1000) + 'k' : String(n);
+    function priceTag(kind, v) {
+        if (v === 'none' || ownsItem(kind, v)) return '';
+        const it = cardItem(kind + ':' + v); return it ? `<em class="cd-price">${icon('coin')}${shortCoins(it.cost)}</em>` : '';
+    }
+    // under the chips: "Buy" for whatever you're trying on but don't own yet
+    function buyBarHtml() {
+        if (!cardDraft) return '';
+        const rows = [['deco', 'decoration'], ['frame', 'frame']].filter(([k]) => !ownsItem(k, cardDraft[k])).map(([k, word]) => {
+            const it = cardItem(k + ':' + cardDraft[k]); if (!it) return '';
+            const short = it.cost - myCoins();
+            return `<div class="cd-buyrow"><span>Trying on <b>${esc(it.name.replace(/ frame$/, ''))}</b> ${word} · ${icon('coin')} ${fmt(it.cost)}</span>${short > 0
+                ? `<button type="button" class="ui-btn grey sm" disabled>Need ${fmt(short)} more</button>` : `<button type="button" class="ui-btn green sm" data-buy="${esc(it.id)}">${icon('coin')} Buy</button>`}</div>`;
+        }).join('');
+        return rows;
+    }
+    let pendingBuy = null;
+    document.addEventListener('click', e => {
+        const b = e.target.closest('#pf-card [data-buy]'); if (!b) return;
+        pendingBuy = b.dataset.buy; b.disabled = true; b.textContent = 'Buying…';
+        shopSend('buy_item', pendingBuy, 'card_items');
+        setTimeout(() => { if (pendingBuy === b.dataset.buy && b.isConnected) { b.disabled = false; b.innerHTML = `${icon('coin')} Buy`; } }, 4000);
+    });
+    // a purchase came back (profile_update): refresh prices and say so
+    function cardOwnershipChanged() {
+        if (pendingBuy && cardOwned().includes(pendingBuy)) {
+            const it = cardItem(pendingBuy); pendingBuy = null;
+            UI.toast(`${icon('check')} Bought <b>${esc(it ? it.name : 'it')}</b> – save your profile to wear it`, 'good', 2600);
+        }
+        if (pfTab === 'card' && cardDraft) { const m = $('profile-modal'), top = m.scrollTop; renderCardEditor(); m.scrollTop = top; }
+        if (pfData && pfSelf()) pfData.cardItems = cardOwned();
+    }
+
+    // The profile's theme reaches the whole window, not just the card: the subscriber's two theme colours fill it top to
+    // bottom (with light or dark text to match) and the highlight colour tints the tabs, tiles, bars and switches.
+    function applyProfileTheme(c) {
+        const m = $('profile-modal'); if (!m) return;
+        const styled = !!(c && 'theme' in c);                         // only a subscriber's card carries these
+        const th = styled ? (CARD_THEMES[c.theme] || CARD_THEMES.default) : null;
+        const accent = styled ? (c.accent || th[2]) : '';
+        const tA = styled ? (c.themeA || c.themeB || '') : '', tB = styled ? (c.themeB || c.themeA || '') : '';
+        const tinted = !!(tA || tB), dark = tinted && (hexLum(tA) + hexLum(tB)) / 2 < 0.42;
+        m.classList.toggle('pf-accented', !!accent); m.classList.toggle('pf-themed', tinted); m.classList.toggle('pf-dark', dark);
+        if (accent) m.style.setProperty('--pa', accent); else m.style.removeProperty('--pa');
+        if (tinted) { m.style.setProperty('--ptA', tA); m.style.setProperty('--ptB', tB); } else { m.style.removeProperty('--ptA'); m.style.removeProperty('--ptB'); }
+    }
+
+    // ---- the editor: "About you" for everyone, the rest for subscribers (a live preview stays at the top) ----
+    const CARD_BLANK = { bio: '', pronouns: '', status: '', theme: 'default', bannerA: '', bannerB: '', pattern: 'none', frame: 'none', accent: '',
+        themeA: '', themeB: '', deco: 'none', effect: 'none', font: 'default', glow: false, showcase: '', favTank: '' };
     function renderCardEditor() {
         const box = $('pf-card'); if (!box) return;
         if (!pfData) { box.innerHTML = '<div class="empty-note">Loading…</div>'; return; }
-        const back = `<button type="button" class="cd-back" data-cd-act="cancel">${icon('arrow_left')} Back to profile</button>`;
-        if (!pfData.subscriber) {
-            const demo = Object.keys(CARD_THEMES).slice(1, 9).map(k => `<i style="background:${CARD_THEMES[k][1]}"></i>`).join('');
-            box.innerHTML = `${back}<div class="cd-locked"><div class="cd-demo">${demo}</div><b>Make your profile card your own</b>
-                <p>Subscribers pick a banner and pattern, an accent colour and avatar frame, write a short bio and show off a favourite skin and tank. Friends see it when they open your profile.</p>
-                <span class="sub-badge">★ Comes with the Ditanks subscription</span></div>`;
-            return;
-        }
-        if (!cardDraft) cardDraft = Object.assign({ theme: 'default', pattern: 'none', frame: 'none', accent: '', bio: '', showcase: '', favTank: '' }, pfData.savedCard || pfData.card || {});
+        const sub = !!pfData.subscriber;
+        if (!cardDraft) cardDraft = Object.assign({}, CARD_BLANK, pfData.savedCard || pfData.card || {});
         const d = cardDraft, th = CARD_THEMES[d.theme] || CARD_THEMES.default;
         const inv = invData() || { skins: [] };
         const skins = skinList().filter(s => inv.skins.includes(s.id));
         const tanks = typeof TANK_SPECS !== 'undefined' ? Object.keys(TANK_SPECS).sort((a, b) => ((typeof TANK_LEVEL !== 'undefined' && TANK_LEVEL[a]) || 0) - ((typeof TANK_LEVEL !== 'undefined' && TANK_LEVEL[b]) || 0) || a.localeCompare(b)) : [];
-        const chip = (k, v, label, extra) => `<button type="button" class="cd-chip${d[k] === v ? ' on' : ''}" data-cd="${k}" data-v="${esc(v)}"${extra || ''}>${label}</button>`;
-        box.innerHTML = `${back}
+        const on = (k, v) => String(d[k] || '') === String(v) ? ' on' : '';
+        const chip = (k, v, label) => `<button type="button" class="cd-chip${on(k, v)}" data-cd="${k}" data-v="${esc(v)}">${label}</button>`;
+        const lock = sub ? '' : '<span class="cd-subtag">★ Subscriber</span>';
+        const sec = (title, ico, body, free) => `<section class="cd-sec${!free && !sub ? ' locked' : ''}"><h4>${icon(ico)} ${title}${free ? '' : lock}</h4>${body}</section>`;
+        const colorPick = (k, label) => `<label class="cd-cpick" title="${label}"><input type="color" data-cdc="${k}" value="${d[k] || '#888888'}"><i style="background:${d[k] || 'transparent'}"></i><span>${label}</span></label>`;
+        box.innerHTML = `<button type="button" class="cd-back" data-cd-act="cancel">${icon('arrow_left')} Back to profile</button>
             <div class="cd-preview" id="cd-preview">${heroHtml(pfData, d, true)}</div>
-            <div class="cd-form">
-                <div class="cd-field cd-wide"><label>Banner</label><div class="cd-themes">${Object.entries(CARD_THEMES).map(([k, t]) => `<button type="button" class="cd-theme${d.theme === k ? ' on' : ''}" data-cd="theme" data-v="${k}" style="--bg:${t[1]}"><i></i><span>${t[0]}</span></button>`).join('')}</div></div>
-                <div class="cd-field"><label>Pattern</label><div class="cd-chips">${Object.entries(CARD_PATTERNS).map(([k, n]) => chip('pattern', k, `<i class="cd-pat pat-${k}" style="--banner:${th[1]}"></i>${n}`)).join('')}</div></div>
-                <div class="cd-field"><label>Avatar frame</label><div class="cd-chips">${Object.entries(CARD_FRAMES).map(([k, n]) => chip('frame', k, `<i class="cd-frame frame-${k}"></i>${n}`)).join('')}</div></div>
-                <div class="cd-field cd-wide"><label>Accent colour <small>frame and highlights</small></label><div class="cd-accents">
+            ${sub ? '' : `<div class="cd-upsell">${icon('badge_sub')}<div><b>Make your profile your own</b><small>Banners, theme colours, profile effects and name fonts come with the Ditanks subscription. Your bio, pronouns and status are free, and anyone can buy avatar frames and decorations with coins.</small></div></div>`}
+            ${sec('About you', 'chat', `<div class="cd-form">
+                <div class="cd-field cd-wide"><label for="cd-bio">Bio <small id="cd-bio-n">${(d.bio || '').length}/90</small></label><input type="text" id="cd-bio" class="ui-input" maxlength="90" placeholder="A line about you, e.g. 'Overlord main · 2 Teams enjoyer'" value="${esc(d.bio || '')}"></div>
+                <div class="cd-field"><label for="cd-pron">Pronouns <small id="cd-pron-n">${(d.pronouns || '').length}/24</small></label><input type="text" id="cd-pron" class="ui-input" maxlength="24" placeholder="e.g. they/them" value="${esc(d.pronouns || '')}"></div>
+                <div class="cd-field"><label for="cd-status">Status <small id="cd-status-n">${(d.status || '').length}/60</small></label><input type="text" id="cd-status" class="ui-input" maxlength="60" placeholder="Shown to friends, e.g. 'grinding for Overlord'" value="${esc(d.status || '')}"></div>
+            </div>`, true)}
+            ${sec('Banner', 'palette', `<div class="cd-themes">${Object.entries(CARD_THEMES).map(([k, t]) => `<button type="button" class="cd-theme${on('theme', k)}" data-cd="theme" data-v="${k}" style="--bg:${k === 'custom' ? bannerBg(d) : t[1]}"><i></i><span>${t[0]}</span></button>`).join('')}</div>
+                <div class="cd-row cd-custom"${d.theme === 'custom' ? '' : ' hidden'}>${colorPick('bannerA', 'Left colour')}${colorPick('bannerB', 'Right colour')}</div>
+                <div class="cd-field"><label>Pattern</label><div class="cd-chips">${Object.entries(CARD_PATTERNS).map(([k, n]) => chip('pattern', k, `<i class="cd-pat pat-${k}" style="--banner:${bannerBg(d)}"></i>${n}`)).join('')}</div></div>`)}
+            ${sec('Profile theme', 'graphics', `<p class="cd-help">Two colours that fill your whole profile – the card, the statistics, everything – top to bottom, like a Nitro profile theme.</p>
+                <div class="cd-row">${colorPick('themeA', 'Primary')}${colorPick('themeB', 'Accent')}
+                    <span class="cd-pairs">${THEME_PAIRS.map(([n, a, b]) => `<button type="button" class="cd-pair${d.themeA === a && d.themeB === b ? ' on' : ''}" data-pair="${a},${b}" title="${n}" style="--a:${a};--b:${b}"></button>`).join('')}
+                    <button type="button" class="cd-chip${!d.themeA && !d.themeB ? ' on' : ''}" data-pair="," title="Plain white card">None</button></span></div>
+                <div class="cd-field"><label>Highlight colour <small>bars, tabs, tiles, frame, decoration and name glow</small></label><div class="cd-accents">
                     <button type="button" class="cd-acc auto${!d.accent ? ' on' : ''}" data-cd="accent" data-v="" title="Match the banner" style="--c:${th[2]}">Auto</button>
                     ${CARD_ACCENTS.map(c => `<button type="button" class="cd-acc${d.accent === c ? ' on' : ''}" data-cd="accent" data-v="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
                     <label class="cd-acc pick${d.accent && !CARD_ACCENTS.includes(d.accent) ? ' on' : ''}" title="Any colour" style="--c:${d.accent || '#888888'}"><input type="color" id="cd-color" value="${d.accent || th[2]}">＋</label>
-                </div></div>
-                <div class="cd-field cd-wide"><label for="cd-bio">Bio <small id="cd-bio-n">${(d.bio || '').length}/90</small></label><input type="text" id="cd-bio" class="ui-input" maxlength="90" placeholder="A line about you, e.g. 'Overlord main · 2 Teams enjoyer'" value="${esc(d.bio || '')}"></div>
+                </div></div>`)}
+            ${sec('Avatar', 'user', `<p class="cd-help">Frames and decorations are bought with coins, one at a time – pick one to try it on.</p>
+                <div class="cd-field"><label>Decoration</label><div class="cd-chips">${Object.entries(CARD_DECOS).map(([k, n]) => chip('deco', k, `<i class="cd-deco">${k === 'none' ? '' : decoHtml(k)}</i>${n}${priceTag('deco', k)}`)).join('')}</div></div>
+                <div class="cd-field"><label>Frame</label><div class="cd-chips">${Object.entries(CARD_FRAMES).map(([k, n]) => chip('frame', k, `<i class="cd-frame frame-${k}"></i>${n}${priceTag('frame', k)}`)).join('')}</div></div>
+                <div class="cd-buy" id="cd-buy">${buyBarHtml()}</div>`, true)}
+            ${sec('Name', 'level', `<div class="cd-field"><label>Font</label><div class="cd-chips">${Object.entries(CARD_FONTS).map(([k, n]) => chip('font', k, `<span class="cd-font nf-${k}">Aa</span>${n}`)).join('')}</div></div>
+                <label class="ui-switch cd-glow"><input type="checkbox" id="cd-glow"${d.glow ? ' checked' : ''}><i></i><span>Glow in the highlight colour</span></label>`)}
+            ${sec('Profile effect', 'party', `<p class="cd-help">An animation that plays over your card when someone opens it.</p><div class="cd-chips">${Object.entries(CARD_EFFECTS).map(([k, n]) => chip('effect', k, n)).join('')}</div>`)}
+            ${sec('Showcase', 'trophy', `<div class="cd-form">
                 <div class="cd-field"><label for="cd-show">Showcase skin</label><select id="cd-show" class="ui-select"><option value="">None</option>${skins.map(s => `<option value="${esc(s.id)}"${d.showcase === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select>${skins.length ? '' : '<small class="cd-hint">Skins you own can be shown on your card.</small>'}</div>
                 <div class="cd-field"><label for="cd-fav">Signature tank</label><select id="cd-fav" class="ui-select"><option value="">None</option>${tanks.map(t => `<option${d.favTank === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
-            </div>
+            </div>`)}
             <div class="cd-actions"><button type="button" class="ui-btn grey" data-cd-act="reset">Reset to default</button><span></span><button type="button" class="ui-btn grey" data-cd-act="cancel">Cancel</button><button type="button" class="ui-btn green" data-cd-act="save">${icon('check')} Save card</button></div>`;
+        box.querySelectorAll('.cd-sec.locked').forEach(s => s.querySelectorAll('button, input, select').forEach(x => { x.disabled = true; x.tabIndex = -1; }));
         fillHero($('cd-preview'), pfData);
+        applyProfileTheme(sub ? d : null);                            // the window follows the draft while you edit
     }
+    // after a change: redraw the preview and light up what's picked (the form itself stays, so typing isn't interrupted)
     function cardPreview() {
-        const pv = $('cd-preview'); if (!pv || !cardDraft) return;
-        pv.innerHTML = heroHtml(pfData, cardDraft, true); fillHero(pv, pfData);
-        const th = CARD_THEMES[cardDraft.theme] || CARD_THEMES.default;
-        document.querySelectorAll('#pf-card [data-cd]').forEach(b => b.classList.toggle('on', (cardDraft[b.dataset.cd] || '') === b.dataset.v));
-        document.querySelectorAll('#pf-card .cd-pat').forEach(i => i.style.setProperty('--banner', th[1]));
+        const pv = $('cd-preview'), d = cardDraft; if (!pv || !d) return;
+        pv.innerHTML = heroHtml(pfData, d, true); fillHero(pv, pfData);
+        applyProfileTheme(pfData.subscriber ? d : null);
+        const bb = $('cd-buy'); if (bb) bb.innerHTML = buyBarHtml();
+        const th = CARD_THEMES[d.theme] || CARD_THEMES.default, bg = bannerBg(d);
+        document.querySelectorAll('#pf-card [data-cd]').forEach(b => b.classList.toggle('on', String(d[b.dataset.cd] || '') === b.dataset.v));
+        document.querySelectorAll('#pf-card [data-pair]').forEach(b => b.classList.toggle('on', b.dataset.pair === `${d.themeA || ''},${d.themeB || ''}`));
+        document.querySelectorAll('#pf-card .cd-pat').forEach(i => i.style.setProperty('--banner', bg));
+        const cust = document.querySelector('#pf-card .cd-theme[data-v="custom"]'); if (cust) cust.style.setProperty('--bg', bannerBg(Object.assign({}, d, { theme: 'custom' })));
+        const row = document.querySelector('#pf-card .cd-custom'); if (row) row.hidden = d.theme !== 'custom';
+        document.querySelectorAll('#pf-card [data-cdc]').forEach(inp => { const v = d[inp.dataset.cdc]; inp.nextElementSibling.style.background = v || 'transparent'; if (v && inp.value !== v) inp.value = v; });
         const auto = document.querySelector('#pf-card .cd-acc.auto'); if (auto) auto.style.setProperty('--c', th[2]);
-        const pick = document.querySelector('#pf-card .cd-acc.pick'); if (pick) { const custom = cardDraft.accent && !CARD_ACCENTS.includes(cardDraft.accent); pick.classList.toggle('on', !!custom); pick.style.setProperty('--c', cardDraft.accent || '#888888'); }
+        const pick = document.querySelector('#pf-card .cd-acc.pick'); if (pick) { const custom = d.accent && !CARD_ACCENTS.includes(d.accent); pick.classList.toggle('on', !!custom); pick.style.setProperty('--c', d.accent || '#888888'); }
     }
     document.addEventListener('click', async e => {
+        if (!cardDraft) return;
         const b = e.target.closest('#pf-card [data-cd]');
-        if (b && cardDraft) { cardDraft[b.dataset.cd] = b.dataset.v; cardPreview(); return; }
+        if (b && !b.disabled) {
+            cardDraft[b.dataset.cd] = b.dataset.v;
+            // picking "Custom" for the first time starts from the current banner's colours
+            if (b.dataset.cd === 'theme' && b.dataset.v === 'custom' && !cardDraft.bannerA) { cardDraft.bannerA = '#4fd0f5'; cardDraft.bannerB = '#8e44c4'; }
+            cardPreview(); return;
+        }
+        const p = e.target.closest('#pf-card [data-pair]');
+        if (p && !p.disabled) { const [a, c] = p.dataset.pair.split(','); cardDraft.themeA = a; cardDraft.themeB = c; cardPreview(); return; }
         const a = e.target.closest('#pf-card [data-cd-act]'); if (!a) return;
         const act = a.dataset.cdAct;
-        if (act === 'cancel') { cardDraft = null; setProfileTab('stats'); return; }
-        if (act === 'reset') { cardDraft = { theme: 'default', pattern: 'none', frame: 'none', accent: '', bio: '', showcase: '', favTank: '' }; renderCardEditor(); return; }
+        if (act === 'cancel') { cardDraft = null; applyProfileTheme(pfData.card); setProfileTab('stats'); return; }
+        if (act === 'reset') { cardDraft = Object.assign({}, CARD_BLANK, pfData.subscriber ? {} : { bio: cardDraft.bio, pronouns: cardDraft.pronouns, status: cardDraft.status }); renderCardEditor(); return; }
         if (act === 'save') {
+            for (const k of ['deco', 'frame']) if (!ownsItem(k, cardDraft[k])) {
+                const it = cardItem(k + ':' + cardDraft[k]);
+                UI.toast(`${icon('coin')} Buy the <b>${esc(it ? it.name : cardDraft[k])}</b> first – or pick one you own`, 'bad', 3000);
+                const bb = $('cd-buy'); if (bb) bb.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' });
+                return;
+            }
             a.disabled = true;
             try {
                 const r = await api('/api/me/card', cardDraft);
-                pfData.card = r.card; pfData.savedCard = r.card; cardDraft = null;
-                UI.toast(`${icon('check')} Profile card saved`, 'good', 1800);
+                pfData.savedCard = r.card;
+                pfData.card = pfData.subscriber ? r.card : { bio: r.card.bio, pronouns: r.card.pronouns, status: r.card.status, frame: r.card.frame, deco: r.card.deco };
+                cardDraft = null;
+                UI.toast(`${icon('check')} Profile saved`, 'good', 1800);
                 renderHero(); setProfileTab('stats');
+                if (FR.data) loadFriends();
             } catch (err) { a.disabled = false; UI.toast(esc(err.message), 'bad', 3000); }
         }
     });
+    const TEXT_FIELDS = { 'cd-bio': ['bio', 90], 'cd-pron': ['pronouns', 24], 'cd-status': ['status', 60] };
     document.addEventListener('input', e => {
         if (!cardDraft) return;
-        if (e.target.id === 'cd-bio') { cardDraft.bio = e.target.value.slice(0, 90); const n = $('cd-bio-n'); if (n) n.textContent = `${cardDraft.bio.length}/90`; cardPreview(); }
-        if (e.target.id === 'cd-color') { cardDraft.accent = e.target.value.toLowerCase(); cardPreview(); }
+        const tf = TEXT_FIELDS[e.target.id];
+        if (tf) { cardDraft[tf[0]] = e.target.value.slice(0, tf[1]); const n = $(e.target.id + '-n'); if (n) n.textContent = `${cardDraft[tf[0]].length}/${tf[1]}`; cardPreview(); return; }
+        if (e.target.id === 'cd-color') { cardDraft.accent = e.target.value.toLowerCase(); cardPreview(); return; }
+        if (e.target.dataset && e.target.dataset.cdc) { cardDraft[e.target.dataset.cdc] = e.target.value.toLowerCase(); if (e.target.dataset.cdc.startsWith('banner')) cardDraft.theme = 'custom'; cardPreview(); }
     });
     document.addEventListener('change', e => {
         if (!cardDraft) return;
         if (e.target.id === 'cd-show') { cardDraft.showcase = e.target.value; cardPreview(); }
         if (e.target.id === 'cd-fav') { cardDraft.favTank = e.target.value; cardPreview(); }
+        if (e.target.id === 'cd-glow') { cardDraft.glow = e.target.checked; cardPreview(); }
     });
 
     // ---------- FRIENDS ----------
@@ -974,7 +1146,8 @@
         return `<div class="fr-row st-${pt.cls}" data-fid="${esc(f.id)}">
             <button type="button" class="fr-av acc-avatar" data-fr="profile" data-id="${esc(f.id)}" title="View profile"><img alt="" referrerpolicy="no-referrer"><span class="pf-fb"></span><i class="fr-dot ${pt.cls}"></i></button>
             <div class="fr-main">
-                <div class="fr-name"><span class="fr-nm">${esc(base || 'Player')}</span>${tag ? `<span class="nm-tag">${esc(tag)}</span>` : ''}${f.sub ? '<span class="sub-badge" title="Subscriber">★</span>' : ''}</div>
+                <div class="fr-name"><span class="fr-nm">${esc(base || 'Player')}</span>${tag ? `<span class="nm-tag">${esc(tag)}</span>` : ''}${badgesHtml(f.badges, 'sm')}</div>
+                ${f.status ? `<div class="fr-cstatus">${icon('chat')}<span>${esc(f.status)}</span></div>` : ''}
                 <div class="fr-status">${p && p.mode && MODE_ICONS[p.mode] ? icon(MODE_ICONS[p.mode]) : ''}${esc(pt.line)}</div>
                 ${game}
             </div>
@@ -1113,6 +1286,68 @@
         $('spectate-label').textContent = `Spectating ${splitTag(specFriend.username)[0]}${t && t.tankType ? ' · ' + t.tankType : ''}`;
     };
 
+    // ---------- party link (under Play): team modes and Sandbox ----------
+    // Team modes: the page makes a code, copies /?party=<code>&mode=..&server=..(&region=..) straight away and tells the
+    // server, which ties the code to your team (the one you're on, or the smallest one if you haven't played yet).
+    // Whoever opens the link lands in the same arena and spawns on that team. Sandbox: the room's own link.
+    const isTeamMode = m => m === '2TDM' || m === '4TDM';
+    const curRoom = () => ({ mode: $('gameModeInput').value, srv: $('regionInput').value });
+    const partyHere = () => { const r = curRoom(); return typeof partyGo !== 'undefined' && partyGo && partyGo.mode === r.mode && partyGo.srv === r.srv ? partyGo : null; };
+    function partyUrl(code) {
+        const r = curRoom(), rg = typeof REGIONS !== 'undefined' && REGIONS.length > 1 && gameRegion ? '&region=' + encodeURIComponent(gameRegion.id) : '';
+        return `${location.origin}/?party=${code}&mode=${encodeURIComponent(r.mode)}&server=${encodeURIComponent(r.srv)}${rg}`;
+    }
+    function renderPartyRow() {
+        const row = $('party-row'); if (!row) return;
+        const r = curRoom(), sbx = r.mode === 'SANDBOX' && typeof sandboxInfo !== 'undefined' && sandboxInfo;
+        row.hidden = !(isTeamMode(r.mode) || sbx);
+        if (row.hidden) return;
+        const note = $('party-note'), p = partyHere();
+        let h = '';
+        if (sbx) h = `${icon('lock')} Private room <b>${esc(sandboxInfo.code)}</b> · ${sandboxInfo.players > 1 ? `${sandboxInfo.players} players` : 'just you'}`;
+        else if (p && p.team && teamInfo(p.team)) { const t = teamInfo(p.team); h = `<i class="party-dot" style="background:${t[1]}"></i> ${p.link ? 'In a party' : 'Your party'} · ${t[0]} team`; }
+        if (note.innerHTML !== h) note.innerHTML = h;
+    }
+    UI.renderPartyRow = renderPartyRow;
+    setInterval(() => { if (menuOpen()) renderPartyRow(); }, 500);
+    const newPartyCode = () => { const c = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < 8; i++) s += c[Math.floor(Math.random() * c.length)]; return s; };
+    UI.copySandboxLink = btn => { if (typeof sandboxInfo !== 'undefined' && sandboxInfo && sandboxInfo.code) UI.copyText(sandboxPartyUrl(sandboxInfo.code), btn); };
+    document.addEventListener('click', e => {
+        const btn = e.target.closest('#party-copy'); if (!btn) return;
+        const r = curRoom();
+        if (r.mode === 'SANDBOX') return UI.copySandboxLink(btn);
+        if (!isTeamMode(r.mode)) return;
+        if (typeof ws === 'undefined' || !ws || ws.readyState !== 1) { UI.toast('Still connecting – try again in a moment', 'bad', 1800); return; }
+        let p = partyHere();
+        if (!p) { p = partyGo = { code: newPartyCode(), mode: r.mode, srv: r.srv }; }
+        wsSendObj({ type: 'party_link', code: p.code });              // (again is fine: it keeps the party alive)
+        UI.copyText(partyUrl(p.code), btn);
+    });
+    UI.onParty = function (d) {
+        if (typeof partyGo === 'undefined' || !partyGo) return;
+        if (d.error) {
+            const wasLink = partyGo.link; partyGo = null; renderPartyRow();
+            if (d.error !== 'retry') UI.toast(`${icon('warning')} ${esc(d.error)}`, 'bad force', 3500);
+            else UI.toast('That link was taken – copy it again', 'bad', 2200);
+            if (wasLink) cleanPartyUrl();
+            return;
+        }
+        if (d.code !== partyGo.code) partyGo.code = d.code;             // (we were already in a party here)
+        partyGo.team = d.team;
+        if (d.joined && partyGo.link && !partyGo.greeted) {
+            partyGo.greeted = true; cleanPartyUrl();
+            const t = teamInfo(d.team);
+            UI.toast(`${icon('friends')} You joined a party${t ? ` – you'll play on the <b style="color:${t[1]}">${t[0]}</b> team` : ''}`, 'good force', 3500);
+        }
+        renderPartyRow();
+    };
+    function cleanPartyUrl() {
+        try { const u = new URL(location.href); ['party', 'mode', 'server', 'region'].forEach(k => u.searchParams.delete(k)); history.replaceState({}, document.title, u.pathname + u.search + u.hash); } catch (e) { }
+    }
+
+    // ---------- Sandbox window (the Sandbox button at the top left, in game) ----------
+    UI.openSandbox = () => { if (typeof renderSandboxUi === 'function') renderSandboxUi(); if (typeof sandboxInfo !== 'undefined' && sandboxInfo) openModal('sandbox-modal'); };
+
     // ---- friend links: /?friend=<code> ----
     // Opened while logged out, the code waits in local storage through the Google / Discord login and asks again after.
     function showFriendInvite(code) {
@@ -1125,7 +1360,7 @@
             const logged = !!authToken();
             $('fi-body').innerHTML = `<div class="fi-card">
                 <div class="acc-avatar fi-av"><img alt="" referrerpolicy="no-referrer"><span class="pf-fb"></span></div>
-                <div class="fi-name">${UI.nameTagHtml(d.username, d.nameColor, 'pf-name')}${d.sub ? ' <span class="sub-badge">★</span>' : ''}</div>
+                <div class="fi-name">${UI.nameTagHtml(d.username, d.nameColor, 'pf-name')}${badgesHtml(d.badges)}</div>
                 <p>${logged ? `<b>${name}</b> sent you their friend link. Add them to see when they're playing, join their team and spectate them.` : `Log in to add <b>${name}</b> as a friend.`}</p>
                 ${logged ? `<div class="fi-btns"><button type="button" class="ui-btn grey" data-fi="no">Not now</button><button type="button" class="ui-btn green" data-fi="add">${icon('friends')} Add friend</button></div>`
                     : `<div class="fi-btns"><button class="auth-btn google btn-3d" type="button" onclick="window.location.href='/auth/google'">Log in with Google</button><button class="auth-btn discord btn-3d" type="button" onclick="window.location.href='/auth/discord'">Log in with Discord</button></div>`}
