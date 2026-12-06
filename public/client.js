@@ -417,6 +417,9 @@ let arenaWalls = [];                 // [x, y, w, h] maze wall rectangles
 let sandboxInfo = null;              // { code, owner, players, shapeCount, botCount, size } while in a sandbox
 let sandboxHoldLevel = false;        // the on-screen "hold to level up" button (mobile has no K key)
 // a party link (?sandbox=CODE) opens Sandbox mode in that room
+// a party link (team modes): ?party=CODE&mode=2TDM&server=S1(&region=..) – join that arena on the party's team.
+// Kept for the session as the current party, so a reconnect to the same arena rejoins it.
+let partyGo = (() => { try { const q = new URLSearchParams(location.search), c = (q.get('party') || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12); return c.length >= 6 && q.get('mode') ? { code: c, mode: q.get('mode').toUpperCase(), srv: q.get('server') || 'S1', link: true } : null; } catch (e) { return null; } })();
 let pendingSandboxCode = (() => { try { const c = new URLSearchParams(location.search).get('sandbox'); return c ? c.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 6) : null; } catch (e) { return null; } })();
 // FFA rules (no teams): everyone not on your team is an enemy colour
 const isFfaLike = m => m === 'FFA' || m === 'MAZE' || m === 'SANDBOX';
@@ -1725,7 +1728,11 @@ function populateModes() {
     // A party link wins; otherwise restore the saved mode if it still exists
     const savedMode = localStorage.getItem('preferredGameMode');
 
-    if (pendingSandboxCode && serverData.SANDBOX) {
+    if (partyGo && partyGo.link && serverData[partyGo.mode]) {
+
+        modeSelect.value = partyGo.mode;            // a party link someone opened
+
+    } else if (pendingSandboxCode && serverData.SANDBOX) {
 
         modeSelect.value = 'SANDBOX';
 
@@ -1830,6 +1837,8 @@ function populateRegions() {
         });
 
     }
+    // a party link picks its server
+    if (partyGo && partyGo.link && partyGo.mode === mode && [...regionSelect.options].some(o => o.value === partyGo.srv)) regionSelect.value = partyGo.srv;
     // the server picker only shows when there is a choice to make
     regionSelect.style.display = regionSelect.options.length > 1 ? '' : 'none';
 
@@ -1870,13 +1879,12 @@ function sendSandboxSettings() {
 }
 function renderSandboxUi() {
     const inSbx = !!sandboxInfo && gameMode === 'SANDBOX' && !isWorldMode;
-    const menu = document.getElementById('sandbox-menu'), panel = document.getElementById('sandbox-panel');
-    if (menu) menu.style.display = inSbx ? 'block' : 'none';
-    if (panel) panel.style.display = inSbx ? 'block' : 'none';
-    if (!inSbx) return;
+    const btn = document.getElementById('ig-sbx-btn'); if (btn) btn.style.display = inSbx ? 'flex' : 'none';   // top left, in game
+    if (window.UI && UI.renderPartyRow) UI.renderPartyRow();                                                     // menu, under Play
+    if (!inSbx) { if (window.UI && UI.close) UI.close('sandbox-modal'); return; }
     const who = sandboxInfo.players > 1 ? `${sandboxInfo.players} players` : 'just you';
-    document.getElementById('sandbox-menu-text').innerHTML = `${ico('lock')} Private sandbox <b>${sandboxInfo.code}</b> · ${who}<br><span style="font-size:12px">Share the party link to let friends join. Hold K in game to level up.</span>`;
-    document.getElementById('sbx-title').innerHTML = `${ico('mode_sandbox')} Sandbox ${escapeHTML(sandboxInfo.code)} · ${escapeHTML(who)}`;
+    document.getElementById('sbx-title').textContent = `Sandbox ${sandboxInfo.code}`;
+    document.getElementById('sbx-info').innerHTML = `${ico('lock')} Private room · ${escapeHTML(who)} · ${sandboxInfo.owner ? 'you own this room' : 'the room owner sets the rules'}`;
     const ids = { 'sbx-shapes': sandboxInfo.shapeCount, 'sbx-size': sandboxInfo.size, 'sbx-bots': sandboxInfo.botCount };
     for (const id in ids) { const el = document.getElementById(id); if (document.activeElement !== el) el.value = ids[id]; el.disabled = !sandboxInfo.owner; }
     document.getElementById('sbx-apply').style.display = sandboxInfo.owner ? '' : 'none';
@@ -6090,7 +6098,8 @@ function connectWS(regionStr, modeStr) {
         AEGIS.hello();                                   // device id + clock zone for the anticheat (before anything else)
         // friendGo (ui.js, friends list): watch that friend, or join their team when we spawn
         const fg = typeof friendGo !== 'undefined' && friendGo;
-        wsSendObj(({ type: 'spectate', mode: modeStr, region: regionStr, ...(fg ? { friend: fg.id, follow: !!fg.follow } : {}) }));
+        const pg = partyGo && partyGo.mode === modeStr && partyGo.srv === regionStr ? partyGo.code : null;   // rejoin our party
+        wsSendObj(({ type: 'spectate', mode: modeStr, region: regionStr, ...(fg ? { friend: fg.id, follow: !!fg.follow } : {}), ...(pg ? { party: pg } : {}) }));
         if (fg && !fg.join) friendGo = null;                // (spectating: the server keeps following them on this connection)
 
         document.getElementById('playBtn').innerText = "Play";
@@ -6268,6 +6277,9 @@ function connectWS(regionStr, modeStr) {
         }
         else if (data.type === 'kill') {
             if (window.UI && UI.onKill) UI.onKill(data);
+        }
+        else if (data.type === 'party') {
+            if (window.UI && UI.onParty) UI.onParty(data);
         }
         else if (data.type === 'friend_added') {
             if (window.UI && UI.onFriendAdded) UI.onFriendAdded(data.friend);
@@ -8412,7 +8424,7 @@ function touchBuild() {
     document.body.appendChild(root);
     const $ = id => root.querySelector('#' + id);
     TOUCH.el = { root, move: $('t-move'), aim: $('t-aim'), btns: $('t-btns'), use: $('t-use'), ability: $('t-ability'), fire: document.getElementById('ig-fire-btn'), spin: document.getElementById('ig-spin-btn'), top: $('t-top'), gig: $('t-gig'), nav: $('t-nav'),
-        stats: $('t-stats'), full: document.getElementById('ig-full-btn'), cross: $('t-cross'), rotate: $('t-rotate') };
+        stats: $('t-stats'), full: document.getElementById('ig-full-btn'), sbx: document.getElementById('ig-sbx-btn'), cross: $('t-cross'), rotate: $('t-rotate') };
     requestAnimationFrame(touchCrossLoop);
     // buttons: act on pointerdown (no 300 ms click delay); the ability button is held
     root.addEventListener('pointerdown', e => {
@@ -8560,7 +8572,9 @@ function touchSync() {
     // ✕ ⚙ [auto-fire] [auto-spin] [Stats] [Full screen] – one row, whatever shows lines up
     const fireOn = TOUCH.opt.fire && !pil && !driving, spinOn = TOUCH.opt.spin && !world && !pil, fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
     let x = 98;
-    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin], [E.full, canFullscreen(), null]]) {
+    const sbxOn = !!sandboxInfo && gameMode === 'SANDBOX' && !world;          // the Sandbox window's button
+    for (const [el, on, st] of [[E.fire, fireOn, autoFire], [E.spin, spinOn, autoSpin], [E.sbx, sbxOn, null], [E.full, canFullscreen(), null]]) {
+        if (!el) continue;
         el.style.display = on ? 'flex' : 'none';
         if (st !== null) { el.classList.toggle('on', !!st); el.setAttribute('aria-pressed', st ? 'true' : 'false'); }
         if (on) { el.style.left = `calc(${x}px + env(safe-area-inset-left))`; x += 46; }
