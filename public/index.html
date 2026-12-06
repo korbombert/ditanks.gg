@@ -1266,7 +1266,6 @@
 ============================================= -->
 <div id="game-ui">
     <div id="upgrades-panel"></div>
-    <div id="powerup-list" aria-live="polite" style="display:none"></div>
 
     <div id="stats-panel">
         <div id="points-label" style="color:#ffe300; font-weight:bold; margin-bottom:5px;">
@@ -1358,6 +1357,7 @@
             <button type="button" class="ui-btn blue" onclick="UI.openProfile()"><span data-ico="user"></span> Profile</button>
             <button type="button" class="ui-btn green" onclick="openShop()"><span data-ico="shop"></span> Shop</button>
             <button type="button" id="achievements-btn" class="ui-btn gold" onclick="openAchievements()"><span data-ico="trophy"></span> <span class="ab-label">Achievements</span> <span id="ach-count" class="count-pill"></span></button>
+            <button type="button" id="friends-btn" class="ui-btn pink" onclick="UI.openFriends()"><span data-ico="friends"></span> Friends <span id="friends-count" class="count-pill" title="Friends online"></span></button>
             <button type="button" id="admin-panel-btn" class="ui-btn purple" style="display:none" onclick="goToAdmin()"><span data-ico="shield"></span> Admin</button>
         </div>
     </div>
@@ -1430,22 +1430,60 @@
 <!-- =============================================
      PROFILE & STATISTICS
 ============================================= -->
-<div id="profile-modal" class="modal ui-modal wide">
+<div id="profile-modal" class="modal ui-modal wide pf-modal">
     <div class="modal-header">
-        <h2><span data-ico="user"></span> Profile</h2>
+        <h2><span data-ico="user"></span> <span id="pf-title">Profile</span></h2>
         <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('profile-modal')">✖</button>
     </div>
+    <div id="pf-hero"></div>
     <div class="pf-tabs" role="tablist">
         <button type="button" class="pf-tab active" data-tab="stats" role="tab"><span data-ico="score"></span> Statistics</button>
         <button type="button" class="pf-tab" data-tab="ach" role="tab"><span data-ico="trophy"></span> Achievements</button>
-        <button type="button" class="pf-tab" data-tab="wardrobe" role="tab"><span data-ico="item_wear"></span> Wardrobe</button>
+        <button type="button" class="pf-tab" data-tab="inventory" role="tab"><span data-ico="inventory"></span> Inventory</button>
     </div>
     <div id="profile-content" class="pf-pane" data-pane="stats"></div>
     <div class="pf-pane" data-pane="ach" hidden>
         <div class="ach-progress"><div class="ach-bar"><i id="ach-bar-fill"></i></div><span id="ach-progress-text"></span></div>
         <div id="achievement-list"></div>
     </div>
-    <div class="pf-pane" data-pane="wardrobe" id="pf-wardrobe" hidden></div>
+    <div class="pf-pane" data-pane="inventory" id="pf-inventory" hidden></div>
+    <div class="pf-pane" data-pane="card" id="pf-card" hidden></div>
+</div>
+
+<!-- =============================================
+     FRIENDS
+============================================= -->
+<div id="friends-modal" class="modal ui-modal wide fr-modal">
+    <div class="modal-header">
+        <h2><span data-ico="friends"></span> Friends <span id="fr-count" class="fr-count"></span></h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('friends-modal')">✖</button>
+    </div>
+    <div class="fr-top">
+        <div class="fr-box fr-invite">
+            <div class="fr-box-head"><span data-ico="copy"></span> Your friend link</div>
+            <p>Anyone who opens this link while logged in becomes your friend.</p>
+            <div class="fr-link"><input type="text" id="fr-link" class="ui-input" readonly aria-label="Your friend link" value="Loading…"><button type="button" class="ui-btn green" id="fr-copy"><span data-ico="copy"></span> Copy</button></div>
+            <button type="button" class="fr-reset" id="fr-reset">Make a new link (the old one stops working)</button>
+        </div>
+        <div class="fr-box fr-statusbox">
+            <div class="fr-box-head"><span data-ico="user"></span> Your status</div>
+            <div class="fr-seg" role="radiogroup" aria-label="Your status">
+                <button type="button" role="radio" data-status="online"><i class="fr-dot on"></i> Online</button>
+                <button type="button" role="radio" data-status="invisible"><i class="fr-dot inv"></i> Invisible</button>
+            </div>
+            <p id="fr-status-note"></p>
+        </div>
+    </div>
+    <div id="fr-list"></div>
+</div>
+
+<!-- a friend link someone opened -->
+<div id="friend-invite-modal" class="modal ui-modal fi-modal">
+    <div class="modal-header">
+        <h2><span data-ico="friends"></span> Friend link</h2>
+        <button class="close-btn" type="button" aria-label="Close" onclick="UI.close('friend-invite-modal')">✖</button>
+    </div>
+    <div id="fi-body"></div>
 </div>
 
 <!-- =============================================
