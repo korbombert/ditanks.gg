@@ -84,6 +84,8 @@ const DEFAULT_ICONS = {
     // ---- staff titles
     role_owner: ['Roles', 'Owner', '<path d="M3 8l4.5 4L12 4.5l4.5 7.5L21 8l-2 11H5z" fill="#ffcf3d"/><g fill="#e74c3c" stroke="none"><circle cx="12" cy="14.5" r="1.6"/></g>'],
     role_developer: ['Roles', 'Developer', '<rect x="2.5" y="3.5" width="19" height="17" rx="3" fill="#5865f2"/><path d="M9 8.5L5.5 12 9 15.5M15 8.5l3.5 3.5-3.5 3.5M13 7.5l-2 9" stroke="#fff" stroke-width="1.8" fill="none"/>'],
+    badge_beta: ['Roles', 'Beta player', '<rect x="9.4" y="1.6" width="5.2" height="2.6" rx=".9" fill="#c8935a"/><path d="M10 4.2h4v3.7a6.8 6.8 0 1 1-4 0z" fill="#efe6ff"/><path d="M6 13.6A6 6 0 1 0 18 13.6z" fill="#9b6bff" stroke="none"/><g fill="#fff" stroke="none"><circle cx="9.6" cy="16" r="1.1"/><circle cx="13.2" cy="18.2" r=".8"/><circle cx="14.4" cy="15.3" r=".6"/></g><path d="M8.2 11.6a4.6 4.6 0 0 1 2-2.2" fill="none" stroke="#fff" stroke-width="1.3" opacity=".9"/>'],
+    badge_sub: ['Roles', 'Subscriber', '<circle cx="12" cy="12" r="9.5" fill="#ffb627"/><path d="M12 5.8l1.9 3.9 4.2.6-3.05 3 .72 4.2L12 15.5l-3.77 2 .72-4.2-3.05-3 4.2-.6z" fill="#fff6d6" stroke="none"/>'],
     role_tester: ['Roles', 'Tester', '<path d="M9 3h6M10 3v6l-5.5 9.5A1.6 1.6 0 0 0 5.9 21h12.2a1.6 1.6 0 0 0 1.4-2.5L14 9V3" fill="#e8fff4"/><path d="M7 15h10l2.4 4a1.2 1.2 0 0 1-1 1.8H5.6a1.2 1.2 0 0 1-1-1.8z" fill="#3ddc97" stroke="none"/>'],
     // ---- tank perks (garage)
     perk_none: ['Tank perks', 'Starter', '=tank'],
