@@ -583,7 +583,7 @@ const {
     POWERUP_SPAWN_CHANCE, POWERUP_DURATION, POWERUP_HEAL_AMOUNT, MAX_HEALTH_POWERUP_MULTIPLIER, POWERUP_TYPES,
     SANDBOX_DEFAULTS, SANDBOX_LIMITS, SANDBOX_LEVEL_TICKS, SANDBOX_EMPTY_MS, SANDBOX_MAX_ROOMS,
     ACH_TIERS, ACHIEVEMENTS, BOUNTY_MIN, BOUNTY_PER_COIN,
-    SHOP_ITEMS, AC_DEFAULT_CFG,
+    SHOP_ITEMS, REMOVED_COLORS, AC_DEFAULT_CFG,
     BACKUP_INTERVAL, BACKUP_CHANNEL_ID, LEADERBOARD_CHANNEL_ID
 } = require('./game/settings');
 const { SKINS, SKIN_RARITY, REMOVED_SKINS, isEventSkin, skinCost, skinOnSale } = require('./game/skins');   // tank skins: game/skins.js
@@ -732,6 +732,27 @@ async function refundRemovedSkins() {
             await DB.run('INSERT OR REPLACE INTO ac_config (k, v) VALUES (?, ?)', key, String(Date.now()));
             if (rows.length) console.log(`[Shop] Skin "${id}" was removed: refunded ${refund} coins to ${rows.length} player(s)`);
         } catch (err) { console.error('[Shop] refunding a removed skin:', err.message); }
+    }
+}
+// Name colours taken out of the shop (REMOVED_COLORS in game/settings.js): owners get the price back, once per colour.
+async function refundRemovedColors() {
+    for (const [id, refund] of Object.entries(REMOVED_COLORS || {})) {
+        try {
+            const key = 'color_refund_' + id;
+            if (SHOP_COLOR.has(id) || await DB.get('SELECT v FROM ac_config WHERE k = ?', key)) continue;
+            const rows = await DB.all('SELECT id, unlocked_colors, selected_color FROM users WHERE unlocked_colors LIKE ? OR selected_color = ?', '%"' + id + '"%', id);
+            let n = 0;
+            for (const u of rows) {
+                let owned = jsonOf(u.unlocked_colors, []); if (!Array.isArray(owned)) owned = [];
+                const had = owned.includes(id), fields = {};
+                if (had) fields.unlocked_colors = JSON.stringify(owned.filter(x => x !== id));
+                if (u.selected_color === id) fields.selected_color = '#ffffff';
+                if (Object.keys(fields).length) Users.set(u.id, fields);
+                if (had) { Users.addCoins(u.id, refund); n++; }
+            }
+            await DB.run('INSERT OR REPLACE INTO ac_config (k, v) VALUES (?, ?)', key, String(Date.now()));
+            if (n) console.log(`[Shop] Name colour ${id} was removed: refunded ${refund} coins to ${n} player(s)`);
+        } catch (err) { console.error('[Shop] refunding a removed name colour:', err.message); }
     }
 }
 // what /api/shop lists: the art, the price and whether it can be bought right now
@@ -11183,7 +11204,7 @@ async function serverStart() {
     await acLoadConfig(); await acLoadBans();
     for (const r of await DB.all('SELECT ip_hash FROM banned_ips_v2')) bannedIps.add(r.ip_hash);
     await halveSavedBotCounts();
-    if (REGION.isHub) await refundRemovedSkins();
+    if (REGION.isHub) { await refundRemovedSkins(); await refundRemovedColors(); }
     for (const [id, mode] of DEFAULT_ROOMS) rooms[id] = new Room(id, mode, { ...(ROOM_DEFAULTS[mode] || {}), ...((await loadLobbyConfig(id)) || {}) });
 
     // World Mode is built when the first player enters it (and released again when nobody has used it for a while),
