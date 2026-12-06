@@ -120,10 +120,7 @@ const SHOP_ITEMS = {
     colors: [
         { id: '#ff0000', name: 'Red', cost: 5000, tier: 'classic' },
         { id: '#ff8c1a', name: 'Orange', cost: 5000, tier: 'classic' },
-        { id: '#ffff00', name: 'Yellow', cost: 5000, tier: 'classic' },
-        { id: '#00ff00', name: 'Green', cost: 5000, tier: 'classic' },
         { id: '#00e5ff', name: 'Cyan', cost: 5000, tier: 'classic' },
-        { id: '#0000ff', name: 'Blue', cost: 5000, tier: 'classic' },
         { id: '#a259ff', name: 'Purple', cost: 5000, tier: 'classic' },
         { id: '#ff00ff', name: 'Pink', cost: 5000, tier: 'classic' },
         { id: 'gr:ffd84d-ff7a00', name: 'Solar Flare', cost: 12500, tier: 'exotic' },
@@ -144,6 +141,9 @@ const SHOP_ITEMS = {
         { id: 'fx:frost', name: 'Frostbite', cost: 0, tier: 'animated', sub: true }
     ]
 };
+// Name colours taken out of the shop: owners get the price back in coins (once, when the hub starts), and anyone
+// wearing one goes back to white. Yellow, Green and Blue were too harsh or hard to read on the arena.
+const REMOVED_COLORS = { '#ffff00': 5000, '#00ff00': 5000, '#0000ff': 5000 };
 
 // ---------------------------------------------------------------- ANTICHEAT (starting values; the admin panel's
 // Anticheat page can change them and keeps its own copy in the database)
@@ -165,6 +165,6 @@ module.exports = {
     POWERUP_SPAWN_CHANCE, POWERUP_DURATION, POWERUP_HEAL_AMOUNT, MAX_HEALTH_POWERUP_MULTIPLIER, POWERUP_TYPES,
     SANDBOX_DEFAULTS, SANDBOX_LIMITS, SANDBOX_LEVEL_TICKS, SANDBOX_EMPTY_MS, SANDBOX_MAX_ROOMS,
     ACH_TIERS, ACHIEVEMENTS, BOUNTY_MIN, BOUNTY_PER_COIN,
-    SHOP_ITEMS, AC_DEFAULT_CFG,
+    SHOP_ITEMS, REMOVED_COLORS, AC_DEFAULT_CFG,
     BACKUP_INTERVAL, BACKUP_CHANNEL_ID, LEADERBOARD_CHANNEL_ID
 };
